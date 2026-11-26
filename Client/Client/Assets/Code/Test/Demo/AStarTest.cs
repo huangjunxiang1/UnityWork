@@ -7,6 +7,42 @@ using Unity.Mathematics;
 internal static class AStarTest
 {
     [Test]
+    public static void AStarFindsShortestRouteWithinBudget()
+    {
+        byte[] cells =
+        {
+            1, 1, 1, 0, 0,
+            1, 3, 1, 1, 3,
+        };
+        var data = new AStarData(5, 2, cells, float3.zero, new float3(1, 0, 1));
+        var finder = new AStarFinder();
+        finder.Init(data);
+        try
+        {
+            var from = new int2(0, 1);
+            var to = new int2(4, 1);
+            var path = new FastList<int2>();
+
+            Assert.That(finder.Finding(from, to, power: 1), Is.True);
+            finder.GetGrids(path);
+            ValidateRectPath(path, from, to);
+            Assert.That(path.Count, Is.EqualTo(7));
+            Assert.That(path[1], Is.EqualTo(new int2(0, 0)));
+
+            path.Clear();
+            Assert.That(finder.Finding(from, to, power: 2), Is.True);
+            finder.GetGrids(path);
+            ValidateRectPath(path, from, to);
+            Assert.That(path.Count, Is.EqualTo(5));
+        }
+        finally
+        {
+            finder.Dispose();
+            data.Dispose();
+        }
+    }
+
+    [Test]
     public static void test()
     {
         TestRectNoObstacle();

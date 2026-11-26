@@ -67,6 +67,8 @@ static partial class SettingL
 
                 TranslationHelper.strings = strings;
             }
+            else
+                TranslationHelper.strings = null;
         }
 
         Game.Event.RunEvent(new EC_LanguageChange());

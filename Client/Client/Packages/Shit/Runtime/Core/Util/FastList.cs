@@ -44,6 +44,13 @@ namespace Core
                 _length = value;
             }
         }
+
+        public int Length
+        {
+            get => Count;
+            set => Count = value;
+        }
+
         public bool IsReadOnly => false;
         public int Capacity
         {

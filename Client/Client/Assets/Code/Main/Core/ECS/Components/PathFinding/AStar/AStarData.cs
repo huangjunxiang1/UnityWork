@@ -23,11 +23,6 @@ public enum PathFindingRound
     R4,//四方位
     R8,//八方位
 }
-public enum PathFindingSolve
-{
-    Best,//最优解
-    Fast,//最快解
-}
 public enum PathGridType
 {
     Rect,//矩形
@@ -49,7 +44,7 @@ public enum PathGridHexFacingType
 }
 public struct AStarGrid
 {
-    public int step;//步长
+    public int bestCost;//当前搜索中到达该格子的最低消耗
 
     public byte vs;//搜索标记
     public byte data;//每个值 低位第一个bit是 是否激活 后续bit是消耗
@@ -309,7 +304,7 @@ public class AStarData
             for (int i = 0; i < data.Length; i++)
             {
                 data.ElementAt(i).vs = 0;
-                data.ElementAt(i).step = 0;
+                data.ElementAt(i).bestCost = 0;
             }
         }
     }

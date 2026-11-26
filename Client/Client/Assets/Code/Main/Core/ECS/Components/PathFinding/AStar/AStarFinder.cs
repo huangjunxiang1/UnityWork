@@ -1,8 +1,6 @@
-﻿using Core;
+using Core;
 using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Runtime.CompilerServices;
+using Unity.Collections;
 using Unity.Mathematics;
 
 public class AStarFinder
@@ -25,7 +23,7 @@ public class AStarFinder
             job.targets = new(10, Unity.Collections.Allocator.Persistent);
 #else
         job.groups ??= new(10);
-        job.datas ??= new(100);
+        job.nodes ??= new(100);
         job.targets ??= new();
 #endif
     }
@@ -35,8 +33,7 @@ public class AStarFinder
                         int near = 0,
                         AStarVolume targetVolume = null,
                         PathFindingMethod algorithm = PathFindingMethod.AStar,
-                        PathFindingRound round = PathFindingRound.R4,
-                        PathFindingSolve solve = PathFindingSolve.Best)
+                        PathFindingRound round = PathFindingRound.R4)
     {
 
         if (from.x < 0 || from.y < 0 || from.x >= this.astar.size.x || from.y >= this.astar.size.y)
@@ -62,67 +59,56 @@ public class AStarFinder
         job.nodes.Clear();
 
         job.targets.Clear();
-        foreach (var item in targetVolume.GetAllNearPoints(this.astar, to, near))
-            job.targets.Add(item);
-        if (job.targets.Contains(from))
+        job.gridType = astar.gridType;
+        job.hexParityType = astar.hexParityType;
+        job.hexFacingType = astar.hexFacingType;
+        job.targetMin = new int3(int.MaxValue);
+        job.targetMax = new int3(int.MinValue);
+        foreach (var item in targetVolume.GetAllNearPoints(astar, to, near))
         {
-            astar.isFinding = false;
-            job.to = to;
-            return true;
+            job.targets.Add(item);
+            int3 point = job.HeuristicCoordinates(item);
+            job.targetMin = math.min(job.targetMin, point);
+            job.targetMax = math.max(job.targetMax, point);
         }
 
+        if (job.targetMin.x == int.MaxValue)
+            return false;
+        if (algorithm == PathFindingMethod.Breadth)
+            return astar.FindTarget(xy => job.targets.Contains(xy), from, out _, round);
+        if (power < 0)
+            return false;
+
         astar.CheckVersionValue();
-        astar.data.ElementAt(from.y * this.astar.size.x + from.x).vs = ++astar.vs;
-        astar.data.ElementAt(from.y * this.astar.size.x + from.x).step = 0;
+        job.vs = ++astar.vs;
+        job.size = astar.size;
+        job.power = power;
+        job.round = round;
+        // 每格最多消耗 127，最短合法路线不需要重复经过同一格。
+        job.trackBudget = power < 127L * ((long)job.size.x * job.size.y - 1);
+        job.minStep = job.EstimateSteps(from);
+        job.nodes.Add(new()
+        {
+            xy = from,
+            link = -1,
+            next = -1
+        });
+        job.groups.Add(0);
 
         astar.isFinding = true;
-        bool ret;
-        if (algorithm == PathFindingMethod.Breadth)
-            ret = astar.FindTarget(xy => job.targets.Contains(xy), from, out var target, round);
-        else
+        try
         {
-            if (astar.gridType == PathGridType.Rect)
-                job.minStep = round == PathFindingRound.R4 ? maths.ManhattanDistance(from, to) : maths.ManhattanLongDistance(from, to);
-            else
-                job.minStep = maths.ManhattanShortDistance(from, to);
-            job.nodes.Add(new()
-            {
-                xy = from,
-                link = -1,
-                cost = 0,
-                next = -1,
-                step = 0,
-            });
-
-            int distance = job.CalWeight(0, job.minStep);
-            for (int i = 0; i < distance - job.minStep + 1; i++)
-                job.groups.Add(-1);
-            job.groups[distance - job.minStep] = 0;
-
-            job.size = this.astar.size;
-
-            job.to = to;
-            job.power = power;
-            job.round = round;
-            job.vs = astar.vs;
-            job.solve = solve;
-            job.gridType = astar.gridType;
-            job.hexParityType = astar.hexParityType;
-            job.hexFacingType = astar.hexFacingType;
-
 #if Native
             Unity.Jobs.IJobExtensions.Schedule(job).Complete();
 #else
             job.Execute();
 #endif
-
-            ret = job.targets.Contains(job.nodes[job.nodes.Length - 1].xy);
-            if (!ret)
-                job.nodes.Clear();
+            return findResult;
         }
-        astar.isFinding = false;
-
-        return ret;
+        finally
+        {
+            astar.isFinding = false;
+        }
     }
 
     public void GetGrids(FastList<int2> ret)
@@ -138,6 +124,22 @@ public class AStarFinder
             t = job.nodes[t.link];
         }
         ret.Reverse(index, ret.Count - index);
+    }
+
+    /// <summary>Appends the path to a caller-allocated list in start-to-goal order.</summary>
+    public void GetGrids(NativeList<int2> ret)
+    {
+        if (!findResult) return;
+        var node = job.nodes[job.nodes.Length - 1];
+        int end = ret.Length + node.step;
+        ret.Length = end + 1;
+        for (int index = end; ; index--)
+        {
+            ret[index] = node.xy;
+            if (node.link == -1)
+                break;
+            node = job.nodes[node.link];
+        }
     }
 
     public void Dispose()

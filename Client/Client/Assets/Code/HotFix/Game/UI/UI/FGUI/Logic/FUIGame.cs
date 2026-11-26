@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -70,7 +70,6 @@ partial class FUIGame
     }
     int method = (int)PathFindingMethod.AStar;
     int round = (int)PathFindingRound.R4;
-    int solve = (int)PathFindingSolve.Fast;
 
     float2 _mouseStartPos;
     bool _isMouseDown;
@@ -101,7 +100,7 @@ partial class FUIGame
                         finding.ShowGrid = false;
 
                         var stop = Stopwatch.StartNew();
-                        finding.Goto(p, algorithm: (PathFindingMethod)method, round: (PathFindingRound)round, solve: (PathFindingSolve)solve);
+                        finding.Goto(p, algorithm: (PathFindingMethod)method, round: (PathFindingRound)round);
                         stop.Stop();
                         Loger.Log($"time:{stop.Elapsed}");
 

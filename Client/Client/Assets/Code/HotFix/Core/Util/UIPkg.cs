@@ -36,7 +36,7 @@ public class UIPkg
         {
             case PackageItemType.Sound:
             case PackageItemType.Atlas:
-                item.owner.SetItemAsset(item, await Game.Loader.LoadAsync<UnityEngine.Object>(name), DestroyMethod.Custom);
+                item.owner.SetItemAsset(item, await Game.Loader.LoadAsync<UnityEngine.Object>($"UI_{name}"), DestroyMethod.Custom);
                 break;
             default:
                 Loger.Error("未定义加载->" + item.type);

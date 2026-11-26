@@ -1,4 +1,4 @@
-﻿using Core;
+using Core;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Unity.Mathematics;
@@ -45,11 +45,12 @@ public struct AStarFinderJob
 #endif
     public int minStep;
 
-    public int2 to;
+    internal int3 targetMin;
+    internal int3 targetMax;
+    internal bool trackBudget;
     public int power;
     public PathFindingRound round;
     public byte vs;
-    public PathFindingSolve solve;
     public PathGridType gridType;
     public PathGridHexParityType hexParityType;
     public PathGridHexFacingType hexFacingType;
@@ -59,7 +60,7 @@ public struct AStarFinderJob
 #endif
     public void Execute()
     {
-        for (int i = CalWeight(0, minStep) - minStep; i < groups.Length;)
+        for (int i = 0; i < groups.Length;)
         {
             int index = groups[i];
             if (index == -1)
@@ -70,6 +71,19 @@ public struct AStarFinderJob
 
             var n = nodes.ElementAt(index);
             groups[i] = n.next;
+            ref var grid = ref data.ElementAt(n.xy.y * size.x + n.xy.x);
+            // 同一格的启发值固定，因此出队的路线按步数递增。
+            if (grid.vs == vs && (!trackBudget || n.cost >= grid.bestCost))
+                continue;
+            grid.vs = vs;
+            grid.bestCost = n.cost;
+
+            if (targets.Contains(n.xy))
+            {
+                // 保留目标及其前驱，使调用方仍可从末尾回溯。
+                nodes.Length = index + 1;
+                return;
+            }
 
             if (gridType == PathGridType.Rect)
             {
@@ -78,46 +92,38 @@ public struct AStarFinderJob
                     //先循环斜向的
                     if (n.xy.x > 0 && n.xy.y > 0)
                     {
-                        if (_round(new int2(n.xy.x - 1, n.xy.y - 1), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x - 1, n.xy.y - 1), index);
                     }
                     if (n.xy.x > 0 && n.xy.y < size.y - 1)
                     {
-                        if (_round(new int2(n.xy.x - 1, n.xy.y + 1), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x - 1, n.xy.y + 1), index);
                     }
                     if (n.xy.x < size.x - 1 && n.xy.y > 0)
                     {
-                        if (_round(new int2(n.xy.x + 1, n.xy.y - 1), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x + 1, n.xy.y - 1), index);
                     }
                     if (n.xy.x < size.x - 1 && n.xy.y < size.y - 1)
                     {
-                        if (_round(new int2(n.xy.x + 1, n.xy.y + 1), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x + 1, n.xy.y + 1), index);
                     }
                 }
 
                 //再循环直线的
                 if (n.xy.x > 0)
                 {
-                    if (_round(new int2(n.xy.x - 1, n.xy.y), solve, index, ref i))
-                        return;
+                    EnqueueNeighbor(new int2(n.xy.x - 1, n.xy.y), index);
                 }
                 if (n.xy.y > 0)
                 {
-                    if (_round(new int2(n.xy.x, n.xy.y - 1), solve, index, ref i))
-                        return;
+                    EnqueueNeighbor(new int2(n.xy.x, n.xy.y - 1), index);
                 }
                 if (n.xy.x < size.x - 1)
                 {
-                    if (_round(new int2(n.xy.x + 1, n.xy.y), solve, index, ref i))
-                        return;
+                    EnqueueNeighbor(new int2(n.xy.x + 1, n.xy.y), index);
                 }
                 if (n.xy.y < size.y - 1)
                 {
-                    if (_round(new int2(n.xy.x, n.xy.y + 1), solve, index, ref i))
-                        return;
+                    EnqueueNeighbor(new int2(n.xy.x, n.xy.y + 1), index);
                 }
             }
             else
@@ -126,13 +132,11 @@ public struct AStarFinderJob
                 {
                     if (n.xy.x > 0)
                     {
-                        if (_round(new int2(n.xy.x - 1, n.xy.y), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x - 1, n.xy.y), index);
                     }
                     if (n.xy.x < size.x - 1)
                     {
-                        if (_round(new int2(n.xy.x + 1, n.xy.y), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x + 1, n.xy.y), index);
                     }
                     int mask = (n.xy.y & 1);
                     int offset = (mask & (1 - (int)hexParityType)) + ((1 - mask) & (int)hexParityType);
@@ -142,8 +146,7 @@ public struct AStarFinderJob
                         {
                             int2 xy = new int2(n.xy.x + x - offset, n.xy.y - 1 + y);
                             if (xy.x >= 0 && xy.x < size.x && xy.y >= 0 && xy.y < size.y)
-                                if (_round(xy, solve, index, ref i))
-                                    return;
+                                EnqueueNeighbor(xy, index);
                         }
                     }
                 }
@@ -151,13 +154,11 @@ public struct AStarFinderJob
                 {
                     if (n.xy.y > 0)
                     {
-                        if (_round(new int2(n.xy.x, n.xy.y - 1), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x, n.xy.y - 1), index);
                     }
                     if (n.xy.y < size.y - 1)
                     {
-                        if (_round(new int2(n.xy.x, n.xy.y + 1), solve, index, ref i))
-                            return;
+                        EnqueueNeighbor(new int2(n.xy.x, n.xy.y + 1), index);
                     }
                     int mask = (n.xy.x & 1);
                     int offset = (mask & (1 - (int)hexParityType)) + ((1 - mask) & (int)hexParityType);
@@ -167,63 +168,63 @@ public struct AStarFinderJob
                         {
                             int2 xy = new int2(n.xy.x - 1 + x, n.xy.y + y - offset);
                             if (xy.x >= 0 && xy.x < size.x && xy.y >= 0 && xy.y < size.y)
-                                if (_round(xy, solve, index, ref i))
-                                    return;
+                                EnqueueNeighbor(xy, index);
                         }
                     }
                 }
             }
         }
+        nodes.Clear();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int CalWeight(int step, int distance) => step + (distance << 1);
+    internal int3 HeuristicCoordinates(int2 xy)
+    {
+        if (gridType == PathGridType.Rect)
+            return new int3(xy.x, xy.y, 0);
+
+        if (hexFacingType == PathGridHexFacingType.Right)
+            xy = xy.yx;
+        int q = xy.x - ((xy.y + 1 - (int)hexParityType) >> 1);
+        return new int3(q, xy.y, q + xy.y);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int EstimateSteps(int2 xy)
+    {
+        int3 p = HeuristicCoordinates(xy);
+        int3 delta = math.max(math.max(targetMin - p, p - targetMax), 0);
+        return gridType == PathGridType.Rect && round == PathFindingRound.R4
+            ? delta.x + delta.y
+            : math.cmax(delta);
+    }
 
 #if Native && Burst
     [Unity.Burst.BurstCompile]
 #endif
-    bool _round(int2 xy, PathFindingSolve solve,int nowIdx,ref int i)
+    void EnqueueNeighbor(int2 xy, int nowIdx)
     {
         ref var node = ref nodes.ElementAt(nowIdx);
         ref var grid = ref data.ElementAt(xy.y * size.x + xy.x);
-        int cost = node.cost + (grid.data >> 1);
-        bool move;
-        if (solve == PathFindingSolve.Best)
-            move = (grid.vs != vs || node.step + 1 < grid.step) && cost <= power && (grid.data & 1) == 1 && grid.Occupation == 0;
-        else
-            move = grid.vs != vs && cost <= power && (grid.data & 1) == 1 && grid.Occupation == 0;
-        if (move)
+        long cost = (long)node.cost + (grid.data >> 1);
+        if (cost > power || (grid.data & 1) == 0 || grid.Occupation != 0)
+            return;
+        if (grid.vs == vs && (!trackBudget || cost >= grid.bestCost))
+            return;
+
+        int step = node.step + 1;
+        int group = step + EstimateSteps(xy) - minStep;
+        for (int j = groups.Length; j <= group; j++)
+            groups.Add(-1);
+
+        nodes.Add(new()
         {
-            grid.vs = vs;
-            grid.step = node.step + 1;
-
-            int pre;
-            if (gridType == PathGridType.Rect)
-                pre = round == PathFindingRound.R4 ? maths.ManhattanDistance(xy, to) : maths.ManhattanLongDistance(xy, to);
-            else
-                pre = maths.ManhattanShortDistance(xy, to);
-            pre = CalWeight(node.step + 1, pre);
-
-            int len = groups.Length;
-            int group = pre - minStep;
-            i = math.min(i, group);
-            groups.Length = math.max(len, group + 1);
-            for (int j = len; j < groups.Length; j++)
-                groups[j] = -1;
-
-            nodes.Add(new()
-            {
-                xy = xy,
-                link = nowIdx,
-                cost = cost,
-                next = groups[group],
-                step = node.step + 1
-            });
-            groups[group] = nodes.Length - 1;
-
-            if (targets.Contains(xy))
-                return true;
-        }
-        return false;
+            xy = xy,
+            link = nowIdx,
+            cost = (int)cost,
+            next = groups[group],
+            step = step
+        });
+        groups[group] = nodes.Length - 1;
     }
 }

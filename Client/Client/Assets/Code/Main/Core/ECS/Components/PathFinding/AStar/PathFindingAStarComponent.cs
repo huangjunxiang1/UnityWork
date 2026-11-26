@@ -1,7 +1,8 @@
-﻿using Core;
+using Core;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Unity.Collections;
 using Unity.Mathematics;
 
 public enum PathFindingColliderHandle
@@ -91,8 +92,7 @@ public class PathFindingAStarComponent : SComponent
         int near = 0,
         AStarVolume targetVolume = null,
         PathFindingMethod algorithm = PathFindingMethod.AStar,
-        PathFindingRound round = PathFindingRound.R4,
-        PathFindingSolve solve = PathFindingSolve.Best)
+        PathFindingRound round = PathFindingRound.R4)
     {
         //暂时移除占用标记  以便于搜索
         Volume.Remove(_astar, Current);
@@ -102,7 +102,7 @@ public class PathFindingAStarComponent : SComponent
 
         try
         {
-            return Finder.Finding(this.Current, to, power, near, targetVolume, algorithm, round, solve);
+            return Finder.Finding(this.Current, to, power, near, targetVolume, algorithm, round);
         }
         catch (Exception ex)
         {
@@ -124,12 +124,11 @@ public class PathFindingAStarComponent : SComponent
         AStarVolume targetVolume = null,
         PathFindingMethod algorithm = PathFindingMethod.AStar,
         PathFindingRound round = PathFindingRound.R4,
-        PathFindingSolve solve = PathFindingSolve.Best,
         PathFindingColliderHandle colliderHandle = PathFindingColliderHandle.None,
         MoveStyle style = MoveStyle.CatmullRom)
     {
         this.finalPointMask = 0;
-        return _Goto(to, power, near, targetVolume, algorithm, round, solve, colliderHandle, style);
+        return _Goto(to, power, near, targetVolume, algorithm, round, colliderHandle, style);
     }
 
     public STask<bool> Goto(int2 to,
@@ -139,13 +138,12 @@ public class PathFindingAStarComponent : SComponent
         AStarVolume targetVolume = null,
         PathFindingMethod algorithm = PathFindingMethod.AStar,
         PathFindingRound round = PathFindingRound.R4,
-        PathFindingSolve solve = PathFindingSolve.Best,
         PathFindingColliderHandle colliderHandle = PathFindingColliderHandle.None,
         MoveStyle style = MoveStyle.CatmullRom)
     {
         this.finalPointMask = 2;
         this.finalQuaternion = quaternion;
-        return _Goto(to, power, near, targetVolume, algorithm, round, solve, colliderHandle, style);
+        return _Goto(to, power, near, targetVolume, algorithm, round, colliderHandle, style);
     }
 
     public STask<bool> Goto(float3 point,
@@ -154,13 +152,12 @@ public class PathFindingAStarComponent : SComponent
         AStarVolume targetVolume = null,
         PathFindingMethod algorithm = PathFindingMethod.AStar,
         PathFindingRound round = PathFindingRound.R4,
-        PathFindingSolve solve = PathFindingSolve.Best,
         PathFindingColliderHandle colliderHandle = PathFindingColliderHandle.None,
         MoveStyle style = MoveStyle.CatmullRom)
     {
         this.finalPointMask = 1;
         this.finalPoint = point;
-        return _Goto(_astar.GetXY(point), power, near, targetVolume, algorithm, round, solve, colliderHandle, style);
+        return _Goto(_astar.GetXY(point), power, near, targetVolume, algorithm, round, colliderHandle, style);
     }
 
     public STask<bool> Goto(float3 point,
@@ -170,14 +167,13 @@ public class PathFindingAStarComponent : SComponent
         AStarVolume targetVolume = null,
         PathFindingMethod algorithm = PathFindingMethod.AStar,
         PathFindingRound round = PathFindingRound.R4,
-        PathFindingSolve solve = PathFindingSolve.Best,
         PathFindingColliderHandle colliderHandle = PathFindingColliderHandle.None,
         MoveStyle style = MoveStyle.CatmullRom)
     {
         this.finalPointMask = 1 | 2;
         this.finalPoint = point;
         this.finalQuaternion = quaternion;
-        return _Goto(_astar.GetXY(point), power, near, targetVolume, algorithm, round, solve, colliderHandle, style);
+        return _Goto(_astar.GetXY(point), power, near, targetVolume, algorithm, round, colliderHandle, style);
     }
 
     async STask<bool> _Goto(int2 to,
@@ -186,7 +182,6 @@ public class PathFindingAStarComponent : SComponent
         AStarVolume targetVolume = null,
         PathFindingMethod algorithm = PathFindingMethod.AStar,
         PathFindingRound round = PathFindingRound.R4,
-        PathFindingSolve solve = PathFindingSolve.Best,
         PathFindingColliderHandle colliderHandle = PathFindingColliderHandle.None,
         MoveStyle style = MoveStyle.CatmullRom)
     {
@@ -196,7 +191,7 @@ public class PathFindingAStarComponent : SComponent
         var vs = ++_callVersion;
         if (colliderHandle == PathFindingColliderHandle.None)
         {
-            if (this.Finding(to, power, near, targetVolume, algorithm, round, solve))
+            if (this.Finding(to, power, near, targetVolume, algorithm, round))
             {
                 point_float.Clear();
                 this.GetFindingPoints(point_float);
@@ -213,7 +208,7 @@ public class PathFindingAStarComponent : SComponent
         {
             do
             {
-                if (this.Finding(to, power, near, targetVolume, algorithm, round, solve))
+                if (this.Finding(to, power, near, targetVolume, algorithm, round))
                 {
                     point_float.Clear();
                     this.GetFindingPoints(point_float);
@@ -278,9 +273,32 @@ public class PathFindingAStarComponent : SComponent
         ret.Reverse(index, ret.Count - index);
         var c = this.Entity.GetComponent<TransformComponent>();
         if (c != null)
-            ret[0] = c.position;
+            ret[index] = c.position;
         if ((this.finalPointMask & 1) != 0)
-            ret[len - 1] = this.finalPoint;
+            ret[index + len - 1] = this.finalPoint;
+    }
+
+    /// <summary>Appends world-space waypoints to a caller-allocated list.</summary>
+    public void GetFindingPoints(NativeList<float3> ret)
+    {
+        if (!Finder.findResult) return;
+        var nodes = Finder.job.nodes;
+        var node = nodes[nodes.Length - 1];
+        int start = ret.Length;
+        int end = start + node.step;
+        ret.Length = end + 1;
+        for (int index = end; ; index--)
+        {
+            ret[index] = _astar.GetPosition(node.xy);
+            if (node.link == -1)
+                break;
+            node = nodes[node.link];
+        }
+        var transform = Entity.GetComponent<TransformComponent>();
+        if (transform != null)
+            ret[start] = transform.position;
+        if ((finalPointMask & 1) != 0)
+            ret[end] = finalPoint;
     }
 
     public void SetPoint(float3 point, bool setPosition = true)
