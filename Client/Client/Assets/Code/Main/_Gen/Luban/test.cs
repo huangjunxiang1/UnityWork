@@ -19,7 +19,6 @@ public readonly partial struct test
     public test(ByteBuf _buf) 
     {
         Id = _buf.ReadInt();
-        V1 = _buf.ReadInt();
         {int n0 = _buf.ReadSize(); V2 = new UnsafeList<int>(n0, Allocator.Persistent);for(var i0 = 0 ; i0 < n0 ; i0++) { int _e0;  _e0 = _buf.ReadInt(); V2.Add(_e0);}}
         V3 = global::Native.TestBean.DeserializeTestBean(_buf);
         {int n0 = _buf.ReadSize(); V4 = new UnsafeList<TestBean>(n0, Allocator.Persistent);for(var i0 = 0 ; i0 < n0 ; i0++) { TestBean _e0;  _e0 = global::Native.TestBean.DeserializeTestBean(_buf); V4.Add(_e0);}}
@@ -34,7 +33,6 @@ public readonly partial struct test
     /// 描述描述
     /// </summary>
     public readonly int Id;
-    public readonly int V1;
     public readonly UnsafeList<int> V2;
     public readonly TestBean V3;
     public readonly UnsafeList<TestBean> V4;
@@ -60,7 +58,6 @@ public readonly partial struct test
     {
         return "{ "
         + "id:" + Id + ","
-        + "v1:" + V1 + ","
         + "v2:" + Luban.StringUtil.CollectionToString(V2) + ","
         + "v3:" + V3 + ","
         + "v4:" + Luban.StringUtil.CollectionToString(V4) + ","

@@ -1,4 +1,4 @@
-﻿using Newtonsoft;
+using Newtonsoft;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Concurrent;
@@ -15,6 +15,8 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.Compilation;
 using UnityEngine;
+using UnityEngine.UIElements;
+using UnityEditor.UIElements;
 
 partial class RPCWindow
 {
@@ -24,25 +26,44 @@ partial class RPCWindow
         bool isDisposed = false;
 
         string localIP = "127.0.0.1";
-        TcpListener _listener;
+        volatile TcpListener _listener;
         bool _isRunning = false;
         int _serverPort = 8888;
-        bool _enableVerifyCode = true;
-        string _VerifyCode = "";
+        volatile bool _enableVerifyCode = true;
+        volatile string _VerifyCode = "";
         List<RPCParamItem> _serverParams = new List<RPCParamItem>();
-        bool _serverParamsExpanded = false;
-        LogFilter _logFilter = LogFilter.All;
-        string _LogSearch = "";
-        ConcurrentDictionary<TcpClient, bool> clients = new();
-        RemoteExcuteInfo currentExcuteInfo = new();
-        SynchronizationContext _unityContext;
+        readonly ConcurrentDictionary<TcpClient, (string endpoint, SemaphoreSlim writes)> clients = new();
+        readonly List<LogEntry> logs = new();
+        // Published on the editor thread before invoking each method; readers never mutate a snapshot.
+        volatile RemoteExcuteInfo currentExcuteInfo = new();
+        Dictionary<string, string> executionArgs;
+        int nextMethodIndex;
+        bool suppressRecovery;
+        const string ExecutionCheckpointKey = "RPC_currentExcuteInfo";
 
         Dictionary<string, List<(MethodInfo method, RPCAttribute attr)>> _rpcMethodsByRemote = null;
         Dictionary<string, MethodInfo> _rpcMethodsByQuery = new();
+
+        static IEnumerable<Type> GetLoadableTypes(System.Reflection.Assembly assembly)
+        {
+            try
+            {
+                return assembly.GetTypes();
+            }
+            catch (ReflectionTypeLoadException error)
+            {
+                var reasons = error.LoaderExceptions
+                    .Where(exception => exception != null)
+                    .Select(exception => exception.Message)
+                    .Distinct();
+                Debug.LogWarning($"[RPC] {assembly.GetName().Name} 部分类型加载失败：\n{string.Join("\n", reasons)}");
+                return error.Types.OfType<Type>();
+            }
+        }
+
         public RPCWindow_Server(RPCWindow window)
         {
             this.window = window;
-            _unityContext = SynchronizationContext.Current;
 
             _rpcMethodsByRemote = new Dictionary<string, List<(MethodInfo, RPCAttribute)>>();
 #if UNITY_6000_0_OR_NEWER
@@ -51,7 +72,11 @@ partial class RPCWindow
             foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
 #endif
             {
-                foreach (var type in asm.GetTypes())
+                if (asm != typeof(RPCAttribute).Assembly &&
+                    !asm.GetReferencedAssemblies().Any(reference => reference.Name == typeof(RPCAttribute).Assembly.GetName().Name))
+                    continue;
+
+                foreach (var type in GetLoadableTypes(asm))
                 {
                     {
                         var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
@@ -119,32 +144,30 @@ partial class RPCWindow
 
             try
             {
-                var currentExcuteInfo_json = SessionState.GetString("RPC_currentExcuteInfo", "");
-                SessionState.EraseString("RPC_currentExcuteInfo");
+                var currentExcuteInfo_json = SessionState.GetString(ExecutionCheckpointKey, "");
+                SessionState.EraseString(ExecutionCheckpointKey);
                 if (!string.IsNullOrEmpty(currentExcuteInfo_json))
                 {
-                    var info = JsonConvert.DeserializeObject<RemoteExcuteInfo>(currentExcuteInfo_json);
+                    var info = JsonConvert.DeserializeObject<ExecutionCheckpoint>(currentExcuteInfo_json);
 
                     if (!info.isExecuting)
                         return;
                     if (!_rpcMethodsByRemote.TryGetValue(info.remote, out var list))
                         return;
-                    if (list.Count != info.methods.Count)
-                        return;
-                    for (int i = 0; i < list.Count; i++)
-                    {
-                        if (list[i].method.Name != info.methods[i])
-                            return;
-                    }
-                    currentExcuteInfo = info;
-                    currentExcuteInfo.currentMethodIndex++;
-                    reStatus();
+                    var methodNames = new HashSet<string>(info.methods);
+                    list = list.FindAll(item => methodNames.Contains(item.method.Name));
+                    int nextMethod = info.nextMethodIndex ?? info.currentMethodIndex;
+                    if (!list.Select(item => item.method.Name).SequenceEqual(info.methods) ||
+                        nextMethod < 0 || nextMethod >= list.Count) return;
+                    var result = new RPCResult { cmd = (int)RPCCmdId.ExcuteRemote };
+                    var args = new RPCArgs(info.args ?? new Dictionary<string, string>()) { IsResuming = true };
+                    ExcuteRemote(list, args, result, nextMethod);
                 }
             }
             catch (Exception e)
             { AppendLog("重启状态失败 e=" + e); }
         }
-        void getHostIP()
+        async void getHostIP()
         {
             try
             {
@@ -185,34 +208,47 @@ partial class RPCWindow
             if (string.IsNullOrEmpty(msg)) return;
             msg = $"[{DateTime.Now:HH:mm:ss}]{msg.Trim('\0').Trim()}";
             var entry = new LogEntry() { message = msg, type = type };
-            window._allLogs.Add(entry);
-            window.WaitRepaint();
+            window.actions.Enqueue(() => logs.Add(entry));
         }
-        async void StartServer()
+        void StartServer()
         {
+            if (_isRunning || isDisposed) return;
+            TcpListener listener = null;
             try
             {
-                _listener?.Stop();
-                _listener = new TcpListener(IPAddress.Any, _serverPort);
-                _listener.Start();
+                listener = new TcpListener(IPAddress.Any, _serverPort);
+                listener.Start();
+                _listener = listener;
                 _isRunning = true;
                 EditorPrefs.SetBool(window.GetCombineKey("RPC_ServerShouldRun"), true);
                 AppendLog($"服务器启动，监听端口 {_serverPort}");
             }
             catch (Exception e)
             {
+                listener?.Stop();
                 AppendLog($"启动失败: {e.Message}", LogType.Error);
                 return;
             }
             window.WaitRepaint();
+            _ = Task.Run(() => AcceptClients(listener));
+        }
 
-            while (true)
+        async Task AcceptClients(TcpListener listener)
+        {
+            while (_listener == listener)
             {
                 try
                 {
-                    var client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
-                    clients.TryAdd(client, true);
-                    handleClient(client);
+                    var client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                    string endpoint = client.Client.RemoteEndPoint.ToString();
+                    clients.TryAdd(client, (endpoint, new SemaphoreSlim(1, 1)));
+                    if (_listener != listener)
+                    {
+                        clients.TryRemove(client, out _);
+                        client.Dispose();
+                        return;
+                    }
+                    _ = HandleClient(client, endpoint, listener);
                 }
                 catch (Exception)
                 { return; }
@@ -220,188 +256,192 @@ partial class RPCWindow
         }
         void StopServer()
         {
+            if (!_isRunning) return;
             _isRunning = false;
-            _listener?.Stop();
+            var listener = _listener;
+            _listener = null;
+            listener?.Stop();
+            foreach (var client in clients.Keys)
+                if (clients.TryRemove(client, out _)) client.Dispose();
             AppendLog("停止服务");
         }
-        async void handleClient(TcpClient tcp)
+        async Task HandleClient(TcpClient tcp, string endpoint, TcpListener listener)
         {
-            AppendLog($"[{tcp.Client.RemoteEndPoint as IPEndPoint}]连接到服务");
-            byte[] buffer = new byte[2048];
-            while (_isRunning)
+            AppendLog($"[{endpoint}]连接到服务");
+            var header = new byte[4];
+            try
             {
-                try
+                var stream = tcp.GetStream();
+                while (_listener == listener)
                 {
-                    int len = await tcp.GetStream().ReadAsync(buffer, 0, 4).ConfigureAwait(false);
-                    if (len <= 0)
-                    {
-                        AppendLog($"断开连接: {tcp.Client.RemoteEndPoint as IPEndPoint}", LogType.Log);
-                        tcp.Close();
-                        tcp.Dispose();
-                        clients.TryRemove(tcp, out _);
-                        return;
-                    }
-                    int byteCnt = buffer[0];
-                    byteCnt |= buffer[1] << 8;
-                    byteCnt |= buffer[2] << 16;
-                    byteCnt |= buffer[3] << 32;
-                    await tcp.GetStream().ReadAsync(buffer, 0, byteCnt);
-                    var json = Encoding.UTF8.GetString(buffer, 0, byteCnt);
-
+                    string json = await ReadFrame(stream, header).ConfigureAwait(false);
+                    if (json == null) break;
                     RPCCommand cmd;
                     try
                     {
                         cmd = JsonConvert.DeserializeObject<RPCCommand>(json);
                     }
-                    catch (Exception)
+                    catch (JsonException)
                     {
-                        AppendLog($"异常命令: {json}", LogType.Error);
-                        RPCResult error = new() { code = (int)LogType.Error, message = $"异常命令: {json}" };
-                        send(tcp, error);
+                        send(tcp, new RPCResult { code = (int)LogType.Error, message = "异常命令" });
                         continue;
                     }
+                    if (cmd == null) continue;
                     AppendLog($"收到命令: {(RPCCmdId)cmd.cmd}");
-                    RPCResult result = new() { cmd = cmd.cmd, requestId = cmd.requestId };
-                    for (int i = 0; i < _serverParams.Count; i++)
+                    var result = new RPCResult { cmd = cmd.cmd, requestId = cmd.requestId };
+                    if ((RPCCmdId)cmd.cmd == RPCCmdId.GetStatus)
                     {
-                        if (_serverParams[i].enabled && !cmd.paramItems.ContainsKey(_serverParams[i].key))
-                            cmd.paramItems[_serverParams[i].key] = _serverParams[i].value;
-                    }
-                    var args = new RPCArgs(cmd.paramItems);
-                    if (string.IsNullOrEmpty(cmd.remote))
-                    {
-                        result.code = (int)LogType.Error;
-                        result.message = "远程函数为空";
-                        send(tcp, result);
-                        continue;
-                    }
-                    switch ((RPCCmdId)cmd.cmd)
-                    {
-                        case RPCCmdId.GetStatus:
+                        var remote = cmd.remote ?? "";
+                        if (_rpcMethodsByRemote.TryGetValue(remote, out var methods))
+                            result.methods.AddRange(methods.Select(item => item.method.Name));
+                        if (_rpcMethodsByQuery.TryGetValue(remote, out var query))
+                        {
+                            // The correlated reply still carries the query result for existing clients.
+                            // Publish execution state immediately while the Unity query waits for its thread.
+                            send(tcp, new RPCResult { cmd = (int)RPCCmdId.ExcuteRemote, currentExcuteInfo = currentExcuteInfo });
+                            window.actions.Enqueue(() =>
                             {
-                                result.currentExcuteInfo = currentExcuteInfo;
-                                if (_rpcMethodsByRemote.TryGetValue(cmd.remote, out var methods))
-                                    result.methods.AddRange(methods.Select(t => t.method.Name));
-                                if (_rpcMethodsByQuery.TryGetValue(cmd.remote, out var m))
-                                {
-                                    try
-                                    {
-                                        object ro = null;
-                                        await window.WaitMainThread(() =>
-                                        {
-                                            var ps = m.GetParameters();
-                                            if (ps.Length == 0)
-                                                ro = m.Invoke(null, null);
-                                            else if (ps.Length == 1 && ps[0].ParameterType == typeof(RPCArgs))
-                                                ro = m.Invoke(null, new object[] { args });
-                                            else
-                                            {
-                                                result.code = (int)LogType.Error;
-                                                result.message = "远程函数参数定义不正确";
-                                            }
-                                        });
-                                        if (result.code != -1)
-                                        {
-                                            send(tcp, result);
-                                            continue;
-                                        }
-                                        result.envVar = ro as Dictionary<string, string>;
-                                    }
-                                    catch (Exception e)
-                                    {
-                                        result.code = (int)LogType.Error;
-                                        result.message = "远程查询执行出错 e=" + e;
-                                        send(tcp, result);
-                                        continue;
-                                    }
-                                }
-                                send(tcp, result);
-
-                                if (currentExcuteInfo.isExecuting)
-                                {
-                                    result.code = (int)LogType.Log;
-                                    result.message = $"正在执行({currentExcuteInfo.currentMethodIndex + 1}/{currentExcuteInfo.totalMethodCount})... {currentExcuteInfo.methods[currentExcuteInfo.currentMethodIndex]}";
-                                    send(tcp, result);
-                                }
-                            }
-                            break;
-                        case RPCCmdId.ExcuteRemote:
-                            {
-                                if (_enableVerifyCode)
-                                {
-                                    if (string.IsNullOrEmpty(cmd.verifyCode) || cmd.verifyCode != _VerifyCode)
-                                    {
-                                        result.code = (int)LogType.Error;
-                                        result.message = "校验码错误";
-                                        send(tcp, result);
-                                        continue;
-                                    }
-                                }
-
-                                if (!_rpcMethodsByRemote.TryGetValue(cmd.remote, out var methods))
-                                {
-                                    result.code = (int)LogType.Error;
-                                    result.message = "远程函数不存在";
-                                    send(tcp, result);
-                                    continue;
-                                }
-
-                                var list = string.IsNullOrEmpty(cmd.methodName) ? methods : methods.FindAll(t => t.method.Name == cmd.methodName);
-                                if (list.Count == 0)
-                                {
-                                    result.code = (int)LogType.Error;
-                                    result.message = "可执行远程列表为空";
-                                    send(tcp, result);
-                                    continue;
-                                }
-
-                                if (currentExcuteInfo.isExecuting)
-                                {
-                                    result.code = (int)LogType.Log;
-                                    result.message = "任务进行中 请稍后";
-                                    send(tcp, result);
-                                    continue;
-                                }
-
-                                currentExcuteInfo.currentMethodIndex = 0;
-                                ExcuteRemote(list, args, result);
-                            }
-                            break;
-                        default:
-                            break;
+                                if (clients.ContainsKey(tcp)) QueryStatus(tcp, cmd, query, result);
+                            });
+                        }
+                        else SendStatus(tcp, result);
                     }
-                }
-                catch (Exception e)
-                {
-                    AppendLog($"断开连接: {tcp.Client.RemoteEndPoint as IPEndPoint}", LogType.Log);
-                    tcp.Close();
-                    tcp.Dispose();
-                    clients.TryRemove(tcp, out _);
-                    return;
+                    else if ((RPCCmdId)cmd.cmd == RPCCmdId.ExcuteRemote)
+                    {
+                        if (currentExcuteInfo.isExecuting)
+                        {
+                            if (VerifyRequest(tcp, cmd, result)) SendBusy(tcp, result);
+                        }
+                        else window.actions.Enqueue(() =>
+                        {
+                            if (_listener == listener) ExecuteRequest(tcp, cmd, result);
+                        });
+                    }
                 }
             }
+            catch (Exception e) when (e is IOException || e is SocketException || e is ObjectDisposedException || e is InvalidOperationException) { }
+            finally
+            {
+                clients.TryRemove(tcp, out _);
+                tcp.Dispose();
+                AppendLog($"断开连接: {endpoint}");
+            }
         }
-        async void send(TcpClient client, RPCResult result)
+
+        RPCArgs GetArguments(RPCCommand cmd)
         {
-            if (result.code != -1)
-                AppendLog($"发送消息到[{client.Client.RemoteEndPoint as IPEndPoint}]  [{result.message}]", (LogType)result.code);
-            var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(result));
-            var tmp = new byte[bytes.Length + 4];
-            Array.Copy(bytes, 0, tmp, 4, bytes.Length);
-            tmp[0] = (byte)(bytes.Length >> 0);
-            tmp[1] = (byte)(bytes.Length >> 8);
-            tmp[2] = (byte)(bytes.Length >> 16);
-            tmp[3] = (byte)(bytes.Length >> 24);
+            cmd.paramItems ??= new Dictionary<string, string>();
+            foreach (var item in _serverParams)
+                if (item.enabled && !cmd.paramItems.ContainsKey(item.key))
+                    cmd.paramItems[item.key] = item.value;
+            return new RPCArgs(cmd.paramItems);
+        }
+
+        void QueryStatus(TcpClient tcp, RPCCommand cmd, MethodInfo query, RPCResult result)
+        {
             try
             {
-                await client.GetStream().WriteAsync(tmp, 0, tmp.Length);
+                var parameters = query.GetParameters();
+                if (parameters.Length == 0)
+                    result.envVar = query.Invoke(null, null) as Dictionary<string, string>;
+                else if (parameters.Length == 1 && parameters[0].ParameterType == typeof(RPCArgs))
+                    result.envVar = query.Invoke(null, new object[] { GetArguments(cmd) }) as Dictionary<string, string>;
+                else
+                    throw new ArgumentException("远程函数参数定义不正确");
             }
             catch (Exception e)
             {
-                AppendLog($"断开连接: {client.Client.RemoteEndPoint as IPEndPoint}", LogType.Log);
+                result.code = (int)LogType.Error;
+                var cause = e is TargetInvocationException invocation && invocation.InnerException != null
+                    ? invocation.InnerException : e;
+                result.message = $"远程查询执行出错 [{cmd.remote} · {query.DeclaringType?.FullName}.{query.Name}]: {cause.GetType().Name}: {cause.Message}";
+                Debug.LogError($"{result.message}\n{cause}");
+            }
+            SendStatus(tcp, result);
+        }
+
+        void SendStatus(TcpClient tcp, RPCResult result)
+        {
+            var state = currentExcuteInfo;
+            result.currentExcuteInfo = state;
+            send(tcp, result);
+            if (state.isExecuting && result.code == -1)
+            {
+                result.code = (int)LogType.Log;
+                result.message = $"正在执行({state.currentMethodIndex + 1}/{state.totalMethodCount})... {state.methods[state.currentMethodIndex]}";
+                send(tcp, result);
+            }
+        }
+
+        void SendBusy(TcpClient tcp, RPCResult result)
+        {
+            result.code = (int)LogType.Log;
+            result.message = "任务进行中 请稍后";
+            send(tcp, result);
+        }
+
+        bool VerifyRequest(TcpClient tcp, RPCCommand cmd, RPCResult result)
+        {
+            if (!_enableVerifyCode || (!string.IsNullOrEmpty(cmd.verifyCode) && cmd.verifyCode == _VerifyCode)) return true;
+            result.code = (int)LogType.Error;
+            result.message = "校验码错误";
+            send(tcp, result);
+            return false;
+        }
+
+        void ExecuteRequest(TcpClient tcp, RPCCommand cmd, RPCResult result)
+        {
+            if (!VerifyRequest(tcp, cmd, result)) return;
+            if (string.IsNullOrEmpty(cmd.remote))
+                result.message = "远程函数为空";
+            else if (!_rpcMethodsByRemote.TryGetValue(cmd.remote, out var methods))
+                result.message = "远程函数不存在";
+            else if (currentExcuteInfo.isExecuting)
+            {
+                SendBusy(tcp, result);
+                return;
+            }
+            else
+            {
+                var list = string.IsNullOrEmpty(cmd.methodName) ? methods : methods.FindAll(t => t.method.Name == cmd.methodName);
+                if (list.Count > 0)
+                {
+                    ExcuteRemote(list, GetArguments(cmd), result);
+                    return;
+                }
+                result.message = "可执行远程列表为空";
+            }
+            result.code = (int)LogType.Error;
+            send(tcp, result);
+        }
+        async void send(TcpClient client, RPCResult result)
+        {
+            if (!clients.TryGetValue(client, out var connection)) return;
+            if (result.code != -1)
+                AppendLog($"发送消息到[{connection.endpoint}]  [{result.message}]", (LogType)result.code);
+            var tmp = EncodeFrame(JsonConvert.SerializeObject(result));
+            if (tmp == null)
+            {
+                tmp = EncodeFrame(JsonConvert.SerializeObject(new RPCResult
+                {
+                    cmd = result.cmd,
+                    requestId = result.requestId,
+                    code = (int)LogType.Error,
+                    message = "服务器响应超过 4 MiB"
+                }));
+            }
+            await connection.writes.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await client.GetStream().WriteAsync(tmp, 0, tmp.Length).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                AppendLog($"断开连接: {connection.endpoint}", LogType.Log);
                 client.Close();
                 clients.TryRemove(client, out _);
             }
+            finally { connection.writes.Release(); }
         }
         void sendToAll(RPCResult result)
         {
@@ -410,24 +450,31 @@ partial class RPCWindow
             foreach (var item in clients.Keys)
                 send(item, result);
         }
-        async void ExcuteRemote(List<(MethodInfo method, RPCAttribute attr)> methods, RPCArgs args, RPCResult result)
+        async void ExcuteRemote(List<(MethodInfo method, RPCAttribute attr)> methods, RPCArgs args, RPCResult result, int firstMethod = 0)
         {
-            if (methods.Count > 0)
-                currentExcuteInfo.remote = methods[0].attr.Remote;
-            currentExcuteInfo.isExecuting = true;
-            currentExcuteInfo.methods.Clear();
-            currentExcuteInfo.methods.AddRange(_rpcMethodsByRemote[this.currentExcuteInfo.remote].Select(t => t.method.Name));
-            currentExcuteInfo.args = args.map;
-            currentExcuteInfo.totalMethodCount = methods.Count;
+            executionArgs = args.map;
+            suppressRecovery = false;
+            nextMethodIndex = firstMethod;
+            currentExcuteInfo = new RemoteExcuteInfo
+            {
+                revision = currentExcuteInfo.revision + 1,
+                isExecuting = true,
+                remote = methods[0].attr.Remote,
+                methods = methods.Select(item => item.method.Name).ToList(),
+                currentMethodIndex = firstMethod,
+                totalMethodCount = methods.Count
+            };
             result.currentExcuteInfo = currentExcuteInfo;
             result.code = -1;
             sendToAll(result);
             bool hasError = false;
 
-            for (int i = currentExcuteInfo.currentMethodIndex; i < methods.Count; i++)
+            for (int i = firstMethod; i < methods.Count; i++)
             {
                 var method = methods[i];
-                currentExcuteInfo.currentMethodIndex = i;
+                if (i != firstMethod)
+                    currentExcuteInfo = currentExcuteInfo.WithProgress(i, true);
+                result.currentExcuteInfo = currentExcuteInfo;
 
                 result.code = (int)LogType.Log;
                 result.message = $"正在执行({currentExcuteInfo.currentMethodIndex + 1}/{currentExcuteInfo.totalMethodCount})... {method.method.Name}";
@@ -574,9 +621,12 @@ partial class RPCWindow
                         sendToAll(result);
                     }
                 }
+                if (hasError) break;
+                nextMethodIndex = i + 1;
             }
 
-            currentExcuteInfo.isExecuting = false;
+            currentExcuteInfo = currentExcuteInfo.WithProgress(currentExcuteInfo.currentMethodIndex, false);
+            result.currentExcuteInfo = currentExcuteInfo;
             result.code = -1;
             sendToAll(result);
             if (!hasError)
@@ -588,152 +638,128 @@ partial class RPCWindow
         }
         async void reload()
         {
-            if (currentExcuteInfo.isExecuting && currentExcuteInfo.currentMethodIndex < currentExcuteInfo.totalMethodCount - 1)
+            if (!suppressRecovery && currentExcuteInfo.isExecuting && nextMethodIndex < currentExcuteInfo.totalMethodCount)
             {
                 try
                 {
-                    var json = JsonConvert.SerializeObject(currentExcuteInfo);
-                    SessionState.SetString("RPC_currentExcuteInfo", json);
+                    var checkpoint = Newtonsoft.Json.Linq.JObject.FromObject(currentExcuteInfo);
+                    checkpoint["args"] = Newtonsoft.Json.Linq.JObject.FromObject(executionArgs);
+                    checkpoint["nextMethodIndex"] = nextMethodIndex;
+                    SessionState.SetString(ExecutionCheckpointKey, checkpoint.ToString(Formatting.None));
                 }
                 catch (Exception e)
                 { Debug.LogError("保存服务状态失败 " + e); }
             }
             else
-                SessionState.EraseString("RPC_currentExcuteInfo");
+                SessionState.EraseString(ExecutionCheckpointKey);
             sendToAll(new RPCResult { message = "程序集重载", code = (int)LogType.Log });
             await Task.Delay(1);//延迟一帧  能发送到就发送   不能就不管了
             this.StopServer();
         }
-        void reStatus()
+        sealed class ExecutionCheckpoint : RemoteExcuteInfo
         {
-            var rst = new RPCResult { cmd = (int)RPCCmdId.ExcuteRemote };
-            ExcuteRemote(_rpcMethodsByRemote[currentExcuteInfo.remote], new RPCArgs(new Dictionary<string, string>(currentExcuteInfo.args)), rst);
+            public Dictionary<string, string> args { get; set; }
+            public int? nextMethodIndex { get; set; }
         }
 
+        void ClearExecutionState()
+        {
+            bool running = currentExcuteInfo.isExecuting;
+            string message = running
+                ? "当前任务仍在运行。清理后，程序集重载时将跳过该任务的恢复。如果任务一直卡住，请重启服务端 Unity 编辑器。"
+                : "清除任务恢复记录，并向已连接的客户端同步空闲状态？";
+            if (!EditorUtility.DisplayDialog("清理任务状态", message, "清理", "取消")) return;
+
+            SessionState.EraseString(ExecutionCheckpointKey);
+            suppressRecovery = true;
+            if (currentExcuteInfo.isExecuting)
+            {
+                AppendLog("已清理恢复记录。当前任务结束前，执行按钮仍会禁用。");
+                return;
+            }
+
+            currentExcuteInfo = new RemoteExcuteInfo { revision = currentExcuteInfo.revision + 1 };
+            executionArgs = null;
+            nextMethodIndex = 0;
+            sendToAll(new RPCResult { cmd = (int)RPCCmdId.ExcuteRemote, currentExcuteInfo = currentExcuteInfo });
+            AppendLog("已清理任务状态，并同步空闲状态。");
+        }
         public void Dispose()
         {
             isDisposed = true;
             AssemblyReloadEvents.beforeAssemblyReload -= reload;
             StopServer();
         }
-        public void Update()
+        public void BuildUI(VisualElement parent, VisualElement logPane)
         {
+            var service = Card(parent, "监听服务");
+            var summary = Row(service);
+            var address = new Label();
+            address.AddToClassList("rpc-connection-name");
+            var status = new Label();
+            status.AddToClassList("rpc-status");
+            summary.Add(address);
+            summary.Add(status);
+            var actions = Row(service);
+            var card = Card(parent, "连接设置");
+            var ip = TextInput(card, "本机地址", localIP, _ => { });
+            ip.isReadOnly = true;
+            var path = TextInput(card, "项目路径", Application.dataPath, _ => { });
+            path.isReadOnly = true;
+            var copy = Row(card);
+            ActionButton(copy, "复制地址", () => GUIUtility.systemCopyBuffer = localIP);
+            ActionButton(copy, "复制路径", () => GUIUtility.systemCopyBuffer = Application.dataPath);
 
-        }
-
-        public void DrawUI()
-        {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("本机局域网 IP:", GUILayout.Width(120));
-            GUI.enabled = false;
-            EditorGUILayout.TextField(localIP, GUILayout.ExpandWidth(true));
-            GUI.enabled = true;
-            if (GUILayout.Button("复制", GUILayout.Width(60)))
-                GUIUtility.systemCopyBuffer = localIP;
-            GUI.enabled = false;
-            EditorGUILayout.TextField(Application.dataPath, GUILayout.ExpandWidth(true));
-            GUI.enabled = true;
-            if (GUILayout.Button("复制", GUILayout.Width(60)))
-                GUIUtility.systemCopyBuffer = Application.dataPath;
-            EditorGUILayout.EndHorizontal();
-            GUILayout.Space(10);
-
-            EditorGUILayout.LabelField("服务端配置", EditorStyles.boldLabel);
-            int newPort = EditorGUILayout.IntField("监听端口", _serverPort);
-            if (newPort != _serverPort)
+            NumberInput(card, "监听端口", _serverPort, value =>
             {
-                _serverPort = newPort;
-                EditorPrefs.SetInt(window.GetCombineKey("RPC_ServerPort"), _serverPort);
-            }
-
-            EditorGUILayout.BeginHorizontal();
-            var newEnable = EditorGUILayout.Toggle(_enableVerifyCode, GUILayout.Width(20));
-            if (newEnable != _enableVerifyCode)
+                _serverPort = value;
+                EditorPrefs.SetInt(window.GetCombineKey("RPC_ServerPort"), value);
+            });
+            var verify = new Toggle("启用校验码") { value = _enableVerifyCode };
+            verify.RegisterValueChangedCallback(e =>
             {
-                _enableVerifyCode = newEnable;
-                EditorPrefs.SetBool(window.GetCombineKey("RPC_EnableVerifyCode"), _enableVerifyCode);
-            }
-            EditorGUILayout.LabelField("校验码:", GUILayout.Width(50));
-            string newCode = EditorGUILayout.TextField(_VerifyCode);
-            if (newCode != _VerifyCode)
+                _enableVerifyCode = e.newValue;
+                EditorPrefs.SetBool(window.GetCombineKey("RPC_EnableVerifyCode"), e.newValue);
+            });
+            card.Add(verify);
+            TextInput(card, "校验码", _VerifyCode, value =>
             {
-                _VerifyCode = newCode;
-                EditorPrefs.SetString(window.GetCombineKey("RPC_VerifyCode"), _VerifyCode);
-            }
-            EditorGUILayout.EndHorizontal();
+                _VerifyCode = value;
+                EditorPrefs.SetString(window.GetCombineKey("RPC_VerifyCode"), value);
+            });
+            ParamsUI(card, "服务器全局参数", _serverParams, () =>
+                EditorPrefs.SetString(window.GetCombineKey("RPC_ServerParams"), JsonConvert.SerializeObject(_serverParams)));
 
-            GUILayout.Space(10);
-
-            EditorGUILayout.BeginHorizontal();
-            string serverArrow = _serverParamsExpanded ? "▼" : "▶";
-            if (GUILayout.Button(serverArrow, GUILayout.Width(25)))
-                _serverParamsExpanded = !_serverParamsExpanded;
-            EditorGUILayout.LabelField($"服务器全局参数({_serverParams.Count})", EditorStyles.boldLabel);
-            if (_serverParamsExpanded)
+            var start = ActionButton(actions, "启动服务器", () =>
             {
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("添加参数", GUILayout.Width(80)))
-                {
-                    _serverParams.Add(new RPCParamItem());
-                    EditorPrefs.SetString(window.GetCombineKey("RPC_ServerParams"), JsonConvert.SerializeObject(_serverParams));
-                }
-            }
-            EditorGUILayout.EndHorizontal();
-
-            if (_serverParamsExpanded)
-            {
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Space(45);
-                EditorGUILayout.BeginVertical();
-                window.DrawParamContent(_serverParams, () =>
-                {
-                    EditorPrefs.SetString(window.GetCombineKey("RPC_ServerParams"), JsonConvert.SerializeObject(_serverParams));
-                });
-                EditorGUILayout.EndVertical();
-                EditorGUILayout.EndHorizontal();
-            }
-
-            GUILayout.Space(10);
-            EditorGUILayout.BeginHorizontal();
-            GUI.enabled = !_isRunning;
-            if (GUILayout.Button("启动服务器", GUILayout.Height(30)))
-            {
-                EditorPrefs.SetBool(window.GetCombineKey("RPC_ServerShouldRun"), true);
                 StartServer();
-            }
-            GUI.enabled = _isRunning;
-            if (GUILayout.Button("停止服务器", GUILayout.Height(30)))
+            }, true);
+            var stop = ActionButton(actions, "停止服务器", () =>
             {
                 EditorPrefs.SetBool(window.GetCombineKey("RPC_ServerShouldRun"), false);
                 StopServer();
-            }
-            GUI.enabled = true;
-            EditorGUILayout.EndHorizontal();
-
-            GUILayout.Space(10);
-            EditorGUILayout.LabelField($"服务器状态: {(_isRunning ? "运行中" : "已停止")}", _isRunning ? EditorStyles.boldLabel : EditorStyles.label);
-
-            GUILayout.Space(10);
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("服务端日志", EditorStyles.boldLabel);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Label("搜索:", GUILayout.Width(35));
-            _LogSearch = EditorGUILayout.TextField(_LogSearch, GUILayout.Width(150));
-            GUILayout.Space(10);
-            if (GUILayout.Button("清理日志", GUILayout.Width(80)))
+            });
+            ActionButton(actions, "清理任务状态", ClearExecutionState).tooltip = "清除任务恢复记录";
+            var taskStatus = new Label();
+            taskStatus.AddToClassList("rpc-caption");
+            service.Add(taskStatus);
+            void Refresh()
             {
-                window._allLogs.Clear();
-                window.WaitRepaint();
+                start.SetEnabled(!_isRunning);
+                stop.SetEnabled(_isRunning);
+                status.text = _isRunning ? "● 监听中" : "● 已停止";
+                status.EnableInClassList("rpc-online", _isRunning);
+                int port = _isRunning && _listener?.LocalEndpoint is IPEndPoint bound ? bound.Port : _serverPort;
+                address.text = $"{localIP}:{port}";
+                var task = currentExcuteInfo;
+                taskStatus.text = task.isExecuting
+                    ? $"执行中：{task.remote} · {task.methods.ElementAtOrDefault(task.currentMethodIndex)}（{task.currentMethodIndex + 1}/{task.totalMethodCount}）"
+                    : "任务空闲";
             }
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.BeginScrollView(Vector2.zero, GUILayout.ExpandHeight(true));
-            window.DrawColoredLog(window._allLogs, _LogSearch);
-            EditorGUILayout.EndScrollView();
-            EditorGUILayout.EndVertical();
+            card.schedule.Execute(Refresh).Every(250);
+            Refresh();
+            LogsUI(logPane, "服务端日志", () => logs, logs.Clear);
         }
+
     }
 }

@@ -21,7 +21,7 @@ static class Builder_raw
     static Dictionary<string, string> query(RPCArgs args) => Builder_Tools.query(args);
 
     [RPCAttribute("Builder_raw", 1)]
-    static Task GitOrSvnPull(RPCArgs args) => Builder_Tools.GitOrSvnPull();
+    static Task GitOrSvnPull(RPCArgs args) => Builder_Tools.GitOrSvnPull(args);
 
     [RPCAttribute("Builder_raw", 3)]
     static void Build_Bundle(RPCArgs args) => Builder_Tools.Build_Bundle_raw(args);
@@ -35,7 +35,7 @@ static class Builder_res
     static Dictionary<string, string> query(RPCArgs args) => Builder_Tools.query(args);
 
     [RPCAttribute("Builder_res", 1)]
-    static Task GitOrSvnPull(RPCArgs args) => Builder_Tools.GitOrSvnPull();
+    static Task GitOrSvnPull(RPCArgs args) => Builder_Tools.GitOrSvnPull(args);
 
     [RPCAttribute("Builder_res", 3)]
     static void Build_Bundle(RPCArgs args) => Builder_Tools.Build_Bundle_res(args);
@@ -47,25 +47,38 @@ static class Builder_Tools
 {
     public static Dictionary<string, string> query(RPCArgs args)
     {
-        var rst = new Dictionary<string, string>();
-        if (Builder_Tools.GetBuildPackageVersion(args.GetValueOrDefault("PackageName"), out var vs))
-            rst.Add("vs", vs);
-        return rst;
+        string packageName = args.GetValueOrDefault("PackageName");
+        if (string.IsNullOrWhiteSpace(packageName))
+            throw new ArgumentException("缺少 PackageName，请在 RPC 参数中填写资源包名。");
+        GetBuildPackageVersion(packageName, out var version);
+        return new Dictionary<string, string> { { "vs", version } };
     }
 
 
     // ============================================================
     // Git Pull（自动检测仓库和分支）
     // ============================================================
-    public static async Task GitOrSvnPull()
+    const string CompilationCheckpoint = "Builder_Tools.CompilationCheckpoint";
+    const string CompilationFailure = "Builder_Tools.CompilationFailure";
+
+    public static async Task GitOrSvnPull(RPCArgs args)
     {
+        // A restored invocation already reached this marker after the repository update.
+        if (args.IsResuming && Guid.TryParseExact(args[CompilationCheckpoint], "N", out _))
+        {
+            string failure = SessionState.GetString(CompilationFailure + "." + args[CompilationCheckpoint], "");
+            if (!string.IsNullOrEmpty(failure)) throw new InvalidOperationException(failure);
+            UnityEngine.Debug.Log("源码已更新，程序集重载后继续构建。");
+            return;
+        }
+        args.map.Remove(CompilationCheckpoint);
         // 从当前 Unity 项目目录向上查找 .git .svn 目录
         string currentDir = Application.dataPath;
         string repoPath = null;
         bool isGit = false;
         while (!string.IsNullOrEmpty(currentDir))
         {
-            if (Directory.Exists(Path.Combine(currentDir, ".git")))
+            if (Directory.Exists(Path.Combine(currentDir, ".git")) || File.Exists(Path.Combine(currentDir, ".git")))
             {
                 repoPath = currentDir;
                 isGit = true;
@@ -112,45 +125,81 @@ static class Builder_Tools
             else
                 throw new NotSupportedException();
 
-            using (var p = Process.Start(psi))
-            {
-                string output = p.StandardOutput.ReadToEnd();
-                string error = p.StandardError.ReadToEnd();
-                p.WaitForExit();
-                if (p.ExitCode != 0)
-                    throw new Exception($"git pull 失败: {error}");
-                UnityEngine.Debug.Log($"git pull 成功: {output}");
-            }
+            await RunUpdate(psi, "git pull");
         }
         else
         {
             var psi = new ProcessStartInfo
             {
-                FileName = "svn.exe",
-                Arguments = $"update \"{repoPath}\"",
+                FileName = "svn",
+                Arguments = "update --non-interactive",
+                WorkingDirectory = repoPath,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true,
                 StandardOutputEncoding = System.Text.Encoding.UTF8
             };
-            using (var p = Process.Start(psi))
-            {
-                string output = p.StandardOutput.ReadToEnd();
-                string error = p.StandardError.ReadToEnd();
-                p.WaitForExit();
-
-                if (p.ExitCode != 0)
-                    throw new Exception($"svn update 失败: {error}");
-                UnityEngine.Debug.Log($"svn update 成功: {output}");
-            }
+            await RunUpdate(psi, "svn update");
         }
      
-        AssetDatabase.Refresh();
-        CompilationPipeline.RequestScriptCompilation();
-        //等待程序集重载
-        while (true)
-            await Task.Delay(1);
+        var errors = new List<string>();
+        string token = Guid.NewGuid().ToString("N");
+        string failureKey = CompilationFailure + "." + token;
+        bool finished = false;
+        bool compiledAssembly = false;
+        void OnAssemblyCompiled(string assembly, CompilerMessage[] messages)
+        {
+            compiledAssembly = true;
+            errors.AddRange(messages.Where(message => message.type == CompilerMessageType.Error).Select(message => message.message));
+            if (errors.Count > 0)
+                SessionState.SetString(failureKey, "脚本编译失败\n" + string.Join("\n", errors));
+        }
+        void OnCompilationFinished(object context)
+        {
+            finished = true;
+        }
+        CompilationPipeline.assemblyCompilationFinished += OnAssemblyCompiled;
+        CompilationPipeline.compilationFinished += OnCompilationFinished;
+        try
+        {
+            args.map[CompilationCheckpoint] = token;
+            AssetDatabase.Refresh();
+            if (!finished && !EditorApplication.isCompiling) CompilationPipeline.RequestScriptCompilation();
+            var deadline = DateTime.UtcNow.AddMinutes(10);
+            while (!finished && DateTime.UtcNow < deadline) await Task.Delay(100);
+            if (errors.Count > 0) throw new InvalidOperationException("脚本编译失败\n" + string.Join("\n", errors));
+            if (!finished) throw new TimeoutException("等待脚本编译超时");
+            while (compiledAssembly && DateTime.UtcNow < deadline) await Task.Delay(100);
+            if (compiledAssembly) throw new TimeoutException("等待程序集重载超时");
+        }
+        finally
+        {
+            CompilationPipeline.assemblyCompilationFinished -= OnAssemblyCompiled;
+            CompilationPipeline.compilationFinished -= OnCompilationFinished;
+            SessionState.EraseString(failureKey);
+            args.map.Remove(CompilationCheckpoint);
+        }
+    }
+
+    static async Task RunUpdate(ProcessStartInfo startInfo, string operation)
+    {
+        startInfo.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+        startInfo.EnvironmentVariables["GCM_INTERACTIVE"] = "Never";
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"无法启动 {operation}");
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        Task completed = Task.WhenAll(output, error, Task.Run(() => process.WaitForExit()));
+        using var timeout = new System.Threading.CancellationTokenSource();
+        if (await Task.WhenAny(completed, Task.Delay(TimeSpan.FromMinutes(5), timeout.Token)) != completed)
+        {
+            if (!process.HasExited) process.Kill();
+            throw new TimeoutException($"{operation} 超时");
+        }
+        timeout.Cancel();
+        await completed;
+        if (process.ExitCode != 0) throw new InvalidOperationException($"{operation} 失败: {await error}");
+        UnityEngine.Debug.Log($"{operation} 成功: {await output}");
     }
 
     // ============================================================
@@ -174,7 +223,7 @@ static class Builder_Tools
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
         buildParameters.PackageName = PackageName;
         GetBuildPackageVersion(PackageName,out var vsStr);
-        buildParameters.PackageVersion = string.IsNullOrEmpty(vs) ? vsStr : vs;
+        buildParameters.PackageVersion = args.map["vs"] = ResolveVersion(vs, vsStr);
         buildParameters.VerifyBuildingResult = true;
         buildParameters.FileNameStyle = fileNameStyle;
         buildParameters.ClearBuildCacheFiles = clearBuildCache;
@@ -188,7 +237,7 @@ static class Builder_Tools
         if (!buildResult.Success)
             throw new Exception($"构建失败 [{buildResult.ErrorInfo}]");
 
-        cull_res(buildParameters.PackageName);
+        cull_res(buildParameters.PackageName, buildParameters.PackageVersion);
         return buildParameters.PackageVersion;
     }
     public static string Build_Bundle_res(RPCArgs args)
@@ -198,7 +247,7 @@ static class Builder_Tools
         {
             string path = AssetDatabase.GUIDToAssetPath(guid);
             var asset = AssetDatabase.LoadAssetAtPath<TMPro.TMP_FontAsset>(path);
-            if (asset.atlasPopulationMode != TMPro.AtlasPopulationMode.Static)
+            if (asset != null && asset.atlasPopulationMode != TMPro.AtlasPopulationMode.Static)
                 asset.ClearFontAssetData(true);
         }
         AssetDatabase.Refresh();
@@ -219,7 +268,7 @@ static class Builder_Tools
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
         buildParameters.PackageName = PackageName;
         GetBuildPackageVersion(PackageName, out var vsStr);
-        buildParameters.PackageVersion = string.IsNullOrEmpty(vs) ? vsStr : vs;
+        buildParameters.PackageVersion = args.map["vs"] = ResolveVersion(vs, vsStr);
         buildParameters.EnableSharePackRule = true;
         buildParameters.VerifyBuildingResult = true;
         buildParameters.FileNameStyle = fileNameStyle;
@@ -236,7 +285,7 @@ static class Builder_Tools
         if (!buildResult.Success)
             throw new Exception($"构建失败 [{buildResult.ErrorInfo}]");
 
-        cull_res(buildParameters.PackageName);
+        cull_res(buildParameters.PackageName, buildParameters.PackageVersion);
         return buildParameters.PackageVersion;
     }
     static IBundleEncryptor CreateBundleEncryptorInstance(string PackageName)
@@ -288,35 +337,16 @@ static class Builder_Tools
         BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
         string packageDir = Path.Combine(outputRoot, target.ToString(), args.GetValueOrDefault("PackageName"));
 
-        if (!Directory.Exists(packageDir))
-        {
-            UnityEngine.Debug.LogError($"Up_Bundles: 包目录不存在: {packageDir}");
-            yield return $"Up_Bundles: 包目录不存在: {packageDir}";
-        }
-
-        var versionDirs = Directory.GetDirectories(packageDir)
-            .Select(d => new { Path = d, Name = Path.GetFileName(d) })
-            .Where(x => Version.TryParse(x.Name, out _))
-            .OrderByDescending(x => new Version(x.Name))
-            .ToList();
-
-        if (versionDirs.Count == 0)
-        {
-            UnityEngine.Debug.LogError($"Up_Bundles: 未找到版本目录 in {packageDir}");
-            yield return $"Up_Bundles: 未找到版本目录 in {packageDir}";
-        }
-
-        var first = versionDirs.First();
-        string latestVersionDir = first.Path;
-        string version = Path.GetFileName(latestVersionDir);
-        UnityEngine.Debug.Log($"Up_Bundles: 最新版本 {version}，路径 {latestVersionDir}");
-
-        var files = Directory.GetFiles(latestVersionDir, "*.*", SearchOption.AllDirectories).ToList();
-        if (files.Count == 0)
-        {
-            UnityEngine.Debug.LogError($"Up_Bundles: 在 {latestVersionDir} 中未找到任何文件");
-            yield return $"Up_Bundles: 在 {latestVersionDir} 中未找到任何文件";
-        }
+        if (!Directory.Exists(packageDir)) throw new DirectoryNotFoundException($"包目录不存在: {packageDir}");
+        string version = args.GetValueOrDefault("vs");
+        if (string.IsNullOrEmpty(version))
+            version = Directory.GetDirectories(packageDir).Select(Path.GetFileName)
+                .Where(name => Version.TryParse(name, out _)).OrderByDescending(name => new Version(name)).FirstOrDefault();
+        if (version == null) throw new InvalidOperationException($"未找到版本目录: {packageDir}");
+        string versionDir = Path.Combine(packageDir, ResolveVersion(version, null));
+        if (!Directory.Exists(versionDir)) throw new DirectoryNotFoundException($"版本目录不存在: {versionDir}");
+        var files = Directory.GetFiles(versionDir, "*", SearchOption.AllDirectories).ToList();
+        if (files.Count == 0) throw new InvalidOperationException($"版本目录没有可上传文件: {versionDir}");
 
         string username = args.GetValueOrDefault("user");
         string password = args.GetValueOrDefault("pass");
@@ -325,19 +355,19 @@ static class Builder_Tools
         if (uploadMethod == "ftp")
         {
             UnityEngine.Debug.Log($"Up_Bundles: FTP 上传到 {url}");
-            await foreach (var item in UploadViaFTP(url, username, password, files))
+            await foreach (var item in UploadViaFTP(url, username, password, files, versionDir))
                 yield return item;
             yield return $"版本={version}";
         }
         else if (uploadMethod == "ssh")
         {
             UnityEngine.Debug.Log($"Up_Bundles: SSH 上传到 {url}");
-            await foreach (var item in UploadViaSSH(url, username, password, args.GetValueOrDefault("sshKey"), files, args.GetValueOrDefault("path")))
+            await foreach (var item in UploadViaSSH(url, username, password, args.GetValueOrDefault("sshKey"), files, args.GetValueOrDefault("path"), versionDir))
                 yield return item;
             yield return $"版本={version}";
         }
         else
-            yield return "不支持非ftp或ssh上传";
+            throw new ArgumentException("上传方式必须为 ftp 或 ssh");
     }
     // 辅助：把字节数格式化成可读字符串
     static string FormatSize(long bytes)
@@ -351,7 +381,7 @@ static class Builder_Tools
     // ============================================================
     // FTP 上传
     // ============================================================
-    private static async IAsyncEnumerable<string> UploadViaFTP(string url, string username, string password, List<string> files)
+    private static async IAsyncEnumerable<string> UploadViaFTP(string url, string username, string password, List<string> files, string root)
     {
         if (string.IsNullOrEmpty(url))
             throw new ArgumentException("URL 不能为空", nameof(url));
@@ -434,12 +464,18 @@ static class Builder_Tools
             var localFile = files[i];
             if (!File.Exists(localFile))
             {
-                UnityEngine.Debug.LogWarning($"文件不存在，跳过: {localFile}");
-                continue;
+                throw new FileNotFoundException("待上传文件不存在", localFile);
             }
 
-            string fileName = Path.GetFileName(localFile);
-            string ftpUrl = baseUrl + fileName;
+            string fileName = Path.GetRelativePath(root, localFile).Replace('\\', '/');
+            var parts = fileName.Split('/');
+            string remoteDir = baseUrl;
+            foreach (string part in parts.Take(parts.Length - 1))
+            {
+                remoteDir += Uri.EscapeDataString(part) + "/";
+                EnsureOneDir(remoteDir);
+            }
+            string ftpUrl = remoteDir + Uri.EscapeDataString(parts.Last());
 
             FtpWebRequest req = (FtpWebRequest)WebRequest.Create(ftpUrl);
             req.Method = WebRequestMethods.Ftp.UploadFile;
@@ -449,27 +485,28 @@ static class Builder_Tools
             req.Timeout = 10000;
             req.ReadWriteTimeout = 10000;
 
-            byte[] data = File.ReadAllBytes(localFile);
-            req.ContentLength = data.Length;
+            using var input = File.OpenRead(localFile);
+            long fileSize = input.Length;
+            req.ContentLength = fileSize;
 
             using (Stream s = req.GetRequestStream())
-                await s.WriteAsync(data, 0, data.Length);
+                await input.CopyToAsync(s);
 
             using (FtpWebResponse resp = (FtpWebResponse)req.GetResponse())
             {
             }
 
-            uploadedBytes += data.Length;
+            uploadedBytes += fileSize;
 
             // 显示：序号/总数 -> 文件名 (当前大小) [累计/总大小 百分比]
-            yield return $"上传成功={i + 1}/{files.Count} ({FormatSize(data.Length)}) [{FormatSize(uploadedBytes)}/{FormatSize(totalBytes)} {(totalBytes > 0 ? uploadedBytes * 100.0 / totalBytes : 0):0}%] -> {fileName}";
+            yield return $"上传成功={i + 1}/{files.Count} ({FormatSize(fileSize)}) [{FormatSize(uploadedBytes)}/{FormatSize(totalBytes)} {(totalBytes > 0 ? uploadedBytes * 100.0 / totalBytes : 0):0}%] -> {fileName}";
         }
     }
 
     // ============================================================
     // SSH 上传（暂未实现）
     // ============================================================
-    private static async IAsyncEnumerable<string> UploadViaSSH(string url, string username, string password, string privateKeyPath, List<string> files, string path)
+    private static async IAsyncEnumerable<string> UploadViaSSH(string url, string username, string password, string privateKeyPath, List<string> files, string path, string root)
     {
         if (string.IsNullOrEmpty(url))
             throw new ArgumentException("URL 不能为空", nameof(url));
@@ -522,10 +559,10 @@ static class Builder_Tools
                 path = path.Replace('\\', '/');
                 // 分割路径
                 string[] parts = path.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
-                string currentPath = "/";
+                string currentPath = path.StartsWith("/") ? "/" : client.WorkingDirectory;
                 foreach (string part in parts)
                 {
-                    currentPath = string.IsNullOrEmpty(currentPath) ? "/" + part : currentPath + "/" + part;
+                    currentPath = currentPath.TrimEnd('/') + "/" + part;
                     if (!client.Exists(currentPath))
                     {
                         client.CreateDirectory(currentPath);
@@ -554,9 +591,11 @@ static class Builder_Tools
             {
                 string filePath = files[i];
                 if (!File.Exists(filePath))
-                    continue;
+                    throw new FileNotFoundException("待上传文件不存在", filePath);
 
-                string fileName = Path.GetFileName(filePath);
+                string fileName = Path.GetRelativePath(root, filePath).Replace('\\', '/');
+                int separator = fileName.LastIndexOf('/');
+                if (separator >= 0) CreateRemoteDirectory(client, fileName.Substring(0, separator));
                 long fileSize = new FileInfo(filePath).Length;   // 上传前读大小即可
 
                 using (var fileStream = File.OpenRead(filePath))
@@ -575,6 +614,13 @@ static class Builder_Tools
     // ============================================================
     // 获取版本号
     // ============================================================
+    static string ResolveVersion(string requested, string fallback)
+    {
+        string version = string.IsNullOrEmpty(requested) ? fallback : requested;
+        if (!Version.TryParse(version, out _)) throw new ArgumentException($"无效的资源版本: {version}");
+        return version;
+    }
+
     static bool GetBuildPackageVersion(string packageName, out string vs)
     {
         string dir = $"{BundleBuilderHelper.GetDefaultBuildOutputRoot()}/{EditorUserBuildSettings.activeBuildTarget}/{packageName}";
@@ -592,7 +638,7 @@ static class Builder_Tools
                 return v1.CompareTo(v2);
             });
 
-            if (!Version.TryParse(ds.LastOrDefault().Name, out var ret))
+            if (!Version.TryParse(ds.LastOrDefault()?.Name, out var ret))
             {
                 vs = "1.0.0";
                 return false;
@@ -610,7 +656,7 @@ static class Builder_Tools
     // ============================================================
     // 清理旧版本
     // ============================================================
-    static void cull_res(string packageName)
+    static void cull_res(string packageName, string packageVersion)
     {
         string dir = $"{BundleBuilderHelper.GetDefaultBuildOutputRoot()}/{EditorUserBuildSettings.activeBuildTarget}/{packageName}";
         if (!Directory.Exists(dir)) return;
@@ -629,14 +675,15 @@ static class Builder_Tools
             return v1.CompareTo(v2);
         });
 
-        var src = ds.LastOrDefault();
+        var src = ds.Find(item => item.Name == packageVersion);
         if (src == null) return;
 
-        HashSet<string> oldFiles = new HashSet<string>();
-        for (int i = 0; i < ds.Count - 1; i++)
+        var oldFiles = new Dictionary<string, FileInfo>();
+        foreach (var previous in ds)
         {
-            foreach (var item in ds[i].GetFiles())
-                oldFiles.Add(item.Name);
+            if (new Version(previous.Name) >= new Version(packageVersion)) break;
+            foreach (var item in previous.GetFiles())
+                oldFiles[item.Name] = item;
         }
 
         foreach (var item in src.GetFiles())
@@ -645,8 +692,17 @@ static class Builder_Tools
                 continue;
             if (item.Name.EndsWith(".json") || item.Name.EndsWith(".xml") || item.Name.EndsWith(".report"))
                 item.Delete();
-            else if (oldFiles.Contains(item.Name))
+            else if (oldFiles.TryGetValue(item.Name, out var previous) && SameContent(item, previous))
                 item.Delete();
         }
+    }
+
+    static bool SameContent(FileInfo first, FileInfo second)
+    {
+        if (first.Length != second.Length) return false;
+        using var hash = System.Security.Cryptography.SHA256.Create();
+        using var a = first.OpenRead();
+        using var b = second.OpenRead();
+        return hash.ComputeHash(a).SequenceEqual(hash.ComputeHash(b));
     }
 }

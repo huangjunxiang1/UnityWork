@@ -102,11 +102,11 @@ public class MoveToByUTCComponent : SComponent
         if (lerp < 1)
         {
             var r = quaternion.LookRotation(math.normalize(a._end - a._start), math.up());
-            b.rotation = math.slerp(b.rotation, r, math.clamp(Game.DeltaTime * kv.Get((int)KType.RotateSpeed), 0, 1));
+            b.rotation = math.slerp(b.rotation, r, math.clamp(Game.DeltaTime * kv.GetFinalValue((int)KType.RotateSpeed), 0, 1));
         }
         else
         {
-            b.rotation = math.slerp(b.rotation, a._r, math.clamp(Game.DeltaTime * kv.Get((int)KType.RotateSpeed), 0, 1));
+            b.rotation = math.slerp(b.rotation, a._r, math.clamp(Game.DeltaTime * kv.GetFinalValue((int)KType.RotateSpeed), 0, 1));
             if (math.abs(math.angle(b.rotation, a.rotation)) < 0.1f)
             {
                 a._isMoving = false;

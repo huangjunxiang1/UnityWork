@@ -370,7 +370,7 @@ namespace Core
                 }
             }
             {
-                if (eventWatcherFirstType.TryGetValue(type, out var lst))
+                if (eventWatcherFirstType.TryGetValue(type, out var lst) && !lst.Contains(c.Entity))
                     lst.Add(c.Entity);
             }
             {
@@ -542,8 +542,13 @@ namespace Core
 
             if (eventWatcherWaitRemove.Count > 0)
             {
-                foreach (var item in eventWatcherWaitRemove)
-                    eventWatcherFirstType[item].RemoveAll(t => t.Disposed);
+                foreach (var type in eventWatcherWaitRemove)
+                {
+                    eventWatcherFirstType[type].RemoveAll(entity =>
+                        entity.Disposed ||
+                        !entity.TryGetComponent(type, out var component) ||
+                        component.Disposed);
+                }
                 eventWatcherWaitRemove.Clear();
             }
         }

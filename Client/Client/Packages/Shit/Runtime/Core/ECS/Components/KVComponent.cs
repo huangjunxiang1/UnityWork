@@ -19,10 +19,10 @@ public class KVCalculator
     }
     public virtual long Calculating(int k, KVComponent kv)
     {
-        var v = kv.GetValue(KVComponent.GetRealKey(k));
+        var v = kv.GetSomeoneValue(KVComponent.GetRealKey(k));
         if (k > 10000)
             return v;
-        var pv = kv.GetValue(KVComponent.GetRealKey(k + 10000));
+        var pv = kv.GetSomeoneValue(KVComponent.GetRealKey(k + 10000));
         return v * (10000 + pv) / 10000;
     }
 }
@@ -59,7 +59,7 @@ public class KVComponent : SComponent
             {
                 var k = GetBaseKey(kv.Key);
                 if (!Changed.ContainsKey(k))
-                    Changed.Add(k, Get(k));
+                    Changed.Add(k, GetFinalValue(k));
                 Values[kv.Key] = kv.Value;
                 ck.Add(k);
                 Max = Math.Max(kv.Key % SourceMax, Max);
@@ -71,7 +71,7 @@ public class KVComponent : SComponent
             if (!kvs.ContainsKey(rk))
             {
                 if (!Changed.ContainsKey(k))
-                    Changed.Add(k, Get(k));
+                    Changed.Add(k, GetFinalValue(k));
                 Values.Remove(rk);
                 ck.Add(k);
             }
@@ -88,11 +88,11 @@ public class KVComponent : SComponent
             Loger.Error($"Source is in range 1-{SourceMax - 1}");
 #endif
         var rk = GetRealKey(k, Source);
-        var old = GetValue(rk);
+        var old = GetSomeoneValue(rk);
         if (old == v) return;
 
         if (!Changed.ContainsKey(k))
-            Changed.Add(k, Get(k));
+            Changed.Add(k, GetFinalValue(k));
         Max = Math.Max(Source, Max);
 
         Values[rk] = v;
@@ -107,10 +107,10 @@ public class KVComponent : SComponent
             Loger.Error($"Source is in range 1-{SourceMax - 1}");
 #endif
         var rk = GetRealKey(k, Source);
-        var old = GetValue(rk);
+        var old = GetSomeoneValue(rk);
 
         if (!Changed.ContainsKey(k))
-            Changed.Add(k, Get(k));
+            Changed.Add(k, GetFinalValue(k));
         Max = Math.Max(Source, Max);
 
         Values[rk] = old + v;
@@ -126,7 +126,7 @@ public class KVComponent : SComponent
         var rk = GetRealKey(k, Source);
 
         if (!Changed.ContainsKey(k))
-            Changed.Add(k, Get(k));
+            Changed.Add(k, GetFinalValue(k));
 
         Values.Remove(rk);
         ComputeTotalValue(k);
@@ -147,7 +147,7 @@ public class KVComponent : SComponent
                 Values.Remove(rk);
                 var k = GetBaseKey(rk);
                 if (!Changed.ContainsKey(k))
-                    Changed.Add(k, Get(k));
+                    Changed.Add(k, GetFinalValue(k));
                 ck.Add(k);
             }
         }
@@ -161,12 +161,12 @@ public class KVComponent : SComponent
     }
     public void RemoveAllByID(int k)
     {
-        for (int i = 1; i < Max; i++)
+        for (int i = 1; i <= Max; i++)
         {
             var rk = GetRealKey(k, i);
             if (!Changed.ContainsKey(k))
             {
-                Changed.Add(k, Get(k));
+                Changed.Add(k, GetFinalValue(k));
                 this.SetChangeFlag();
             }
             Values.Remove(rk);
@@ -181,7 +181,7 @@ public class KVComponent : SComponent
         {
             var k = GetBaseKey(rk);
             if (!Changed.ContainsKey(k))
-                Changed.Add(k, Get(k));
+                Changed.Add(k, GetFinalValue(k));
         }
         Values.Clear();
         FinalValue.Clear();
@@ -190,18 +190,12 @@ public class KVComponent : SComponent
         this.SetChangeFlag();
     }
 
-    public long GetValue(int id)
+    long GetSomeoneValue(int id)
     {
         Values.TryGetValue(id, out var v);
         return v;
     }
-    public long Get(int id)
-    {
-        FinalValue.TryGetValue(id, out long v);
-        return v;
-    }
-
-    public long Get(int id, int Source)
+    public long GetSourceValue(int id, int Source)
     {
 #if DebugEnable
         if (Source < 1 || Source >= SourceMax)
@@ -210,6 +204,12 @@ public class KVComponent : SComponent
         Values.TryGetValue(GetRealKey(id, Source), out long v);
         return v;
     }
+    public long GetFinalValue(int id)
+    {
+        FinalValue.TryGetValue(id, out long v);
+        return v;
+    }
+
     public void CopyTo(Dictionary<int, long> target)
     {
         foreach (var item in Values)
@@ -222,7 +222,7 @@ public class KVComponent : SComponent
         for (int i = 1; i <= Max; i++)
         {
             var rk = GetRealKey(k, i);
-            v += GetValue(rk);
+            v += GetSomeoneValue(rk);
         }
         Values[k * SourceMax] = v;
         if (Calculator.ConvertKey(k, out var fk))
@@ -237,7 +237,7 @@ public class KVComponent : SComponent
             for (int i = 1; i <= Max; i++)
             {
                 var rk = GetRealKey(k, i);
-                v += GetValue(rk);
+                v += GetSomeoneValue(rk);
             }
             Values[k * SourceMax] = v;
         }

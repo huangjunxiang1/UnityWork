@@ -25,8 +25,8 @@ public class MoveComponent : SComponent
     {
         if (math.any(a.Direction != 0) && math.all(!math.isnan(a.Direction)))
         {
-            var speed = c.Get((int)KType.MoveSpeed);
-            var speed2 = c.Get((int)KType.RotateSpeed);
+            var speed = c.GetFinalValue((int)KType.MoveSpeed);
+            var speed2 = c.GetFinalValue((int)KType.RotateSpeed);
             b.position += a.Direction * speed * Game.DeltaTime;
             b.rotation = math.slerp(b.rotation, quaternion.LookRotation(a.Direction, math.up()), math.clamp(Game.DeltaTime * speed2, 0, 1));
         }

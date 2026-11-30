@@ -38,29 +38,29 @@ internal class KVWatcherTest
             [102] = 100, 
             [1000102] = 5000,
         });
-        if (kv.Get(1) != 150)
+        if (kv.GetFinalValue(1) != 150)
             throw new Exception();
 
         {
             kv.Clear();
             kv.Set(1, 10, 3);
             kv.Set(1, 10, 4);
-            if (kv.Get(1) != 20)
+            if (kv.GetFinalValue(1) != 20)
                 throw new Exception();
             kv.Add(10001, 1000, 5);
-            if (kv.Get(1) != 22)
+            if (kv.GetFinalValue(1) != 22)
                 throw new Exception();
 
             kv.RemoveAllBySource(4);
-            if (kv.Get(1) != 11)
+            if (kv.GetFinalValue(1) != 11)
                 throw new Exception();
 
             kv.Remove(10001, 5);
-            if (kv.Get(1) != 10)
+            if (kv.GetFinalValue(1) != 10)
                 throw new Exception();
 
             kv.RemoveAllByID(1);
-            if (kv.Get(1) != 0)
+            if (kv.GetFinalValue(1) != 0)
                 throw new Exception();
         }
 
@@ -68,14 +68,14 @@ internal class KVWatcherTest
             kv.Clear();
             kv.Set(1, 10, 3);
             kv.Set(1, 10, 4);
-            if (kv.Get(1) != 20)
+            if (kv.GetFinalValue(1) != 20)
                 throw new Exception();
             kv.Add(10001, 1000, 3);
-            if (kv.Get(1) != 22)
+            if (kv.GetFinalValue(1) != 22)
                 throw new Exception();
 
             kv.RemoveAllBySource(3);
-            if (kv.Get(1) != 10)
+            if (kv.GetFinalValue(1) != 10)
                 throw new Exception();
         }
 

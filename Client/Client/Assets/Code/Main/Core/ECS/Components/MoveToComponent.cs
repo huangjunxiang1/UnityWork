@@ -150,8 +150,8 @@ public class MoveToComponent : SComponent
     static void Update(MoveToComponent a, TransformComponent b, KVComponent c)
     {
         if (a._index == -1) return;
-        var speed = c.Get((int)KType.MoveSpeed);
-        var speed2 = c.Get((int)KType.RotateSpeed);
+        var speed = c.GetFinalValue((int)KType.MoveSpeed);
+        var speed2 = c.GetFinalValue((int)KType.RotateSpeed);
         if (a._style == MoveStyle.Linear)
         {
             float3 now = b.position;

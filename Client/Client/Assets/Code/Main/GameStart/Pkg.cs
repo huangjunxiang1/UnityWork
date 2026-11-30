@@ -21,8 +21,8 @@ public static class Pkg
         raw = YooAssets.CreatePackage("Raw");
         SLoader.DefaultPackage = res = YooAssets.CreatePackage("Res");
 
-        await initPackage(mode, loading, raw);
-        await initPackage(mode, loading, res);
+        if (!await initPackage(mode, loading, raw) || !await initPackage(mode, loading, res))
+            return;
         loading.text.text = "success";
         loading.Dispose();
 
@@ -53,7 +53,7 @@ public static class Pkg
               .GetMethod("Main", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
               .Invoke(null, null);
     }
-    async static STask initPackage(EPlayMode mode, Loading loading, ResourcePackage package)
+    async static STask<bool> initPackage(EPlayMode mode, Loading loading, ResourcePackage package)
     {
         InitializePackageOperation initializationOperation = null;
         // 编辑器下的模拟模式
@@ -116,7 +116,17 @@ public static class Pkg
         }
 
         loading.text.text = $"init {package.PackageName}";
+        if (initializationOperation == null)
+        {
+            loading.ShowError($"Unsupported resource package play mode: {mode}");
+            return false;
+        }
         await initializationOperation;
+        if (initializationOperation.Status != EOperationStatus.Succeeded)
+        {
+            loading.ShowError(initializationOperation.Error);
+            return false;
+        }
 
         var version = package.RequestPackageVersionAsync();
         loading.text.text = $"request {package.PackageName} version";
@@ -124,7 +134,7 @@ public static class Pkg
         if (version.Status != EOperationStatus.Succeeded)
         {
             loading.ShowError(version.Error);
-            return;
+            return false;
         }
 
         {
@@ -135,7 +145,7 @@ public static class Pkg
             if (req_manifest.Status != EOperationStatus.Succeeded)
             {
                 loading.ShowError(req_manifest.Error);
-                return;
+                return false;
             }
         }
 
@@ -155,12 +165,13 @@ public static class Pkg
             if (downloader.Status != EOperationStatus.Succeeded)
             {
                 loading.ShowError(downloader.Error);
-                return;
+                return false;
             }
         }
 
         await package.ClearCacheAsync(new ClearCacheOptions(ClearCacheMethods.ClearUnusedBundleFiles));
         await package.ClearCacheAsync(new ClearCacheOptions(ClearCacheMethods.ClearUnusedManifestFiles));
+        return true;
     }
     static string getSizeStr(long bytes)
     {

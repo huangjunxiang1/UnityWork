@@ -1,4 +1,4 @@
-﻿using Newtonsoft.Json;
+using Newtonsoft.Json;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -12,6 +12,8 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.PackageManager.Requests;
 using UnityEngine;
+using UnityEngine.UIElements;
+using UnityEditor.UIElements;
 
 partial class RPCWindow
 {
@@ -22,53 +24,137 @@ partial class RPCWindow
         RPCWindow window;
         bool isDisposed = false;
         RPCConfig cfg = new();
-        bool _isAddingTab = false;
-        string _newTabName = "新页";
+        readonly List<LogEntry> logs = new();
         int _selectedTabIndex = 0;
-        int _animationIndex = 0;
-        float _lastAnimationTime = 0f;
         LogFilter _logFilter = LogFilter.All;
-        string _LogSearch = "";
         string _selectedLogTabId = null;
+        string configOnDisk;
+        string rejectedConfig;
+        bool reloadRequired;
+        double nextConfigCheck;
+        readonly Dictionary<(string tab, string entry, string section), bool> expanded = new();
 
         public RPCWindow_Client(RPCWindow window)
         {
             this.window = window;
 
-            if (File.Exists(path))
-            {
-                try
-                {
-                    string json = File.ReadAllText(path);
-                    this.cfg = JsonConvert.DeserializeObject<RPCConfig>(json);
-                }
-                catch (Exception e)
-                { Debug.LogError($"Error occurred while reading RPCConfig.json: {e.Message}"); }
-            }
-            for (int i = 0; i < this.cfg.tabs.Count; i++)
-            {
-                for (int j = 0; j < this.cfg.tabs[i].serverEntries.Count; j++)
-                {
-                    this.cfg.tabs[i].serverEntries[j].Init(this, this.cfg.tabs[i]);
-                    _ = this.cfg.tabs[i].serverEntries[j].Connect();
-                }
-            }
+            CheckConfig();
         }
-        void SaveConfigSettings()
+
+        string ReadConfig()
         {
-            try { File.WriteAllText(path, JsonConvert.SerializeObject(cfg, Formatting.Indented)); }
+            try { return File.ReadAllText(path); }
+            catch (FileNotFoundException) { return null; }
+        }
+
+        public void CheckConfig()
+        {
+            if (isDisposed || EditorApplication.timeSinceStartup < nextConfigCheck) return;
+            nextConfigCheck = EditorApplication.timeSinceStartup + 0.5;
+            string json;
+            try { json = ReadConfig(); }
+            catch (IOException) { return; }
+            catch (UnauthorizedAccessException) { return; }
+            if (!reloadRequired && json == configOnDisk) return;
+            RPCConfig incoming;
+            try
+            {
+                incoming = json == null ? new RPCConfig() : JsonConvert.DeserializeObject<RPCConfig>(json);
+                if (incoming?.tabs == null || incoming.clientGlobalParams == null ||
+                    incoming.tabs.Any(tab => tab?.serverEntries == null ||
+                        tab.serverEntries.Any(entry => entry?.paramItems == null)))
+                    throw new JsonSerializationException("配置结构无效");
+            }
+            catch (JsonException e)
+            {
+                if (rejectedConfig != json) Debug.LogWarning($"读取 RPCConfig.json 失败，保留当前配置: {e.Message}");
+                rejectedConfig = json;
+                return;
+            }
+
+            string selected = cfg.tabs.ElementAtOrDefault(_selectedTabIndex)?.id;
+            var previous = cfg;
+            cfg = incoming;
+            configOnDisk = json;
+            rejectedConfig = null;
+            reloadRequired = false;
+            _selectedTabIndex = Mathf.Max(0, cfg.tabs.FindIndex(tab => tab.id == selected));
+            if (!cfg.tabs.Exists(tab => tab.id == _selectedLogTabId)) _selectedLogTabId = null;
+            var retained = new HashSet<ServerEntry>();
+            foreach (var tab in cfg.tabs)
+            {
+                var oldTab = previous.tabs.Find(old => old.id == tab.id);
+                if (oldTab != null) tab.tabLog = oldTab.tabLog;
+                for (int i = 0; i < tab.serverEntries.Count; i++)
+                {
+                    var entry = tab.serverEntries[i];
+                    var old = oldTab?.serverEntries.Find(item => item.id == entry.id && item.ip == entry.ip && item.port == entry.port);
+                    if (old != null && retained.Add(old))
+                    {
+                        old.name = entry.name;
+                        old.paramItems = entry.paramItems;
+                        old.tab = tab;
+                        entry = tab.serverEntries[i] = old;
+                    }
+                    else entry.Init(this, tab);
+                    entry.GetStatus();
+                }
+            }
+            foreach (var entry in previous.tabs.SelectMany(tab => tab.serverEntries))
+                if (!retained.Contains(entry)) entry.Dispose();
+            if (window.client == this && window._currentMode == Mode.Client && window.workspace != null)
+                window.BuildWorkspace();
+        }
+
+        void SaveConfigSettings() => TrySaveConfigSettings();
+
+        bool TrySaveConfigSettings()
+        {
+            string temporaryPath = null;
+            try
+            {
+                var json = JsonConvert.SerializeObject(cfg, Formatting.Indented);
+                temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(temporaryPath, json);
+                if (reloadRequired || ReadConfig() != configOnDisk)
+                {
+                    reloadRequired = true;
+                    nextConfigCheck = 0;
+                    Debug.LogWarning("RPCConfig.json 已在外部修改，本次界面编辑未保存，将重新读取磁盘配置。");
+                    return false;
+                }
+                if (configOnDisk == null) File.Move(temporaryPath, path);
+                else File.Replace(temporaryPath, path, null);
+                configOnDisk = json;
+                return true;
+            }
             catch (Exception e)
-            { Debug.LogError($"Error occurred while saving RPCConfig.json: {e.Message}"); }
+            {
+                reloadRequired = true;
+                nextConfigCheck = 0;
+                Debug.LogError($"保存 RPCConfig.json 失败: {e.Message}");
+                return false;
+            }
+            finally
+            {
+                if (temporaryPath != null && File.Exists(temporaryPath))
+                {
+                    try { File.Delete(temporaryPath); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
         }
         private void AppendLog(string msg, LogType type = LogType.Log, RPCTab tab = null)
         {
             if (string.IsNullOrEmpty(msg)) return;
             msg = $"[{DateTime.Now:HH:mm:ss}]{msg.Trim('\0').Trim()}";
             var entry = new LogEntry() { message = msg, type = type };
-            window._allLogs.Add(entry);
-            if (tab != null)
-                tab.tabLog.Add(entry);
-            window.WaitRepaint();
+            window.actions.Enqueue(() =>
+            {
+                logs.Add(entry);
+                tab?.tabLog.Add(entry);
+            });
         }
         public void Dispose()
         {
@@ -80,504 +166,365 @@ partial class RPCWindow
             }
         }
 
-        public void Update()
+        public void BuildUI(VisualElement parent, VisualElement logPane)
         {
-            if (Time.realtimeSinceStartup - _lastAnimationTime > 0.7f)
+            var pageSection = Card(parent);
+            var globalParameters = ParamsUI(pageSection, "客户端全局参数", cfg.clientGlobalParams, SaveConfigSettings);
+            RememberFoldout(globalParameters, (null, null, globalParameters.text));
+            var pages = new VisualElement();
+            pageSection.Add(pages);
+            var servers = new VisualElement();
+            var connections = Card(parent);
+            var serverList = new Foldout();
+            serverList.AddToClassList("rpc-server-list");
+            serverList.RegisterValueChangedCallback(e =>
             {
-                unchecked { _animationIndex++; }
-                _lastAnimationTime = Time.realtimeSinceStartup;
-                window.WaitRepaint();
+                if (e.target == serverList && cfg.tabs.Count > 0)
+                    expanded[(cfg.tabs[_selectedTabIndex].id, null, "servers")] = e.newValue;
+            });
+            connections.Add(serverList);
+            serverList.Add(servers);
+            void RefreshPages()
+            {
+                pages.Clear();
+                servers.Clear();
+                var current = cfg.tabs.Count == 0 ? null : cfg.tabs[_selectedTabIndex];
+                bool defaultOpen = EditorPrefs.GetBool(window.GetCombineKey("RPC_ServerListExpanded"), true);
+                serverList.SetValueWithoutNotify(current != null &&
+                    expanded.TryGetValue((current.id, null, "servers"), out bool open) ? open : defaultOpen);
+                serverList.text = $"服务器连接（{current?.serverEntries.Count ?? 0}）";
+                BuildPageTabs(pages, RefreshPages);
+                if (current == null)
+                {
+                    servers.Add(new Label("点击服务器页旁的 + 新建第一页。"));
+                    return;
+                }
+                var remote = TextInput(pages, "Remote", current.remote, value =>
+                {
+                    current.remote = value;
+                    SaveConfigSettings();
+                    foreach (var entry in current.serverEntries) entry.GetStatus();
+                });
+                remote.tooltip = "当前服务器页要执行的 Remote 名称";
+                var buttons = Row(servers);
+                ActionButton(buttons, "添加服务器", () =>
+                {
+                    var entry = new ServerEntry { id = Guid.NewGuid().ToString("N") };
+                    entry.Init(this, current);
+                    current.serverEntries.Add(entry);
+                    SaveConfigSettings();
+                    RefreshPages();
+                    entry.GetStatus();
+                });
+                ActionButton(buttons, "Ping 服务器", () =>
+                {
+                    foreach (var entry in current.serverEntries) Ping(entry);
+                }).SetEnabled(current.serverEntries.Count > 0);
+                var executeAll = ActionButton(buttons, "执行全部 Remote", () =>
+                {
+                    if (!HasRemote(current)) return;
+                    foreach (var entry in current.serverEntries) entry.ExcuteRemote(null);
+                });
+                void RefreshExecuteAll() => executeAll.SetEnabled(current.serverEntries.Any(entry => entry.CanExecute));
+                RefreshExecuteAll();
+                executeAll.schedule.Execute(RefreshExecuteAll).Every(250);
+                for (int i = 0; i < current.serverEntries.Count; i++)
+                    BuildEntry(servers, current, i, RefreshPages);
             }
+            RefreshPages();
+            LogsUI(logPane, "客户端响应日志", () =>
+                cfg.tabs.Find(tab => tab.id == _selectedLogTabId)?.tabLog ?? logs, () =>
+                {
+                    logs.Clear();
+                    foreach (var tab in cfg.tabs) tab.tabLog.Clear();
+                }, (controls, refresh) =>
+                {
+                    var filter = new PopupField<string>(new List<string> { "全部级别", "普通", "错误" }, (int)_logFilter);
+                    filter.tooltip = "按日志级别筛选";
+                    filter.RegisterValueChangedCallback(_ => { _logFilter = (LogFilter)filter.index; refresh(); });
+                    controls.Add(filter);
+                    var source = new PopupField<string>(new List<string> { "全部来源" }, 0) { tooltip = "按服务器页筛选" };
+                    controls.Add(source);
+                    var sources = new List<RPCTab>();
+                    void UpdateSources()
+                    {
+                        if (sources.SequenceEqual(cfg.tabs)) return;
+                        sources = cfg.tabs.ToList();
+                        source.choices = new[] { "全部来源" }.Concat(sources.Select((tab, i) => $"{i + 1} · {tab.tabName}")).ToList();
+                        source.index = sources.FindIndex(tab => tab.id == _selectedLogTabId) + 1;
+                    }
+                    source.RegisterValueChangedCallback(_ =>
+                    {
+                        _selectedLogTabId = source.index > 0 ? sources[source.index - 1].id : null;
+                        refresh();
+                    });
+                    controls.schedule.Execute(UpdateSources).Every(250);
+                    UpdateSources();
+                }, entry => _logFilter switch
+                {
+                    LogFilter.Error => entry.type == LogType.Error || entry.type == LogType.Exception || entry.type == LogType.Assert,
+                    LogFilter.Normal => entry.type != LogType.Error && entry.type != LogType.Exception && entry.type != LogType.Assert,
+                    _ => true
+                });
         }
-        public void DrawUI()
+
+        void BuildPageTabs(VisualElement pages, Action refresh)
         {
-            EditorGUILayout.BeginHorizontal();
-            string clientArrow = cfg._clientGlobalParamsExpanded ? "▼" : "▶";
-            if (GUILayout.Button(clientArrow, GUILayout.Width(25)))
-                cfg._clientGlobalParamsExpanded = !cfg._clientGlobalParamsExpanded;
-            EditorGUILayout.LabelField($"客户端全局参数({cfg.clientGlobalParams.Count})", EditorStyles.boldLabel);
-            if (cfg._clientGlobalParamsExpanded)
+            var tabs = Row(pages);
+            tabs.AddToClassList("rpc-tabs");
+            var heading = new Label("服务器页");
+            heading.AddToClassList("rpc-tabs-label");
+            tabs.Add(heading);
+
+            foreach (var tab in cfg.tabs)
             {
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("添加参数", GUILayout.Width(80)))
+                var item = new VisualElement();
+                item.AddToClassList("rpc-tab-item");
+                item.EnableInClassList("rpc-selected", tab == cfg.tabs[_selectedTabIndex]);
+                tabs.Add(item);
+                var button = ActionButton(item, tab.tabName, () =>
                 {
-                    cfg.clientGlobalParams.Add(new RPCParamItem());
-                    SaveConfigSettings();
-                }
-            }
-            EditorGUILayout.EndHorizontal();
-
-            if (cfg._clientGlobalParamsExpanded)
-            {
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Space(45);
-                EditorGUILayout.BeginVertical();
-                window.DrawParamContent(cfg.clientGlobalParams, SaveConfigSettings);
-                EditorGUILayout.EndVertical();
-                EditorGUILayout.EndHorizontal();
-            }
-
-            GUILayout.Space(20);
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("服务器页", EditorStyles.boldLabel, GUILayout.Width(80));
-            if (_isAddingTab)
-            {
-                _newTabName = EditorGUILayout.TextField(_newTabName);
-                if (GUILayout.Button("确认", GUILayout.Width(50)))
+                    int index = cfg.tabs.IndexOf(tab);
+                    if (index == _selectedTabIndex) return;
+                    _selectedTabIndex = index;
+                    refresh();
+                });
+                button.AddToClassList("rpc-page-tab");
+                button.tooltip = tab.tabName;
+                button.enableRichText = false;
+                var close = ActionButton(item, "×", () => DeletePage(tab, refresh));
+                close.AddToClassList("rpc-tab-close");
+                close.tooltip = $"删除服务器页「{tab.tabName}」";
+                item.AddManipulator(new ContextualMenuManipulator(evt =>
+                    evt.menu.AppendAction("删除此页…", _ => DeletePage(tab, refresh))));
+                button.schedule.Execute(() =>
                 {
-                    if (!string.IsNullOrWhiteSpace(_newTabName))
-                    {
-                        var newTab = new RPCTab { id = Guid.NewGuid().ToString("N"), tabName = _newTabName.Trim() };
-                        cfg.tabs.Add(newTab);
-                        _selectedTabIndex = cfg.tabs.Count - 1;
-                        SaveConfigSettings();
-                        _isAddingTab = false;
-                        _newTabName = "新页";
-                    }
-                    else
-                        EditorUtility.DisplayDialog("提示", "页名称不能为空", "确定");
-                }
-                if (GUILayout.Button("取消", GUILayout.Width(50)))
-                {
-                    _isAddingTab = false;
-                    _newTabName = "新页";
-                }
-            }
-            else
-            {
-                if (GUILayout.Button("＋", GUILayout.Width(30)))
-                {
-                    _isAddingTab = true;
-                    _newTabName = $"页{cfg.tabs.Count + 1}";
-                }
-            }
-            EditorGUILayout.EndHorizontal();
-
-            if (cfg.tabs.Count > 0)
-            {
-                float spacing = 0;
-                var tabButtonStyle = new GUIStyle(GUI.skin.button);
-                tabButtonStyle.fontStyle = FontStyle.Bold;
-                tabButtonStyle.fontSize = 13;
-                tabButtonStyle.fixedHeight = 28;
-                tabButtonStyle.padding = new RectOffset(8, 8, 4, 4);
-                tabButtonStyle.margin = new RectOffset(0, 0, 0, 0);
-                tabButtonStyle.richText = true;
-
-                EditorGUILayout.BeginHorizontal();
-
-                for (int i = 0; i < cfg.tabs.Count; i++)
-                {
-                    var tab = cfg.tabs[i];
-                    bool hasExecuting = tab.serverEntries.Any(e => e.info.isExecuting);
-                    string displayName = tab.tabName;
-
-                    if (hasExecuting)
-                    {
-                        var progressList = tab.serverEntries
-                            .Where(e => e.info.isExecuting)
-                            .Select(e => e.info.currentMethodIndex.ToString() + "/" + e.info.totalMethodCount.ToString())
-                            .ToList();
-                        string progressStr = progressList.Count > 0 ? $"({string.Join(" ", progressList)})" : "";
-
-                        Color[] dotColors = new Color[] { Color.white, Color.gray };
-                        int offset = _animationIndex % 4;
-                        string dot1 = ColorUtility.ToHtmlStringRGB(offset > 0 ? dotColors[0] : dotColors[1]);
-                        string dot2 = ColorUtility.ToHtmlStringRGB(offset > 1 ? dotColors[0] : dotColors[1]);
-                        string dot3 = ColorUtility.ToHtmlStringRGB(offset > 2 ? dotColors[0] : dotColors[1]);
-                        string dotsHtml = $"<color=#{dot1}>.</color><color=#{dot2}>.</color><color=#{dot3}>.</color>";
-                        displayName = $"{tab.tabName} {dotsHtml}{progressStr}";
-                    }
-
-                    Vector2 size = tabButtonStyle.CalcSize(new GUIContent(displayName));
-                    float width = size.x + 8;
-                    bool isSelected = (i == _selectedTabIndex);
-                    GUI.backgroundColor = isSelected ? Color.cyan : Color.white;
-                    if (GUILayout.Button(displayName, tabButtonStyle, GUILayout.Width(width)))
-                    {
-                        _selectedTabIndex = i;
-                    }
-                    GUI.backgroundColor = Color.white;
-                    GUILayout.Space(spacing);
-                }
-
-                EditorGUILayout.EndHorizontal();
-                GUILayout.Space(4);
+                    var running = tab.serverEntries.Where(entry => entry.info.isExecuting)
+                        .Select(entry => $"{entry.info.currentMethodIndex + 1}/{entry.info.totalMethodCount}");
+                    string progress = string.Join(" · ", running);
+                    button.text = string.IsNullOrEmpty(progress) ? tab.tabName : $"{tab.tabName}  {progress}";
+                }).Every(250);
             }
 
-            GUILayout.Box("", GUILayout.Height(1), GUILayout.ExpandWidth(true));
-
-            if (cfg.tabs.Count > 0)
+            var add = new Button { text = "+", tooltip = "新建服务器页" };
+            add.AddToClassList("rpc-add-page");
+            tabs.Add(add);
+            var editor = Row(pages);
+            editor.AddToClassList("rpc-page-editor");
+            editor.style.display = DisplayStyle.None;
+            var name = new TextField("页名");
+            editor.Add(name);
+            void Create()
             {
-                var currentTab = cfg.tabs[_selectedTabIndex];
-
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("页 Remote:", GUILayout.Width(80));
-                string newRemote = EditorGUILayout.TextField(currentTab.remote, GUILayout.Width(100));
-                if (newRemote != currentTab.remote)
-                {
-                    currentTab.remote = newRemote;
-                    SaveConfigSettings();
-                }
-                if (GUILayout.Button("删除页", GUILayout.Width(60)))
-                {
-                    foreach (var entry in currentTab.serverEntries)
-                        EditorPrefs.DeleteKey($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}");
-                    cfg.tabs.RemoveAt(_selectedTabIndex);
-                    if (_selectedTabIndex >= cfg.tabs.Count) _selectedTabIndex = cfg.tabs.Count - 1;
-                    SaveConfigSettings();
-                    window.WaitRepaint();
-                }
-                EditorGUILayout.EndHorizontal();
-
-                GUILayout.Space(10);
-
-                EditorGUILayout.LabelField($"服务器列表 ({currentTab.serverEntries.Count})", EditorStyles.boldLabel);
-
-                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-                for (int i = 0; i < currentTab.serverEntries.Count; i++)
-                {
-                    var entry = currentTab.serverEntries[i];
-                    DrawServerEntry(entry, i, currentTab);
-                }
-                EditorGUILayout.EndVertical();
-
-                EditorGUILayout.BeginHorizontal();
-                if (GUILayout.Button("增加服务器", GUILayout.Height(30), GUILayout.ExpandWidth(true)))
-                {
-                    var newEntry = new ServerEntry { };
-                    newEntry.id = Guid.NewGuid().ToString("N");
-                    currentTab.serverEntries.Add(newEntry);
-                    newEntry.Init(this, currentTab);
-                    SaveConfigSettings();
-                }
-                if (GUILayout.Button("Ping服务器", GUILayout.Height(30), GUILayout.ExpandWidth(true)))
-                {
-                    for (int i = 0; i < currentTab.serverEntries.Count; i++)
-                    {
-                        _ = currentTab.serverEntries[i].Connect();
-                        currentTab.serverEntries[i].GetStatus();
-                    }
-                }
-                if (GUILayout.Button("执行全部远程", GUILayout.Height(30), GUILayout.ExpandWidth(true)))
-                {
-                    for (int i = 0; i < currentTab.serverEntries.Count; i++)
-                        currentTab.serverEntries[i].ExcuteRemote(null);
-                }
-                EditorGUILayout.EndHorizontal();
+                if (string.IsNullOrWhiteSpace(name.value)) return;
+                cfg.tabs.Add(new RPCTab { id = Guid.NewGuid().ToString("N"), tabName = name.value.Trim() });
+                _selectedTabIndex = cfg.tabs.Count - 1;
+                SaveConfigSettings();
+                refresh();
             }
-
-            GUILayout.Space(20);
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("客户端响应日志", EditorStyles.boldLabel);
-            EditorGUILayout.EndHorizontal();
-
-            GUILayout.Box("", GUILayout.Height(1), GUILayout.ExpandWidth(true));
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("日志筛选:", GUILayout.Width(60));
-            if (GUILayout.Toggle(_logFilter == LogFilter.All, "全部", GUILayout.Width(50)))
-                _logFilter = LogFilter.All;
-            if (GUILayout.Toggle(_logFilter == LogFilter.Normal, "普通", GUILayout.Width(50)))
-                _logFilter = LogFilter.Normal;
-            if (GUILayout.Toggle(_logFilter == LogFilter.Error, "错误", GUILayout.Width(50)))
-                _logFilter = LogFilter.Error;
-
-            GUILayout.Label("搜索:", GUILayout.Width(35));
-            _LogSearch = EditorGUILayout.TextField(_LogSearch, GUILayout.Width(150));
-
-            GUILayout.Space(10);
-            if (GUILayout.Button("清理日志", GUILayout.Width(80)))
+            void Cancel()
             {
-                window._allLogs.Clear();
-                foreach (var tab in cfg.tabs)
-                    tab.tabLog.Clear();
-                window.WaitRepaint();
+                editor.style.display = DisplayStyle.None;
+                add.Focus();
             }
-            EditorGUILayout.EndHorizontal();
-
-            if (cfg.tabs.Count > 0)
+            var confirm = ActionButton(editor, "创建", Create, true);
+            ActionButton(editor, "取消", Cancel);
+            name.RegisterValueChangedCallback(evt => confirm.SetEnabled(!string.IsNullOrWhiteSpace(evt.newValue)));
+            name.RegisterCallback<KeyDownEvent>(evt =>
             {
-                float spacing = 0;
-                var tabButtonStyle = new GUIStyle(GUI.skin.button);
-                tabButtonStyle.fontStyle = FontStyle.Bold;
-                tabButtonStyle.fontSize = 13;
-                tabButtonStyle.fixedHeight = 28;
-                tabButtonStyle.padding = new RectOffset(8, 8, 4, 4);
-                tabButtonStyle.margin = new RectOffset(0, 0, 0, 0);
-
-                float availableWidth = EditorGUIUtility.currentViewWidth - 40;
-                float currentX = 0;
-
-                EditorGUILayout.BeginHorizontal();
-
-                string allLogsName = "全部日志";
-                Vector2 allSize = tabButtonStyle.CalcSize(new GUIContent(allLogsName));
-                float allWidth = allSize.x + 8;
-                float totalWidth = allWidth + spacing;
-
-                if (currentX > 0 && currentX + totalWidth > availableWidth)
-                {
-                    EditorGUILayout.EndHorizontal();
-                    EditorGUILayout.BeginHorizontal();
-                    currentX = 0;
-                }
-
-                GUI.backgroundColor = (_selectedLogTabId == null) ? Color.cyan : Color.white;
-                if (GUILayout.Button(allLogsName, tabButtonStyle, GUILayout.Width(allWidth)))
-                {
-                    _selectedLogTabId = null;
-                }
-                GUI.backgroundColor = Color.white;
-                currentX += totalWidth;
-                GUILayout.Space(spacing);
-
-                for (int i = 0; i < cfg.tabs.Count; i++)
-                {
-                    var tab = cfg.tabs[i];
-                    string displayName = tab.tabName + "日志";
-                    Vector2 size = tabButtonStyle.CalcSize(new GUIContent(displayName));
-                    float width = size.x + 8;
-                    float totalWidth2 = width + spacing;
-
-                    if (currentX > 0 && currentX + totalWidth2 > availableWidth)
-                    {
-                        EditorGUILayout.EndHorizontal();
-                        EditorGUILayout.BeginHorizontal();
-                        currentX = 0;
-                    }
-
-                    GUI.backgroundColor = (_selectedLogTabId == tab.id) ? Color.cyan : Color.white;
-                    if (GUILayout.Button(displayName, tabButtonStyle, GUILayout.Width(width)))
-                    {
-                        _selectedLogTabId = tab.id;
-                    }
-                    GUI.backgroundColor = Color.white;
-                    currentX += totalWidth2;
-                    GUILayout.Space(spacing);
-                }
-
-                EditorGUILayout.EndHorizontal();
-                GUILayout.Space(4);
-            }
-
-            List<LogEntry> sourceLogs;
-            if (_selectedLogTabId == null)
-                sourceLogs = window._allLogs;
-            else
+                if (evt.keyCode == KeyCode.Escape) Cancel();
+                else if (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter) Create();
+                else return;
+                evt.StopPropagation();
+            });
+            add.clicked += () =>
             {
-                var tab = cfg.tabs.FirstOrDefault(t => t.id == _selectedLogTabId);
-                sourceLogs = tab?.tabLog ?? new List<LogEntry>();
-            }
-
-            IEnumerable<LogEntry> filteredLogs = sourceLogs;
-            switch (_logFilter)
-            {
-                case LogFilter.Normal:
-                    filteredLogs = sourceLogs.Where(e => e.type == LogType.Log);
-                    break;
-                case LogFilter.Error:
-                    filteredLogs = sourceLogs.Where(e => e.type == LogType.Error);
-                    break;
-                case LogFilter.All:
-                default:
-                    break;
-            }
-            List<LogEntry> logToShow = filteredLogs.ToList();
-
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.BeginScrollView(Vector2.zero, GUILayout.ExpandWidth(true));
-            window.DrawColoredLog(logToShow, _LogSearch);
-            EditorGUILayout.EndScrollView();
-            EditorGUILayout.EndVertical();
+                if (editor.style.display.value == DisplayStyle.None)
+                {
+                    int number = cfg.tabs.Count + 1;
+                    while (cfg.tabs.Exists(tab => tab.tabName == $"页{number}")) number++;
+                    name.value = $"页{number}";
+                    editor.style.display = DisplayStyle.Flex;
+                }
+                name.schedule.Execute(() => { name.Focus(); name.SelectAll(); });
+            };
         }
-        void DrawServerEntry(ServerEntry entry, int index, RPCTab parentTab)
+
+        void DeletePage(RPCTab tab, Action refresh)
         {
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Space(20);
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            string message = $"确定删除服务器页「{tab.tabName}」吗？";
+            if (tab.serverEntries.Count > 0)
+                message += $"\n此页的 {tab.serverEntries.Count} 条连接配置也会删除。";
+            if (tab.serverEntries.Exists(entry => entry.info.isExecuting))
+                message += "\n服务器上正在运行的任务会继续执行。";
+            if (!EditorUtility.DisplayDialog("删除服务器页", message, "删除", "取消")) return;
 
-            EditorGUILayout.BeginHorizontal();
-            Color oldColor = GUI.color;
-            GUI.color = (entry.tcp != null && entry.tcp.Connected) ? Color.green : Color.red;
-            GUILayout.Label("●", GUILayout.Width(15));
-            GUI.color = oldColor;
-
-            EditorGUILayout.LabelField("名称:", GUILayout.Width(35));
-            string newName = EditorGUILayout.TextField(entry.name, GUILayout.MinWidth(60));
-            if (newName != entry.name)
+            int index = cfg.tabs.IndexOf(tab);
+            cfg.tabs.RemoveAt(index);
+            if (!TrySaveConfigSettings())
             {
-                entry.name = newName;
+                cfg.tabs.Insert(index, tab);
+                return;
+            }
+            foreach (var entry in tab.serverEntries) RemoveEntry(entry);
+            if (index <= _selectedTabIndex) _selectedTabIndex = Mathf.Max(0, _selectedTabIndex - 1);
+            if (_selectedLogTabId == tab.id) _selectedLogTabId = null;
+            refresh();
+        }
+
+        void RemoveEntry(ServerEntry entry)
+        {
+            EditorPrefs.DeleteKey($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}");
+            entry.Dispose();
+        }
+
+        static bool HasRemote(RPCTab tab)
+        {
+            if (!string.IsNullOrWhiteSpace(tab.remote)) return true;
+            EditorUtility.DisplayDialog("无法执行", "请填写当前页的 Remote 名称。", "确定");
+            return false;
+        }
+
+        static void Ping(ServerEntry entry) => entry.GetStatus();
+
+        void BuildEntry(VisualElement parent, RPCTab tab, int index, Action refresh)
+        {
+            var entry = tab.serverEntries[index];
+            var card = new VisualElement();
+            parent.Add(card);
+            card.AddToClassList("rpc-connection");
+            var header = Row(card);
+            var title = new Label(entry.name) { tooltip = entry.name, enableRichText = false };
+            title.AddToClassList("rpc-connection-name");
+            header.Add(title);
+            var status = new Label();
+            status.AddToClassList("rpc-status");
+            var endpoint = new Label($"{entry.ip}:{entry.port}");
+            endpoint.AddToClassList("rpc-caption");
+            header.Add(endpoint);
+            header.Add(status);
+            var actions = Row(header);
+            actions.AddToClassList("rpc-entry-actions");
+            var details = Row(card);
+            var settings = EntryFoldout(details, "连接设置");
+            RememberFoldout(settings, tab, entry);
+            TextInput(settings, "名称", entry.name, value => { title.tooltip = title.text = entry.name = value; SaveConfigSettings(); });
+            void Move(int other)
+            {
+                (tab.serverEntries[index], tab.serverEntries[other]) = (tab.serverEntries[other], tab.serverEntries[index]);
                 SaveConfigSettings();
+                refresh();
             }
-
-            EditorGUILayout.LabelField("校验码:", GUILayout.Width(40));
-            string newCode = EditorGUILayout.TextField(entry.verifyCode, GUILayout.MinWidth(80));
-            if (newCode != entry.verifyCode)
+            var ordering = new VisualElement();
+            ordering.style.flexDirection = FlexDirection.Row;
+            ActionButton(ordering, "上移", () => Move(index - 1)).SetEnabled(index > 0);
+            ActionButton(ordering, "下移", () => Move(index + 1)).SetEnabled(index + 1 < tab.serverEntries.Count);
+            void EndpointChanged()
             {
-                entry.verifyCode = newCode;
-                EditorPrefs.SetString($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}", entry.verifyCode ?? "");
-            }
-
-            EditorGUILayout.LabelField("IP:", GUILayout.Width(25));
-            var newip = EditorGUILayout.TextField(entry.ip, GUILayout.Width(100));
-            if (entry.ip != newip)
-            {
-                entry.ip = newip;
+                endpoint.text = $"{entry.ip}:{entry.port}";
                 SaveConfigSettings();
+                entry.GetStatus();
             }
-            EditorGUILayout.LabelField("Port:", GUILayout.Width(30));
-            var newport = EditorGUILayout.IntField(entry.port, GUILayout.Width(60));
-            if (entry.port != newport)
+            TextInput(settings, "地址", entry.ip, value => { entry.ip = value; EndpointChanged(); });
+            NumberInput(settings, "端口", entry.port, value => { entry.port = value; EndpointChanged(); });
+            TextInput(settings, "校验码", entry.verifyCode, value =>
             {
-                entry.port = newport;
-                SaveConfigSettings();
-            }
-
-            GUI.enabled = index > 0;
-            if (GUILayout.Button("↑", GUILayout.Width(25)))
+                entry.verifyCode = value;
+                EditorPrefs.SetString($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}", value);
+            });
+            settings.Add(ordering);
+            RememberFoldout(ParamsUI(settings, "重载参数", entry.paramItems, SaveConfigSettings), tab, entry);
+            var environment = new Foldout { text = "环境变量", value = false };
+            RememberFoldout(environment, tab, entry);
+            settings.Add(environment);
+            var methods = EntryFoldout(details, "远程函数");
+            RememberFoldout(methods, tab, entry);
+            ActionButton(actions, "Ping", () => Ping(entry));
+            var execute = ActionButton(actions, "执行 Remote", () =>
             {
-                var tmp = parentTab.serverEntries[index];
-                parentTab.serverEntries[index] = parentTab.serverEntries[index - 1];
-                parentTab.serverEntries[index - 1] = tmp;
-                SaveConfigSettings();
-            }
-            GUI.enabled = true;
-            GUI.enabled = index < parentTab.serverEntries.Count - 1;
-            if (GUILayout.Button("↓", GUILayout.Width(25)))
+                if (HasRemote(tab)) entry.ExcuteRemote(null);
+            }, true);
+            var remove = ActionButton(actions, "删除", () =>
             {
-                var tmp = parentTab.serverEntries[index];
-                parentTab.serverEntries[index] = parentTab.serverEntries[index + 1];
-                parentTab.serverEntries[index + 1] = tmp;
-                SaveConfigSettings();
-            }
-            GUI.enabled = true;
-            if (GUILayout.Button("✕", GUILayout.Width(25)))
-            {
-                if (entry.info.isExecuting)
-                    EditorUtility.DisplayDialog("提示", "该服务器正在执行任务，请等待完成", "确定");
-                else
+                string message = $"确定从「{tab.tabName}」删除连接「{entry.name}」吗？\n地址：{entry.ip}:{entry.port}";
+                if (entry.info.isExecuting) message += "\n服务器上正在运行的任务会继续执行。";
+                if (!EditorUtility.DisplayDialog("删除服务器连接", message, "删除", "取消")) return;
+                tab.serverEntries.Remove(entry);
+                if (!TrySaveConfigSettings())
                 {
-                    EditorPrefs.DeleteKey($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}");
-                    parentTab.serverEntries.RemoveAt(index);
-                    SaveConfigSettings();
+                    tab.serverEntries.Insert(index, entry);
+                    return;
+                }
+                RemoveEntry(entry);
+                refresh();
+            });
+            remove.tooltip = "删除此连接配置";
+            remove.AddToClassList("rpc-entry-delete");
+            var progress = new ProgressBar { lowValue = 0, highValue = 1 };
+            card.Add(progress);
+            Dictionary<string, string> lastEnvironment = null;
+            List<string> lastMethods = null;
+            void Refresh()
+            {
+                bool connected = entry.tcp != null && entry.tcp.Connected;
+                status.text = connected && entry.hasStatus ? "● 已连接" : entry.statusTimedOut
+                    ? "状态查询超时" : connected ? "同步中" : "○ 未连接";
+                status.EnableInClassList("rpc-online", connected && entry.hasStatus);
+                status.EnableInClassList("rpc-offline", !connected);
+                bool running = entry.info.isExecuting;
+                execute.SetEnabled(entry.CanExecute);
+                methods.SetEnabled(entry.CanExecute);
+                progress.style.display = running ? DisplayStyle.Flex : DisplayStyle.None;
+                if (running)
+                {
+                    progress.value = (float)entry.info.currentMethodIndex / Math.Max(1, entry.info.totalMethodCount);
+                    var state = entry.info;
+                    string name = state.methods?.ElementAtOrDefault(state.currentMethodIndex);
+                    progress.title = $"{state.currentMethodIndex + 1} / {state.totalMethodCount}   {state.remote} · {name}";
+                }
+                if (!ReferenceEquals(lastEnvironment, entry.remoteEnvVar))
+                {
+                    lastEnvironment = entry.remoteEnvVar;
+                    environment.Clear();
+                    if (lastEnvironment != null)
+                        foreach (var item in lastEnvironment)
+                            TextInput(environment, item.Key, item.Value, _ => { }).isReadOnly = true;
+                }
+                if (!ReferenceEquals(lastMethods, entry.remoteMethods))
+                {
+                    lastMethods = entry.remoteMethods;
+                    methods.Clear();
+                    if (lastMethods != null)
+                        foreach (string method in lastMethods)
+                            ActionButton(methods, method, () => { if (HasRemote(tab)) entry.ExcuteRemote(method); });
                 }
             }
-            EditorGUILayout.EndHorizontal();
+            card.schedule.Execute(Refresh).Every(250);
+            Refresh();
+        }
 
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Space(20);
-            var envVarArrow = entry.evnVarExpanded ? "▼" : "▶";
-            if (GUILayout.Button(envVarArrow, GUILayout.Width(25)))
-                entry.evnVarExpanded = !entry.evnVarExpanded;
-            string envVarCount = entry.remoteEnvVar?.Count > 0 ? $" ({entry.remoteEnvVar.Count})" : "";
-            EditorGUILayout.LabelField($"环境变量{envVarCount}", GUILayout.Width(100));
-            EditorGUILayout.EndHorizontal();
+        void RememberFoldout(Foldout fold, RPCTab tab, ServerEntry entry) =>
+            RememberFoldout(fold, (tab.id, entry.id, fold.text));
 
-            if (entry.evnVarExpanded)
+        void RememberFoldout(Foldout fold, (string tab, string entry, string section) key)
+        {
+            if (expanded.TryGetValue(key, out bool open)) fold.value = open;
+            fold.RegisterValueChangedCallback(e =>
             {
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Space(45 + 20);
-                if (entry.remoteEnvVar != null)
-                {
-                    GUI.enabled = false;
-                    foreach (var kv in entry.remoteEnvVar)
-                    {
-                        EditorGUILayout.TextField(kv.Key, GUILayout.Width(100));
-                        EditorGUILayout.TextField(kv.Value, GUILayout.ExpandWidth(true));
-                    }
-                    GUI.enabled = true;
-                }
-                EditorGUILayout.EndHorizontal();
-            }
+                if (e.target == fold) expanded[key] = e.newValue;
+            });
+        }
 
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.Space(20);
-            string methodsArrow = entry.methodsExpanded ? "▼" : "▶";
-            if (GUILayout.Button(methodsArrow, GUILayout.Width(25)))
-                entry.methodsExpanded = !entry.methodsExpanded;
-            string methodCount = entry.remoteMethods?.Count > 0 ? $" ({entry.remoteMethods.Count})" : "";
-            EditorGUILayout.LabelField($"远程函数{methodCount}", GUILayout.Width(100));
-            EditorGUILayout.EndHorizontal();
-
-            if (entry.methodsExpanded)
+        static Foldout EntryFoldout(VisualElement row, string title)
+        {
+            var fold = new Foldout { text = title, value = false };
+            fold.AddToClassList("rpc-entry-fold");
+            fold.RegisterValueChangedCallback(e =>
             {
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Space(45);
-                EditorGUILayout.BeginVertical();
-                if (entry.remoteMethods != null && entry.remoteMethods.Count > 0)
-                {
-                    foreach (var methodName in entry.remoteMethods)
-                    {
-                        EditorGUILayout.BeginHorizontal();
-                        EditorGUILayout.LabelField(methodName, GUILayout.ExpandWidth(true));
-                        if (GUILayout.Button("执行", GUILayout.Width(50)))
-                            entry.ExcuteRemote(methodName);
-                        EditorGUILayout.EndHorizontal();
-                    }
-                }
-                else
-                {
-                    EditorGUILayout.LabelField("  (无数据)", EditorStyles.miniLabel);
-                }
-                EditorGUILayout.EndVertical();
-                EditorGUILayout.EndHorizontal();
-            }
-
-            EditorGUILayout.BeginHorizontal();
-            if (20 > 0) GUILayout.Space(20);
-            string arrow = entry.paramExpanded ? "▼" : "▶";
-            if (GUILayout.Button(arrow, GUILayout.Width(25)))
-                entry.paramExpanded = !entry.paramExpanded;
-            EditorGUILayout.LabelField($"{"重载参数"} ({entry.paramItems.Count})", GUILayout.Width(150));
-            if (entry.paramExpanded)
-            {
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("添加参数", GUILayout.Width(80)))
-                {
-                    entry.paramItems.Add(new RPCParamItem());
-                    SaveConfigSettings();
-                }
-            }
-            EditorGUILayout.EndHorizontal();
-
-            if (entry.paramExpanded)
-            {
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Space(45 + 20);
-                EditorGUILayout.BeginVertical();
-                window.DrawParamContent(entry.paramItems, SaveConfigSettings);
-                EditorGUILayout.EndVertical();
-                EditorGUILayout.EndHorizontal();
-            }
-
-            GUI.enabled = !entry.info.isExecuting;
-            if (GUILayout.Button(entry.info.isExecuting ? "执行中..." : "执行 Remote", GUILayout.Height(30)))
-            {
-                if (string.IsNullOrEmpty(parentTab.remote))
-                {
-                    EditorUtility.DisplayDialog("提示", "页 Remote 名称为空", "确定");
-                }
-                else
-                {
-                    if (!entry.info.isExecuting)
-                        entry.ExcuteRemote(null);
-                }
-            }
-            GUI.enabled = true;
-
-            if (entry.info.isExecuting)
-            {
-                Rect progressRect = EditorGUILayout.GetControlRect(false, 18);
-                string progressText = $"{entry.info.currentMethodIndex}/{entry.info.totalMethodCount}";
-                EditorGUI.ProgressBar(progressRect, (float)entry.info.currentMethodIndex / Math.Max(1, entry.info.totalMethodCount), progressText);
-            }
-
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.EndHorizontal();
-            GUILayout.Space(5);
+                if (e.target == fold) fold.EnableInClassList("rpc-expanded", e.newValue);
+            });
+            row.Add(fold);
+            return fold;
         }
 
 
@@ -586,7 +533,6 @@ partial class RPCWindow
             public List<RPCParamItem> clientGlobalParams = new();
             public List<RPCTab> tabs = new();
 
-            [NonSerialized] public bool _clientGlobalParamsExpanded = false;
         }
         [Serializable]
         private class RPCTab
@@ -612,14 +558,21 @@ partial class RPCWindow
             [NonSerialized] public RPCTab tab;
             [NonSerialized] public bool isDisposed = false;
             [NonSerialized] public RemoteExcuteInfo info = new();
+            [NonSerialized] public bool hasStatus;
             [NonSerialized] public string verifyCode = "";
-            [NonSerialized] public bool methodsExpanded = false;
             [NonSerialized] public List<string> remoteMethods = new List<string>();
-            [NonSerialized] public bool evnVarExpanded = false;
             [NonSerialized] public Dictionary<string, string> remoteEnvVar = new();
             [NonSerialized] public TcpClient tcp;
-            [NonSerialized] public bool paramExpanded = false;
             [NonSerialized] Dictionary<string, TaskCompletionSource<RPCResult>> waiter = new();
+            readonly SemaphoreSlim connecting = new(1, 1);
+            readonly SemaphoreSlim writing = new(1, 1);
+            string connectedHost;
+            int connectedPort;
+            string latestStatusRequest;
+            bool syncing;
+            [NonSerialized] public bool statusTimedOut;
+            [JsonIgnore] public bool CanExecute => hasStatus && !info.isExecuting && tcp?.Connected == true &&
+                connectedHost == ip && connectedPort == port;
 
             public void Init(RPCWindow_Client client, RPCTab tab)
             {
@@ -627,64 +580,70 @@ partial class RPCWindow
                 this.tab = tab;
                 verifyCode = EditorPrefs.GetString($"{client.window.GetCombineKey("RPC_VerifyCode")}_{id}");
             }
-            public async Task Connect()
+            async Task Connect()
             {
-                if (tcp != null && tcp.Connected && (tcp.Client.RemoteEndPoint as IPEndPoint).Equals(new IPEndPoint(IPAddress.Parse(ip), port)))
-                    return;
-                tcp?.Dispose();
-                tcp = new();
+                await connecting.WaitAsync();
                 try
-                { await tcp.ConnectAsync(ip, port); }
-                catch (Exception)
-                { return; }
-                if (isDisposed)
                 {
-                    tcp.Dispose();
-                    return;
+                    string host = ip;
+                    int targetPort = port;
+                    if (isDisposed || (tcp?.Connected == true && connectedPort == targetPort &&
+                        string.Equals(connectedHost, host, StringComparison.OrdinalIgnoreCase))) return;
+                    Disconnect();
+                    var socket = new TcpClient();
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource();
+                        Task attempt = socket.ConnectAsync(host, targetPort);
+                        if (await Task.WhenAny(attempt, Task.Delay(5000, timeout.Token)) != attempt)
+                        {
+                            _ = attempt.ContinueWith(task => { _ = task.Exception; },
+                                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                            return;
+                        }
+                        timeout.Cancel();
+                        await attempt;
+                        if (isDisposed || ip != host || port != targetPort) return;
+                        tcp = socket;
+                        connectedHost = host;
+                        connectedPort = targetPort;
+                        ReceiveLoop(socket);
+                    }
+                    catch (SocketException) { }
+                    catch (ArgumentException) { }
+                    finally { if (!ReferenceEquals(socket, tcp)) socket.Dispose(); }
                 }
-                ReceiveLoop(tcp);
-                this.GetStatus();
+                finally { connecting.Release(); }
             }
             async void ReceiveLoop(TcpClient tcp)
             {
-                byte[] buffer = new byte[ushort.MaxValue];
+                var header = new byte[4];
                 while (tcp.Connected)
                 {
                     try
                     {
-                        int len = await tcp.GetStream().ReadAsync(buffer, 0, 4).ConfigureAwait(false);
-                        if (len <= 0)
-                        {
-                            client.AppendLog($"[{name}] 服务器断开连接", LogType.Error, tab);
-                            tcp.Close();
-                            tcp.Dispose();
-
-                            if (info.isExecuting)
-                            {
-                                while (!this.isDisposed)
-                                {
-                                    await Connect();
-                                    //一直等待重连
-                                    if (tcp != null && tcp.Connected)
-                                        return;
-                                    await Task.Delay(100);
-                                }
-                            }
-                            else
-                                info = new();
-                            return;
-                        }
-                        int byteCnt = buffer[0];
-                        byteCnt |= (((int)buffer[1]) << 8);
-                        byteCnt |= (((int)buffer[2]) << 16);
-                        byteCnt |= (((int)buffer[3]) << 32);
-                        await tcp.GetStream().ReadAsync(buffer, 0, byteCnt);
-                        var json = Encoding.UTF8.GetString(buffer, 0, byteCnt);
+                        // Keep socket ownership, pending requests and UI state on the editor thread.
+                        var stream = tcp.GetStream();
+                        string json = await ReadFrame(stream, header);
+                        if (json == null) break;
+                        if (!ReferenceEquals(this.tcp, tcp)) return;
                         try
                         {
                             var result = JsonConvert.DeserializeObject<RPCResult>(json);
-                            if (result.cmd == (int)RPCCmdId.ExcuteRemote && result.code == -1)
+                            bool statusReply = result.cmd == (int)RPCCmdId.GetStatus && result.requestId != null &&
+                                (result.requestId == latestStatusRequest || waiter.ContainsKey(result.requestId));
+                            if (result.code == -1 && (statusReply || result.cmd == (int)RPCCmdId.ExcuteRemote) &&
+                                result.currentExcuteInfo != null && result.currentExcuteInfo.revision >= info.revision)
+                            {
                                 info = result.currentExcuteInfo;
+                                hasStatus = true;
+                                statusTimedOut = false;
+                            }
+                            if (statusReply && result.requestId == latestStatusRequest && result.code == -1)
+                            {
+                                remoteMethods = result.methods ?? new List<string>();
+                                remoteEnvVar = result.envVar;
+                            }
                             if (!string.IsNullOrEmpty(result.requestId) && waiter.TryGetValue(result.requestId, out var tcs))
                             {
                                 waiter.Remove(result.requestId);
@@ -698,24 +657,59 @@ partial class RPCWindow
                             client.AppendLog($"[{name}] 解析数据异常: {json}", LogType.Error, tab);
                         }
                     }
-                    catch (Exception e)
+                    catch (Exception)
                     {
-                        client.AppendLog($"[{name}] 服务器断开", LogType.Log, tab);
                         break;
                     }
                 }
+                if (!ReferenceEquals(this.tcp, tcp)) return;
+                Disconnect();
+                client.AppendLog($"[{name}] 服务器断开连接", LogType.Log, tab);
+                GetStatus();
+            }
+            void Disconnect()
+            {
+                var socket = tcp;
+                tcp = null;
+                socket?.Dispose();
+                foreach (var pending in waiter.Values) pending.TrySetResult(null);
+                waiter.Clear();
+                info = new();
+                hasStatus = false;
+                latestStatusRequest = null;
+                remoteMethods = new();
+                remoteEnvVar = new();
             }
             public void Dispose()
             {
                 isDisposed = true;
-                tcp?.Close();
-                tcp?.Dispose();
+                Disconnect();
             }
             public async void GetStatus()
             {
-                if (isDisposed || this.tcp == null || !this.tcp.Connected)
-                    return;
-                RPCCommand cmd = new RPCCommand() { cmd = (int)RPCCmdId.GetStatus, remote = tab.remote};
+                if (isDisposed || syncing) return;
+                syncing = true;
+                try
+                {
+                    int retryDelay = 500;
+                    while (!isDisposed)
+                    {
+                        string host = ip;
+                        int targetPort = port;
+                        string remote = tab.remote;
+                        await RequestStatus(remote);
+                        if (host != ip || targetPort != port || remote != tab.remote) continue;
+                        if (hasStatus && tcp?.Connected == true) break;
+                        await Task.Delay(retryDelay);
+                        retryDelay = Math.Min(retryDelay * 2, 5000);
+                    }
+                }
+                finally { syncing = false; }
+            }
+
+            async Task RequestStatus(string remote)
+            {
+                RPCCommand cmd = new RPCCommand() { cmd = (int)RPCCmdId.GetStatus, remote = remote };
                 for (int i = 0; i < client.cfg.clientGlobalParams.Count; i++)
                 {
                     if (client.cfg.clientGlobalParams[i].enabled)
@@ -726,16 +720,11 @@ partial class RPCWindow
                     if (paramItems[i].enabled)
                         cmd.paramItems[paramItems[i].key] = paramItems[i].value;
                 }
-                var ret = await Send(cmd);
-                this.info = ret.currentExcuteInfo;
-                this.remoteMethods.Clear();
-                this.remoteMethods.AddRange(ret.methods);
-                this.remoteEnvVar = ret.envVar;
-                client.window.WaitRepaint();
+                await Send(cmd);
             }
             public async void ExcuteRemote(string method)
             {
-                if (isDisposed)
+                if (isDisposed || !CanExecute)
                     return;
                 RPCCommand cmd = new RPCCommand() { cmd = (int)RPCCmdId.ExcuteRemote, remote = tab.remote, methodName = method, verifyCode = this.verifyCode };
                 for (int i = 0; i < client.cfg.clientGlobalParams.Count; i++)
@@ -753,29 +742,57 @@ partial class RPCWindow
 
             async Task<RPCResult> Send(RPCCommand cmd)
             {
-                await Connect();
-                if (!tcp.Connected)
+                if (cmd.cmd == (int)RPCCmdId.GetStatus) await Connect();
+                else if (!CanExecute) return null;
+                var socket = tcp;
+                if (socket?.Connected != true)
                 {
-                    client.AppendLog($"[{name}] 设备不在线 ", LogType.Error, tab);
-                    return new();
+                    if (cmd.cmd != (int)RPCCmdId.GetStatus)
+                        client.AppendLog($"[{name}] 设备不在线", LogType.Error, tab);
+                    return null;
                 }
                 else
                 {
                     cmd.requestId = Guid.NewGuid().ToString("N");
-                    var bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(cmd) + "\n");
-                    var tmp = new byte[bytes.Length + 4];
-                    Array.Copy(bytes, 0, tmp, 4, bytes.Length);
-                    tmp[0] = (byte)(bytes.Length >> 0);
-                    tmp[1] = (byte)(bytes.Length >> 8);
-                    tmp[2] = (byte)(bytes.Length >> 16);
-                    tmp[3] = (byte)(bytes.Length >> 24);
+                    if (cmd.cmd == (int)RPCCmdId.GetStatus) latestStatusRequest = cmd.requestId;
+                    var tmp = EncodeFrame(JsonConvert.SerializeObject(cmd));
+                    if (tmp == null)
+                    {
+                        client.AppendLog($"[{name}] 请求超过 4 MiB", LogType.Error, tab);
+                        return null;
+                    }
 
-                    if (!waiter.TryGetValue(cmd.requestId, out var ret) || ret.Task.IsCompleted)
-                        ret = waiter[cmd.requestId] = new();
-
-                    await tcp.GetStream().WriteAsync(tmp, 0, tmp.Length);
-
-                    return await ret.Task;
+                    var reply = new TaskCompletionSource<RPCResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    waiter.Add(cmd.requestId, reply);
+                    try
+                    {
+                        using var writeTimeout = new CancellationTokenSource(5000);
+                        await writing.WaitAsync(writeTimeout.Token);
+                        try { await socket.GetStream().WriteAsync(tmp, 0, tmp.Length, writeTimeout.Token); }
+                        finally { writing.Release(); }
+                        using var timeout = new CancellationTokenSource();
+                        if (await Task.WhenAny(reply.Task, Task.Delay(5000, timeout.Token)) == reply.Task)
+                        {
+                            timeout.Cancel();
+                            return await reply.Task;
+                        }
+                        if (cmd.cmd == (int)RPCCmdId.GetStatus && !hasStatus && ReferenceEquals(tcp, socket))
+                        {
+                            statusTimedOut = true;
+                            Disconnect();
+                        }
+                        return null;
+                    }
+                    catch (Exception e) when (e is IOException || e is InvalidOperationException || e is OperationCanceledException)
+                    {
+                        if (ReferenceEquals(tcp, socket))
+                        {
+                            Disconnect();
+                            GetStatus();
+                        }
+                        return null;
+                    }
+                    finally { waiter.Remove(cmd.requestId); }
                 }
             }
         }

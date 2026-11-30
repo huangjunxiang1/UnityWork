@@ -42,10 +42,7 @@ public static class LanguageUtil
 
         return kv.value;
     }
-    public static string ToLan(this string key, params object[] args)
-    {
-        return string.Format(key.ToLan(), args);
-    }
+    public static string ToLan(this string key, params object[] args) => string.Format(key.ToLan(), args);
     public static string ToLanx(this string key)
     {
         if (SettingL.LanguageType == SystemLanguage.Chinese || SettingL.LanguageType == SystemLanguage.ChineseSimplified)
@@ -54,9 +51,11 @@ public static class LanguageUtil
     }
     public static string ToLanx(this string key, params object[] args)
     {
-        return string.Format(key.ToLanx(), args);
+        if (SettingL.LanguageType == SystemLanguage.Chinese || SettingL.LanguageType == SystemLanguage.ChineseSimplified)
+            return string.Format(key, args);
+        return key.ToLan(args);
     }
-    public static void Load(int languageType, DBuffer buff, bool isDebug)
+    public static void Load(int languageType, DBuffer buff, bool readValue)
     {
         Language lan = languageArray[languageType] = new Language();
         lan.buff = buff;
@@ -68,17 +67,16 @@ public static class LanguageUtil
             Mapping map = new();
             string key = buff.Readstring();
             map.index = buff.Position;
-            if (isDebug) map.value = buff.Readstring();
+            if (readValue) map.value = buff.Readstring();
             else buff.Seek(buff.Readint() + buff.Position);
             lan.kvs_str.Add(key, map);
         }
     }
-    public static void Clear()
+    public static void Clear(int languageType = -1)
     {
-        Array.Clear(languageArray, 0, languageArray.Length);
-    }
-    public static void Clear(int languageType)
-    {
-        languageArray[languageType] = null;
+        if (languageType == -1)
+            Array.Clear(languageArray, 0, languageArray.Length);
+        else
+            languageArray[languageType] = null;
     }
 }
