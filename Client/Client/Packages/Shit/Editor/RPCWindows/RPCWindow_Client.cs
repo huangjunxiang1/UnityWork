@@ -1,4 +1,6 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using System.Reflection;
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -24,6 +26,7 @@ partial class RPCWindow
         RPCWindow window;
         bool isDisposed = false;
         RPCConfig cfg = new();
+        static readonly JsonSerializerSettings jsonSettings = new() { DateParseHandling = DateParseHandling.None, TypeNameHandling = TypeNameHandling.None };
         readonly List<LogEntry> logs = new();
         int _selectedTabIndex = 0;
         LogFilter _logFilter = LogFilter.All;
@@ -59,13 +62,13 @@ partial class RPCWindow
             RPCConfig incoming;
             try
             {
-                incoming = json == null ? new RPCConfig() : JsonConvert.DeserializeObject<RPCConfig>(json);
-                if (incoming?.tabs == null || incoming.clientGlobalParams == null ||
+                incoming = json == null ? new RPCConfig() : LoadConfig(json);
+                if (incoming?.tabs == null ||
                     incoming.tabs.Any(tab => tab?.serverEntries == null ||
-                        tab.serverEntries.Any(entry => entry?.paramItems == null)))
+                        tab.serverEntries.Any(entry => entry?.overrides == null)))
                     throw new JsonSerializationException("配置结构无效");
             }
-            catch (JsonException e)
+            catch (Exception e) when (e is JsonException || e is ArgumentException || e is FormatException || e is InvalidCastException)
             {
                 if (rejectedConfig != json) Debug.LogWarning($"读取 RPCConfig.json 失败，保留当前配置: {e.Message}");
                 rejectedConfig = json;
@@ -92,18 +95,86 @@ partial class RPCWindow
                     if (old != null && retained.Add(old))
                     {
                         old.name = entry.name;
-                        old.paramItems = entry.paramItems;
+                        old.overrides = entry.overrides;
                         old.tab = tab;
                         entry = tab.serverEntries[i] = old;
                     }
                     else entry.Init(this, tab);
-                    entry.GetStatus();
+                    entry.ParametersChanged();
                 }
             }
             foreach (var entry in previous.tabs.SelectMany(tab => tab.serverEntries))
                 if (!retained.Contains(entry)) entry.Dispose();
             if (window.client == this && window._currentMode == Mode.Client && window.workspace != null)
                 window.BuildWorkspace();
+        }
+
+        RPCConfig LoadConfig(string json)
+        {
+            var document = JsonConvert.DeserializeObject<JObject>(json, jsonSettings) ?? throw new JsonSerializationException("RPC 配置为空");
+            var config = document.ToObject<RPCConfig>();
+            if (config?.tabs == null || !(document[nameof(config.tabs)] is JArray pages))
+                throw new JsonSerializationException("RPC 配置缺少页列表");
+            for (int i = 0; i < pages.Count; i++)
+            {
+                var tab = config.tabs[i];
+                if (tab?.serverEntries == null || tab.profiles == null || tab.profiles.Any(p => p == null))
+                    throw new JsonSerializationException("服务器页配置无效");
+                bool legacy = pages[i][nameof(tab.argumentType)] == null;
+                string oldName = (string)pages[i]["remote"];
+                var groupType = RPCArgumentTypes.LegacyGroup(oldName, null);
+                if (legacy) tab.argumentType = RPCArgumentTypes.Id(groupType);
+                var args = tab.Arguments;
+                var fields = RPCArgumentTypes.Fields(args.GetType()).ToArray();
+                if (legacy && document["clientGlobalParams"] is JArray globals)
+                    foreach (var item in globals)
+                    {
+                        var field = Array.Find(fields, f => f.Name == (string)item["key"]);
+                        if (field != null && (bool?)item["enabled"] != false && TryLegacyValue(field, item["value"], out var value))
+                            field.SetValue(args, value);
+                    }
+                for (int j = 0; j < tab.serverEntries.Count; j++)
+                {
+                    var entry = tab.serverEntries[j];
+                    if (entry?.overrides == null) throw new JsonSerializationException("服务器连接配置无效");
+                    if (legacy)
+                    {
+                        var source = pages[i][nameof(tab.serverEntries)][j];
+                        if (source["paramItems"] is JArray items)
+                            foreach (var item in items)
+                            {
+                                var field = Array.Find(fields, f => f.Name == (string)item["key"]);
+                                if (field != null && TryLegacyValue(field, item["value"], out var value))
+                                    entry.SetOverride(tab.argumentType, field.Name, RPCArgumentTypes.Token(value), (bool?)item["enabled"] != false);
+                            }
+                        string code = EditorPrefs.GetString($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}", "");
+                        if (code.Length > 0) entry.SetOverride(tab.argumentType, nameof(RPCArgs.verifyCode), code, true);
+                    }
+                    foreach (var item in entry.overrides)
+                    {
+                        if (item == null || item.field == null) throw new JsonSerializationException("重载字段配置无效");
+                        item.value ??= JValue.CreateNull();
+                        var field = Array.Find(fields, f => f.Name == item.field);
+                        if (item.type == tab.argumentType && field != null)
+                            item.value = RPCArgumentTypes.Token(RPCArgumentTypes.ConvertField(field, item.value));
+                    }
+                }
+                if (!legacy && groupType != typeof(RPCArgs))
+                {
+                    var shared = tab.profiles.Find(profile => profile.GetType() == groupType.BaseType);
+                    if (shared != null) tab.CopyProfile(shared, groupType);
+                    if (args.GetType() == groupType.BaseType) tab.argumentType = RPCArgumentTypes.Id(groupType);
+                }
+            }
+            return config;
+        }
+
+        static bool TryLegacyValue(FieldInfo field, JToken token, out object value)
+        {
+            value = null;
+            if (token == null || (field.FieldType != typeof(string) && token.Type == JTokenType.String && (string)token == "")) return false;
+            value = RPCArgumentTypes.ConvertField(field, token);
+            return true;
         }
 
         void SaveConfigSettings() => TrySaveConfigSettings();
@@ -169,8 +240,6 @@ partial class RPCWindow
         public void BuildUI(VisualElement parent, VisualElement logPane)
         {
             var pageSection = Card(parent);
-            var globalParameters = ParamsUI(pageSection, "客户端全局参数", cfg.clientGlobalParams, SaveConfigSettings);
-            RememberFoldout(globalParameters, (null, null, globalParameters.text));
             var pages = new VisualElement();
             pageSection.Add(pages);
             var servers = new VisualElement();
@@ -199,13 +268,7 @@ partial class RPCWindow
                     servers.Add(new Label("点击服务器页旁的 + 新建第一页。"));
                     return;
                 }
-                var remote = TextInput(pages, "Remote", current.remote, value =>
-                {
-                    current.remote = value;
-                    SaveConfigSettings();
-                    foreach (var entry in current.serverEntries) entry.GetStatus();
-                });
-                remote.tooltip = "当前服务器页要执行的 Remote 名称";
+                BuildPageParameters(pages, current, RefreshPages);
                 var buttons = Row(servers);
                 ActionButton(buttons, "添加服务器", () =>
                 {
@@ -220,9 +283,8 @@ partial class RPCWindow
                 {
                     foreach (var entry in current.serverEntries) Ping(entry);
                 }).SetEnabled(current.serverEntries.Count > 0);
-                var executeAll = ActionButton(buttons, "执行全部 Remote", () =>
+                var executeAll = ActionButton(buttons, "所有连接执行本组", () =>
                 {
-                    if (!HasRemote(current)) return;
                     foreach (var entry in current.serverEntries) entry.ExcuteRemote(null);
                 });
                 void RefreshExecuteAll() => executeAll.SetEnabled(current.serverEntries.Any(entry => entry.CanExecute));
@@ -266,6 +328,198 @@ partial class RPCWindow
                     LogFilter.Normal => entry.type != LogType.Error && entry.type != LogType.Exception && entry.type != LogType.Assert,
                     _ => true
                 });
+        }
+
+        void BuildPageParameters(VisualElement parent, RPCTab tab, Action refresh)
+        {
+            var args = tab.Arguments;
+            var types = RPCArgumentTypes.All;
+            var row = Row(parent);
+            var picker = new PopupField<Type>("参数类型", types.ToList(), Array.IndexOf(types, args.GetType()),
+                type => type.FullName, type => type.FullName);
+            picker.style.flexGrow = 1;
+            row.Add(picker);
+            AddParameterClipboard(row, tab, null, refresh);
+            picker.RegisterValueChangedCallback(e =>
+            {
+                tab.SelectArgumentType(e.newValue);
+                if (!TrySaveConfigSettings()) return;
+                foreach (var entry in tab.serverEntries) entry.ParametersChanged();
+                refresh();
+            });
+            var fold = EntryFoldout(parent, "页参数");
+            RememberFoldout(fold, (tab.id, null, fold.text));
+            foreach (var field in RPCArgumentTypes.Fields(args.GetType()))
+                FieldInput(fold, field, field.GetValue(args), value =>
+                {
+                    field.SetValue(args, value);
+                    if (!TrySaveConfigSettings()) return;
+                    foreach (var entry in tab.serverEntries) entry.ParametersChanged();
+                    refresh();
+                });
+        }
+
+        void BuildOverrides(Foldout parent, RPCTab tab, ServerEntry entry)
+        {
+            parent.Clear();
+            AddParameterClipboard(Row(parent), tab, entry, () => BuildOverrides(parent, tab, entry));
+            var args = tab.Arguments;
+            foreach (var field in RPCArgumentTypes.Fields(args.GetType()))
+            {
+                var row = Row(parent);
+                var item = entry.FindOverride(tab.argumentType, field.Name);
+                var toggle = new Toggle { value = item?.enabled == true, tooltip = "覆盖此页的字段值" };
+                row.Add(toggle);
+                var pageValue = field.GetValue(args);
+                var value = toggle.value ? RPCArgumentTypes.ConvertField(field, item.value) : pageValue;
+                var editor = FieldInput(row, field, value, changed =>
+                {
+                    entry.SetOverride(tab.argumentType, field.Name, RPCArgumentTypes.Token(changed), true);
+                    if (TrySaveConfigSettings()) entry.ParametersChanged();
+                });
+                editor.SetEnabled(toggle.value);
+                toggle.RegisterValueChangedCallback(e =>
+                {
+                    entry.SetOverride(tab.argumentType, field.Name, item?.value ?? RPCArgumentTypes.Token(pageValue), e.newValue);
+                    if (TrySaveConfigSettings()) entry.ParametersChanged();
+                    BuildOverrides(parent, tab, entry);
+                });
+            }
+        }
+
+        void AddParameterClipboard(VisualElement row, RPCTab tab, ServerEntry entry, Action refresh)
+        {
+            ActionButton(row, "复制整组", () => GUIUtility.systemCopyBuffer = CopyParameters(tab, entry))
+                .tooltip = entry == null ? "复制当前参数类型和全部页参数" : "复制当前连接的参数和覆盖勾选状态";
+            ActionButton(row, "粘贴整组", () =>
+            {
+                try
+                {
+                    if (!PasteParameters(tab, entry, GUIUtility.systemCopyBuffer)) return;
+                }
+                catch (JsonException e)
+                {
+                    window.ShowNotification(new GUIContent("无法粘贴参数：" + e.Message));
+                    return;
+                }
+                if (entry != null) entry.ParametersChanged();
+                else foreach (var connection in tab.serverEntries) connection.ParametersChanged();
+                refresh();
+            }).tooltip = entry == null ? "应用剪贴板中的参数类型和整组值" : "替换当前连接在本参数类型下的覆盖设置";
+        }
+
+        static string CopyParameters(RPCTab tab, ServerEntry entry)
+        {
+            var fields = entry == null ? RPCArgumentTypes.Write(tab.Arguments) : entry.EffectiveFields();
+            var data = new JObject { ["type"] = tab.argumentType, ["fields"] = fields };
+            if (entry != null)
+            {
+                var overrides = new JObject();
+                foreach (var item in entry.overrides)
+                    if (item.type == tab.argumentType && fields.ContainsKey(item.field))
+                        overrides[item.field] = new JObject { [nameof(item.enabled)] = item.enabled, [nameof(item.value)] = item.value.DeepClone() };
+                data[nameof(entry.overrides)] = overrides;
+            }
+            return data.ToString(Formatting.Indented);
+        }
+
+        bool PasteParameters(RPCTab tab, ServerEntry entry, string json)
+        {
+            var data = JsonConvert.DeserializeObject<JObject>(json ?? "", jsonSettings);
+            if (data?["type"]?.Type != JTokenType.String || !(data["fields"] is JObject fields))
+                throw new JsonSerializationException("请先复制一组 RPC 参数");
+            string id = (string)data["type"];
+            var type = RPCArgumentTypes.Resolve(id);
+            if (entry != null && id != tab.argumentType)
+                throw new JsonSerializationException($"连接使用 {tab.Arguments.GetType().Name}，剪贴板为 {type.Name}。可先粘贴到页参数。");
+            var members = RPCArgumentTypes.Fields(type).ToDictionary(field => field.Name, StringComparer.Ordinal);
+            if (fields.Count != members.Count || members.Keys.Any(name => !fields.ContainsKey(name)))
+                throw new JsonSerializationException($"{type.Name} 的字段已变更，请重新复制整组参数");
+            var args = RPCArgumentTypes.Read(type, fields);
+
+            if (entry == null)
+            {
+                var previousProfiles = tab.profiles;
+                string previousType = tab.argumentType;
+                tab.profiles = previousProfiles.Where(profile => profile.GetType() != type).Append(args).ToList();
+                tab.argumentType = id;
+                if (TrySaveConfigSettings()) return true;
+                tab.profiles = previousProfiles;
+                tab.argumentType = previousType;
+            }
+            else
+            {
+                // Stage the entire replacement before touching the connection, including disabled overrides.
+                var previous = entry.overrides;
+                var next = previous.Where(item => item.type != id).ToList();
+                if (data.TryGetValue(nameof(entry.overrides), out var saved))
+                {
+                    if (!(saved is JObject overrides)) throw new JsonSerializationException("覆盖设置格式无效");
+                    foreach (var property in overrides.Properties())
+                    {
+                        if (!members.TryGetValue(property.Name, out var field) || !(property.Value is JObject item) ||
+                            item[nameof(FieldOverride.enabled)]?.Type != JTokenType.Boolean || !item.TryGetValue(nameof(FieldOverride.value), out var value))
+                            throw new JsonSerializationException($"覆盖字段 {property.Name} 无效");
+                        next.Add(new FieldOverride { type = id, field = field.Name, enabled = (bool)item[nameof(FieldOverride.enabled)],
+                            value = RPCArgumentTypes.Token(RPCArgumentTypes.ConvertField(field, value)) });
+                    }
+                }
+                else
+                {
+                    foreach (var field in members.Values)
+                        next.Add(new FieldOverride { type = id, field = field.Name, enabled = true, value = RPCArgumentTypes.Token(field.GetValue(args)) });
+                }
+                entry.overrides = next;
+                if (TrySaveConfigSettings()) return true;
+                entry.overrides = previous;
+            }
+            return false;
+        }
+
+        static VisualElement FieldInput(VisualElement parent, FieldInfo field, object value, Action<object> change)
+        {
+            string label = field.Name == nameof(RPCArgs.verifyCode) ? "校验码" : field.Name;
+            if (field.FieldType == typeof(bool))
+            {
+                var input = new Toggle(label) { value = (bool)value };
+                input.RegisterValueChangedCallback(e => change(e.newValue));
+                parent.Add(input);
+                return input;
+            }
+            if (field.FieldType.IsEnum)
+            {
+                var input = new EnumField(label, (Enum)value);
+                input.RegisterValueChangedCallback(e => change(e.newValue));
+                parent.Add(input);
+                return input;
+            }
+            if (field.FieldType == typeof(int))
+            {
+                var input = new IntegerField(label) { value = (int)value, isDelayed = true };
+                input.RegisterValueChangedCallback(e => change(e.newValue));
+                parent.Add(input);
+                return input;
+            }
+            if (field.FieldType == typeof(string))
+                return TextInput(parent, label, (string)value, v => change(v));
+            // Structured fields are edited as JSON, including nested classes, arrays and lists.
+            string text = RPCArgumentTypes.Token(value).ToString(Formatting.None);
+            var json = new TextField(label) { value = text, isDelayed = true, tooltip = field.FieldType.Name + " · JSON" };
+            json.RegisterValueChangedCallback(e =>
+            {
+                object parsed;
+                try { parsed = RPCArgumentTypes.ConvertField(field, JToken.Parse(e.newValue)); }
+                catch (JsonException error)
+                {
+                    json.SetValueWithoutNotify(text);
+                    Debug.LogWarning($"RPC 参数 {field.Name} 无法保存：{error.Message}");
+                    return;
+                }
+                text = e.newValue;
+                change(parsed);
+            });
+            parent.Add(json);
+            return json;
         }
 
         void BuildPageTabs(VisualElement pages, Action refresh)
@@ -378,13 +632,6 @@ partial class RPCWindow
             entry.Dispose();
         }
 
-        static bool HasRemote(RPCTab tab)
-        {
-            if (!string.IsNullOrWhiteSpace(tab.remote)) return true;
-            EditorUtility.DisplayDialog("无法执行", "请填写当前页的 Remote 名称。", "确定");
-            return false;
-        }
-
         static void Ping(ServerEntry entry) => entry.GetStatus();
 
         void BuildEntry(VisualElement parent, RPCTab tab, int index, Action refresh)
@@ -427,23 +674,17 @@ partial class RPCWindow
             }
             TextInput(settings, "地址", entry.ip, value => { entry.ip = value; EndpointChanged(); });
             NumberInput(settings, "端口", entry.port, value => { entry.port = value; EndpointChanged(); });
-            TextInput(settings, "校验码", entry.verifyCode, value =>
-            {
-                entry.verifyCode = value;
-                EditorPrefs.SetString($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}", value);
-            });
             settings.Add(ordering);
-            RememberFoldout(ParamsUI(settings, "重载参数", entry.paramItems, SaveConfigSettings), tab, entry);
-            var environment = new Foldout { text = "环境变量", value = false };
-            RememberFoldout(environment, tab, entry);
-            settings.Add(environment);
+            var overrides = EntryFoldout(settings, "重载参数");
+            RememberFoldout(overrides, tab, entry);
+            BuildOverrides(overrides, tab, entry);
+            var queryFields = new Foldout { text = "查询结果", value = false };
+            RememberFoldout(queryFields, tab, entry);
+            settings.Add(queryFields);
             var methods = EntryFoldout(details, "远程函数");
             RememberFoldout(methods, tab, entry);
             ActionButton(actions, "Ping", () => Ping(entry));
-            var execute = ActionButton(actions, "执行 Remote", () =>
-            {
-                if (HasRemote(tab)) entry.ExcuteRemote(null);
-            }, true);
+            var execute = ActionButton(actions, "执行本组", () => entry.ExcuteRemote(null), true);
             var remove = ActionButton(actions, "删除", () =>
             {
                 string message = $"确定从「{tab.tabName}」删除连接「{entry.name}」吗？\n地址：{entry.ip}:{entry.port}";
@@ -462,15 +703,15 @@ partial class RPCWindow
             remove.AddToClassList("rpc-entry-delete");
             var progress = new ProgressBar { lowValue = 0, highValue = 1 };
             card.Add(progress);
-            Dictionary<string, string> lastEnvironment = null;
+            JObject lastQueryResult = null;
             List<string> lastMethods = null;
             void Refresh()
             {
                 bool connected = entry.tcp != null && entry.tcp.Connected;
-                status.text = connected && entry.hasStatus ? "● 已连接" : entry.statusTimedOut
+                status.text = entry.statusRejected ? "● 请求被拒绝" : connected && entry.hasStatus ? "● 已连接" : entry.statusTimedOut
                     ? "状态查询超时" : connected ? "同步中" : "○ 未连接";
                 status.EnableInClassList("rpc-online", connected && entry.hasStatus);
-                status.EnableInClassList("rpc-offline", !connected);
+                status.EnableInClassList("rpc-offline", !connected || entry.statusRejected);
                 bool running = entry.info.isExecuting;
                 execute.SetEnabled(entry.CanExecute);
                 methods.SetEnabled(entry.CanExecute);
@@ -480,15 +721,18 @@ partial class RPCWindow
                     progress.value = (float)entry.info.currentMethodIndex / Math.Max(1, entry.info.totalMethodCount);
                     var state = entry.info;
                     string name = state.methods?.ElementAtOrDefault(state.currentMethodIndex);
-                    progress.title = $"{state.currentMethodIndex + 1} / {state.totalMethodCount}   {state.remote} · {name}";
+                    progress.title = $"{state.currentMethodIndex + 1} / {state.totalMethodCount}   {state.GroupName} · {name}";
                 }
-                if (!ReferenceEquals(lastEnvironment, entry.remoteEnvVar))
+                if (!ReferenceEquals(lastQueryResult, entry.queryResult))
                 {
-                    lastEnvironment = entry.remoteEnvVar;
-                    environment.Clear();
-                    if (lastEnvironment != null)
-                        foreach (var item in lastEnvironment)
-                            TextInput(environment, item.Key, item.Value, _ => { }).isReadOnly = true;
+                    lastQueryResult = entry.queryResult;
+                    queryFields.Clear();
+                    if (lastQueryResult != null)
+                        foreach (var field in lastQueryResult.Properties())
+                        {
+                            string text = field.Value.Type == JTokenType.String ? (string)field.Value : field.Value.ToString(Formatting.None);
+                            queryFields.Add(new TextField(field.Name) { value = text, isReadOnly = true });
+                        }
                 }
                 if (!ReferenceEquals(lastMethods, entry.remoteMethods))
                 {
@@ -496,7 +740,7 @@ partial class RPCWindow
                     methods.Clear();
                     if (lastMethods != null)
                         foreach (string method in lastMethods)
-                            ActionButton(methods, method, () => { if (HasRemote(tab)) entry.ExcuteRemote(method); });
+                            ActionButton(methods, method, () => entry.ExcuteRemote(method));
                 }
             }
             card.schedule.Execute(Refresh).Every(250);
@@ -528,40 +772,93 @@ partial class RPCWindow
         }
 
 
+        class FieldOverride
+        {
+            public string type;
+            public string field;
+            public bool enabled;
+            public JToken value;
+        }
+
         class RPCConfig
         {
-            public List<RPCParamItem> clientGlobalParams = new();
             public List<RPCTab> tabs = new();
 
         }
-        [Serializable]
         private class RPCTab
         {
             public string id;
             public string tabName = "页签";
-            public string remote = "remote";
+            public string argumentType = RPCArgumentTypes.Id(typeof(RPCArgs));
+            [JsonProperty(ItemConverterType = typeof(RPCArgsConverter))]
+            public List<RPCArgs> profiles = new();
+            [JsonIgnore] public RPCArgs Arguments
+            {
+                get
+                {
+                    var type = RPCArgumentTypes.Resolve(argumentType);
+                    var profile = profiles.Find(p => p.GetType() == type);
+                    if (profile != null) return profile;
+                    profile = RPCArgumentTypes.Create(type);
+                    profiles.Add(profile);
+                    return profile;
+                }
+            }
+            public void SelectArgumentType(Type type)
+            {
+                CopyProfile(Arguments, type);
+                argumentType = RPCArgumentTypes.Id(type);
+            }
+            public void CopyProfile(RPCArgs args, Type type)
+            {
+                if (profiles.Exists(profile => profile.GetType() == type)) return;
+                var next = RPCArgumentTypes.Create(type);
+                profiles.Add(next);
+                string previous = RPCArgumentTypes.Id(args.GetType());
+                string target = RPCArgumentTypes.Id(type);
+                var oldFields = RPCArgumentTypes.Fields(args.GetType()).ToArray();
+                foreach (var field in RPCArgumentTypes.Fields(type))
+                {
+                    var old = Array.Find(oldFields, f => f.Name == field.Name && f.FieldType == field.FieldType);
+                    if (old == null) continue;
+                    field.SetValue(next, RPCArgumentTypes.ConvertField(field, RPCArgumentTypes.Token(old.GetValue(args))));
+                    foreach (var entry in serverEntries)
+                    {
+                        var item = entry.FindOverride(previous, old.Name);
+                        if (item != null) entry.SetOverride(target, field.Name, item.value.DeepClone(), item.enabled);
+                    }
+                }
+            }
             public List<ServerEntry> serverEntries = new List<ServerEntry>();
 
             [NonSerialized] public List<LogEntry> tabLog = new List<LogEntry>();
         }
 
-        [Serializable]
         class ServerEntry
         {
             public string id = "";
             public string name = "服务器";
             public string ip = "127.0.0.1";
             public int port = 8888;
-            public List<RPCParamItem> paramItems = new();
+            public List<FieldOverride> overrides = new();
+            public FieldOverride FindOverride(string type, string field) => overrides.Find(o => o.type == type && o.field == field);
+            public void SetOverride(string type, string field, JToken value, bool enabled)
+            {
+                var item = FindOverride(type, field);
+                if (item == null) overrides.Add(item = new FieldOverride { type = type, field = field });
+                item.value = value;
+                item.enabled = enabled;
+            }
 
             [NonSerialized] public RPCWindow_Client client;
             [NonSerialized] public RPCTab tab;
             [NonSerialized] public bool isDisposed = false;
             [NonSerialized] public RemoteExcuteInfo info = new();
             [NonSerialized] public bool hasStatus;
-            [NonSerialized] public string verifyCode = "";
+            int parameterRevision;
+            [NonSerialized] public bool statusRejected;
             [NonSerialized] public List<string> remoteMethods = new List<string>();
-            [NonSerialized] public Dictionary<string, string> remoteEnvVar = new();
+            [NonSerialized] public JObject queryResult;
             [NonSerialized] public TcpClient tcp;
             [NonSerialized] Dictionary<string, TaskCompletionSource<RPCResult>> waiter = new();
             readonly SemaphoreSlim connecting = new(1, 1);
@@ -571,14 +868,14 @@ partial class RPCWindow
             string latestStatusRequest;
             bool syncing;
             [NonSerialized] public bool statusTimedOut;
-            [JsonIgnore] public bool CanExecute => hasStatus && !info.isExecuting && tcp?.Connected == true &&
+            [JsonIgnore] public bool CanExecute => hasStatus && remoteMethods.Count > 0 && !info.isExecuting && tcp?.Connected == true &&
                 connectedHost == ip && connectedPort == port;
 
             public void Init(RPCWindow_Client client, RPCTab tab)
             {
                 this.client = client;
                 this.tab = tab;
-                verifyCode = EditorPrefs.GetString($"{client.window.GetCombineKey("RPC_VerifyCode")}_{id}");
+
             }
             async Task Connect()
             {
@@ -629,20 +926,30 @@ partial class RPCWindow
                         if (!ReferenceEquals(this.tcp, tcp)) return;
                         try
                         {
-                            var result = JsonConvert.DeserializeObject<RPCResult>(json);
+                            var result = JsonConvert.DeserializeObject<RPCResult>(json, jsonSettings);
                             bool statusReply = result.cmd == (int)RPCCmdId.GetStatus && result.requestId != null &&
                                 (result.requestId == latestStatusRequest || waiter.ContainsKey(result.requestId));
-                            if (result.code == -1 && (statusReply || result.cmd == (int)RPCCmdId.ExcuteRemote) &&
+                            bool latest = statusReply && result.requestId == latestStatusRequest;
+                            if (result.code == -1 && (latest || result.cmd == (int)RPCCmdId.ExcuteRemote) &&
                                 result.currentExcuteInfo != null && result.currentExcuteInfo.revision >= info.revision)
                             {
                                 info = result.currentExcuteInfo;
-                                hasStatus = true;
+                                if (info.isExecuting && !statusRejected) hasStatus = true;
                                 statusTimedOut = false;
                             }
-                            if (statusReply && result.requestId == latestStatusRequest && result.code == -1)
+                            if (latest && result.code == (int)LogType.Error)
                             {
+                                hasStatus = false;
+                                statusRejected = true;
+                                remoteMethods = new();
+                                queryResult = null;
+                            }
+                            if (latest && result.code == -1)
+                            {
+                                hasStatus = true;
+                                statusRejected = false;
                                 remoteMethods = result.methods ?? new List<string>();
-                                remoteEnvVar = result.envVar;
+                                queryResult = result.queryResult;
                             }
                             if (!string.IsNullOrEmpty(result.requestId) && waiter.TryGetValue(result.requestId, out var tcs))
                             {
@@ -678,17 +985,29 @@ partial class RPCWindow
                 hasStatus = false;
                 latestStatusRequest = null;
                 remoteMethods = new();
-                remoteEnvVar = new();
+                queryResult = null;
             }
             public void Dispose()
             {
                 isDisposed = true;
                 Disconnect();
             }
+            public void ParametersChanged()
+            {
+                parameterRevision++;
+                remoteMethods = new();
+                queryResult = null;
+                hasStatus = false;
+                statusRejected = false;
+                latestStatusRequest = null;
+                GetStatus();
+            }
+
             public async void GetStatus()
             {
                 if (isDisposed || syncing) return;
                 syncing = true;
+                statusRejected = false;
                 try
                 {
                     int retryDelay = 500;
@@ -696,10 +1015,11 @@ partial class RPCWindow
                     {
                         string host = ip;
                         int targetPort = port;
-                        string remote = tab.remote;
-                        await RequestStatus(remote);
-                        if (host != ip || targetPort != port || remote != tab.remote) continue;
-                        if (hasStatus && tcp?.Connected == true) break;
+                        int revision = parameterRevision;
+                        await Send(Command(RPCCmdId.GetStatus));
+                        if (revision != parameterRevision) continue;
+                        if (host != ip || targetPort != port) continue;
+                        if (statusRejected || (hasStatus && tcp?.Connected == true)) break;
                         await Task.Delay(retryDelay);
                         retryDelay = Math.Min(retryDelay * 2, 5000);
                     }
@@ -707,37 +1027,21 @@ partial class RPCWindow
                 finally { syncing = false; }
             }
 
-            async Task RequestStatus(string remote)
+            public JObject EffectiveFields()
             {
-                RPCCommand cmd = new RPCCommand() { cmd = (int)RPCCmdId.GetStatus, remote = remote };
-                for (int i = 0; i < client.cfg.clientGlobalParams.Count; i++)
-                {
-                    if (client.cfg.clientGlobalParams[i].enabled)
-                        cmd.paramItems[client.cfg.clientGlobalParams[i].key] = client.cfg.clientGlobalParams[i].value;
-                }
-                for (int i = 0; i < paramItems.Count; i++)
-                {
-                    if (paramItems[i].enabled)
-                        cmd.paramItems[paramItems[i].key] = paramItems[i].value;
-                }
-                await Send(cmd);
+                var fields = RPCArgumentTypes.Write(tab.Arguments);
+                foreach (var item in overrides)
+                    if (item.enabled && item.type == tab.argumentType && fields.ContainsKey(item.field))
+                        fields[item.field] = item.value.DeepClone();
+                return fields;
             }
+
+            RPCCommand Command(RPCCmdId command, string method = null) => new RPCCommand
+                { cmd = (int)command, methodName = method, argumentType = tab.argumentType, arguments = EffectiveFields() };
+
             public async void ExcuteRemote(string method)
             {
-                if (isDisposed || !CanExecute)
-                    return;
-                RPCCommand cmd = new RPCCommand() { cmd = (int)RPCCmdId.ExcuteRemote, remote = tab.remote, methodName = method, verifyCode = this.verifyCode };
-                for (int i = 0; i < client.cfg.clientGlobalParams.Count; i++)
-                {
-                    if (client.cfg.clientGlobalParams[i].enabled)
-                        cmd.paramItems[client.cfg.clientGlobalParams[i].key] = client.cfg.clientGlobalParams[i].value;
-                }
-                for (int i = 0; i < paramItems.Count; i++)
-                {
-                    if (paramItems[i].enabled)
-                        cmd.paramItems[paramItems[i].key] = paramItems[i].value;
-                }
-                await Send(cmd);
+                if (!isDisposed && CanExecute) await Send(Command(RPCCmdId.ExcuteRemote, method));
             }
 
             async Task<RPCResult> Send(RPCCommand cmd)

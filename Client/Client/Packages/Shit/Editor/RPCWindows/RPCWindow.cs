@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -12,47 +12,15 @@ using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 using UnityEditor.UIElements;
 
-[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+[AttributeUsage(AttributeTargets.Method)]
 public class RPCAttribute : Attribute
 {
     public int Order { get; set; }
-    public string Remote { get; set; }
-    public RPCAttribute(string remote, int order)
-    {
-        Remote = remote;
-        Order = order;
-    }
+    public RPCAttribute(int order) => Order = order;
 }
-[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
-public class RPCQueryAttribute : Attribute
-{
-    public string Remote { get; set; }
-    public RPCQueryAttribute(string remote)
-    {
-        Remote = remote;
-    }
-}
+[AttributeUsage(AttributeTargets.Method)]
+public class RPCQueryAttribute : Attribute { }
 
-
-[Serializable]
-public class RPCParamItem
-{
-    public bool enabled = true;
-    public string key = "";
-    public string value = "";
-}
-
-public class RPCArgs
-{
-    public bool IsResuming { get; internal set; }
-    public Dictionary<string, string> map = new Dictionary<string, string>();
-    public RPCArgs(Dictionary<string, string> items)
-    {
-        map = items;
-    }
-    public string this[string key] => map.TryGetValue(key, out string v) ? v : null;
-    public string GetValueOrDefault(string key, string def = "") => map.TryGetValue(key, out string v) ? v : def;
-}
 
 internal partial class RPCWindow : EditorWindow
 {
@@ -280,34 +248,6 @@ internal partial class RPCWindow : EditorWindow
         parent.Add(field);
     }
 
-    static Foldout ParamsUI(VisualElement parent, string name, List<RPCParamItem> items, Action save)
-    {
-        var fold = new Foldout { text = name, value = false };
-        parent.Add(fold);
-        void Refresh()
-        {
-            fold.Clear();
-            for (int i = 0; i < items.Count; i++)
-            {
-                int index = i;
-                var item = items[i];
-                var row = Row(fold);
-                var enabled = new Toggle { value = item.enabled, tooltip = "启用参数" };
-                enabled.RegisterValueChangedCallback(e => { item.enabled = e.newValue; save(); });
-                row.Add(enabled);
-                TextInput(row, null, item.key, value => { item.key = value; save(); }).tooltip = "参数名";
-                TextInput(row, null, item.value, value => { item.value = value; save(); }).tooltip = "参数值";
-                void Move(int to) { (items[index], items[to]) = (items[to], items[index]); save(); Refresh(); }
-                ActionButton(row, "↑", () => Move(index - 1)).SetEnabled(index > 0);
-                ActionButton(row, "↓", () => Move(index + 1)).SetEnabled(index + 1 < items.Count);
-                ActionButton(row, "移除", () => { items.RemoveAt(index); save(); Refresh(); });
-            }
-            ActionButton(fold, "添加参数", () => { items.Add(new RPCParamItem()); save(); Refresh(); });
-        }
-        Refresh();
-        return fold;
-    }
-
     static void LogsUI(VisualElement parent, string heading, Func<List<LogEntry>> source, Action clear, Action<VisualElement, Action> addFilters = null, Func<LogEntry, bool> match = null)
     {
         var card = Card(parent);
@@ -415,10 +355,9 @@ internal partial class RPCWindow : EditorWindow
     {
         public int cmd;
         public string requestId;
-        public string remote;
-        public Dictionary<string, string> paramItems = new();
+        public string argumentType;
+        public JObject arguments;
         public string methodName;
-        public string verifyCode;
     }
     private class RPCResult
     {
@@ -427,17 +366,19 @@ internal partial class RPCWindow : EditorWindow
         public int code = -1;
         public string message;
         public List<string> methods = new();
-        public Dictionary<string, string> envVar = new();
+        [Newtonsoft.Json.JsonProperty("envVar", NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public JObject queryResult;
         public RemoteExcuteInfo currentExcuteInfo = new();
     }
     class RemoteExcuteInfo
     {
         public long revision;
         public bool isExecuting;
-        public string remote;
+        public string argumentType;
         public List<string> methods = new();
         public int currentMethodIndex;
         public int totalMethodCount;
+        [Newtonsoft.Json.JsonIgnore] public string GroupName => RPCArgumentTypes.Find(argumentType)?.FullName ?? argumentType;
 
         public RemoteExcuteInfo WithProgress(int index, bool executing)
         {

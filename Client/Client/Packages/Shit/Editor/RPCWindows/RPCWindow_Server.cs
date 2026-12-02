@@ -1,4 +1,4 @@
-using Newtonsoft;
+using Newtonsoft.Json.Linq;
 using Newtonsoft.Json;
 using System;
 using System.Collections.Concurrent;
@@ -31,85 +31,74 @@ partial class RPCWindow
         int _serverPort = 8888;
         volatile bool _enableVerifyCode = true;
         volatile string _VerifyCode = "";
-        List<RPCParamItem> _serverParams = new List<RPCParamItem>();
+        readonly ConcurrentDictionary<TcpClient, string> verified = new();
         readonly ConcurrentDictionary<TcpClient, (string endpoint, SemaphoreSlim writes)> clients = new();
         readonly List<LogEntry> logs = new();
         // Published on the editor thread before invoking each method; readers never mutate a snapshot.
         volatile RemoteExcuteInfo currentExcuteInfo = new();
-        Dictionary<string, string> executionArgs;
+        RPCArgs executionArgs;
         int nextMethodIndex;
         bool suppressRecovery;
         const string ExecutionCheckpointKey = "RPC_currentExcuteInfo";
 
-        Dictionary<string, List<(MethodInfo method, RPCAttribute attr)>> _rpcMethodsByRemote = null;
-        Dictionary<string, MethodInfo> _rpcMethodsByQuery = new();
-
-        static IEnumerable<Type> GetLoadableTypes(System.Reflection.Assembly assembly)
+        sealed class MethodGroup
         {
-            try
-            {
-                return assembly.GetTypes();
-            }
-            catch (ReflectionTypeLoadException error)
-            {
-                var reasons = error.LoaderExceptions
-                    .Where(exception => exception != null)
-                    .Select(exception => exception.Message)
-                    .Distinct();
-                Debug.LogWarning($"[RPC] {assembly.GetName().Name} 部分类型加载失败：\n{string.Join("\n", reasons)}");
-                return error.Types.OfType<Type>();
-            }
+            public readonly List<(MethodInfo method, string name)> steps = new();
+            public MethodInfo query;
+            public string queryError;
+        }
+
+        readonly Dictionary<Type, MethodGroup> groups = RPCArgumentTypes.All.ToDictionary(type => type, _ => new MethodGroup());
+
+        bool ValidSignature(MethodInfo method)
+        {
+            var parameters = method.GetParameters();
+            if (method.IsStatic && !method.ContainsGenericParameters && parameters.Length == 1 &&
+                groups.ContainsKey(parameters[0].ParameterType)) return true;
+            Debug.LogError($"[RPC] {method.DeclaringType?.FullName}.{method.Name} 必须是静态方法，并接收一个可选取的 RPCArgs 类型参数");
+            return false;
         }
 
         public RPCWindow_Server(RPCWindow window)
         {
             this.window = window;
-
-            _rpcMethodsByRemote = new Dictionary<string, List<(MethodInfo, RPCAttribute)>>();
-#if UNITY_6000_0_OR_NEWER
-            foreach (var asm in UnityEngine.Assemblies.CurrentAssemblies.GetLoadedAssemblies())
-#else
-            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-#endif
+            foreach (var registration in TypeCache.GetMethodsWithAttribute<RPCAttribute>().Where(ValidSignature)
+                .GroupBy(method => method.GetParameters()[0].ParameterType))
             {
-                if (asm != typeof(RPCAttribute).Assembly &&
-                    !asm.GetReferencedAssemblies().Any(reference => reference.Name == typeof(RPCAttribute).Assembly.GetName().Name))
-                    continue;
-
-                foreach (var type in GetLoadableTypes(asm))
+                var steps = groups[registration.Key].steps;
+                var names = registration.ToLookup(method => method.Name);
+                foreach (var method in registration.OrderBy(m => m.GetCustomAttribute<RPCAttribute>().Order)
+                    .ThenBy(m => RPCArgumentTypes.Id(m.DeclaringType), StringComparer.Ordinal)
+                    .ThenBy(m => m.Name, StringComparer.Ordinal))
                 {
-                    {
-                        var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                        .Where(m => m.GetCustomAttributes<RPCAttribute>().Any())
-                        .ToList();
-
-                        foreach (var method in methods)
-                            foreach (var attr in method.GetCustomAttributes<RPCAttribute>())
-                            {
-                                if (string.IsNullOrEmpty(attr.Remote)) continue;
-                                if (!_rpcMethodsByRemote.ContainsKey(attr.Remote))
-                                    _rpcMethodsByRemote[attr.Remote] = new List<(MethodInfo, RPCAttribute)>();
-                                if (!_rpcMethodsByRemote[attr.Remote].Any(t => t.Item1 == method && t.Item2.Remote == attr.Remote))
-                                    _rpcMethodsByRemote[attr.Remote].Add((method, attr));
-                            }
-                    }
-                    {
-                        var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                        .Where(m => m.GetCustomAttributes<RPCQueryAttribute>().Any())
-                        .ToList();
-
-                        foreach (var method in methods)
-                            foreach (var attr in method.GetCustomAttributes<RPCQueryAttribute>())
-                            {
-                                if (string.IsNullOrEmpty(attr.Remote)) continue;
-                                _rpcMethodsByQuery[attr.Remote] = method;
-                            }
-                    }
+                    string name = names[method.Name].Count() == 1 ? method.Name :
+                        $"{method.DeclaringType.FullName}.{method.Name} ({method.DeclaringType.Assembly.GetName().Name})";
+                    steps.Add((method, name));
                 }
             }
-            foreach (var kv in _rpcMethodsByRemote)
-                kv.Value.Sort((a, b) => a.attr.Order.CompareTo(b.attr.Order));
-            AppendLog($"[RPC] 已注册 {_rpcMethodsByRemote.Count} 个 Remote 分组");
+            var contracts = JsonSerializer.Create().ContractResolver;
+            foreach (var registration in TypeCache.GetMethodsWithAttribute<RPCQueryAttribute>().Where(ValidSignature)
+                .GroupBy(method => method.GetParameters()[0].ParameterType))
+            {
+                var group = groups[registration.Key];
+                if (registration.Count() == 1)
+                {
+                    var query = registration.First();
+                    var resultType = query.ReturnType;
+                    if (resultType.IsClass && resultType != typeof(object) && !typeof(Task).IsAssignableFrom(resultType) &&
+                        contracts.ResolveContract(resultType) is Newtonsoft.Json.Serialization.JsonObjectContract)
+                        group.query = query;
+                    else
+                        group.queryError = $"{query.DeclaringType?.FullName}.{query.Name} 的 RPCQuery 返回类型必须是结果类，当前为 {resultType.Name}";
+                }
+                else
+                {
+                    group.queryError = $"参数类型 {registration.Key.FullName} 有多个 RPCQuery：" +
+                        string.Join("、", registration.Select(m => $"{m.DeclaringType?.FullName}.{m.Name}"));
+                }
+                if (group.queryError != null) Debug.LogError(group.queryError);
+            }
+            AppendLog($"[RPC] 已按参数类型注册 {groups.Values.Count(g => g.steps.Count > 0 || g.query != null)} 个任务组");
 
             getHostIP();
 
@@ -131,12 +120,6 @@ partial class RPCWindow
                 EditorPrefs.SetInt(window.GetCombineKey("RPC_ServerPort"), _serverPort);
             }
 
-            string json = EditorPrefs.GetString(window.GetCombineKey("RPC_ServerParams"), "");
-            if (!string.IsNullOrEmpty(json))
-                try { _serverParams = JsonConvert.DeserializeObject<List<RPCParamItem>>(json); }
-                catch { _serverParams = new List<RPCParamItem>(); }
-            else _serverParams = new List<RPCParamItem>();
-
             if (EditorPrefs.GetBool(window.GetCombineKey("RPC_ServerShouldRun"), false))
                 StartServer();
 
@@ -152,15 +135,17 @@ partial class RPCWindow
 
                     if (!info.isExecuting)
                         return;
-                    if (!_rpcMethodsByRemote.TryGetValue(info.remote, out var list))
-                        return;
+                    var savedType = info.argumentType == null ? null : RPCArgumentTypes.Resolve(info.argumentType);
+                    var type = RPCArgumentTypes.LegacyGroup(info.legacyRemote, savedType);
+                    var list = groups[type].steps;
                     var methodNames = new HashSet<string>(info.methods);
-                    list = list.FindAll(item => methodNames.Contains(item.method.Name));
+                    list = list.FindAll(item => methodNames.Contains(item.name));
                     int nextMethod = info.nextMethodIndex ?? info.currentMethodIndex;
-                    if (!list.Select(item => item.method.Name).SequenceEqual(info.methods) ||
+                    if (!list.Select(item => item.name).SequenceEqual(info.methods) ||
                         nextMethod < 0 || nextMethod >= list.Count) return;
                     var result = new RPCResult { cmd = (int)RPCCmdId.ExcuteRemote };
-                    var args = new RPCArgs(info.args ?? new Dictionary<string, string>()) { IsResuming = true };
+                    var data = info.args ?? new JObject();
+                    var args = RPCArgumentTypes.Read(type, data, checkpoint: true);
                     ExcuteRemote(list, args, result, nextMethod);
                 }
             }
@@ -289,19 +274,33 @@ partial class RPCWindow
                     if (cmd == null) continue;
                     AppendLog($"收到命令: {(RPCCmdId)cmd.cmd}");
                     var result = new RPCResult { cmd = cmd.cmd, requestId = cmd.requestId };
+                    if (!VerifyRequest(tcp, cmd, result)) continue;
+                    var type = RPCArgumentTypes.Find(cmd.argumentType);
+                    if (type == null)
+                    {
+                        result.code = (int)LogType.Error;
+                        result.message = $"服务端找不到参数类型 {cmd.argumentType}";
+                        send(tcp, result);
+                        continue;
+                    }
+                    var group = groups[type];
                     if ((RPCCmdId)cmd.cmd == RPCCmdId.GetStatus)
                     {
-                        var remote = cmd.remote ?? "";
-                        if (_rpcMethodsByRemote.TryGetValue(remote, out var methods))
-                            result.methods.AddRange(methods.Select(item => item.method.Name));
-                        if (_rpcMethodsByQuery.TryGetValue(remote, out var query))
+                        result.methods.AddRange(group.steps.Select(step => step.name));
+                        if (group.queryError != null)
+                        {
+                            result.code = (int)LogType.Error;
+                            result.message = group.queryError;
+                            SendStatus(tcp, result);
+                        }
+                        else if (group.query != null)
                         {
                             // The correlated reply still carries the query result for existing clients.
                             // Publish execution state immediately while the Unity query waits for its thread.
                             send(tcp, new RPCResult { cmd = (int)RPCCmdId.ExcuteRemote, currentExcuteInfo = currentExcuteInfo });
                             window.actions.Enqueue(() =>
                             {
-                                if (clients.ContainsKey(tcp)) QueryStatus(tcp, cmd, query, result);
+                                if (clients.ContainsKey(tcp) && VerifyRequest(tcp, cmd, result)) QueryStatus(tcp, cmd, type, group.query, result);
                             });
                         }
                         else SendStatus(tcp, result);
@@ -310,11 +309,11 @@ partial class RPCWindow
                     {
                         if (currentExcuteInfo.isExecuting)
                         {
-                            if (VerifyRequest(tcp, cmd, result)) SendBusy(tcp, result);
+                            SendBusy(tcp, result);
                         }
                         else window.actions.Enqueue(() =>
                         {
-                            if (_listener == listener) ExecuteRequest(tcp, cmd, result);
+                            if (_listener == listener) ExecuteRequest(tcp, cmd, type, group, result);
                         });
                     }
                 }
@@ -322,39 +321,30 @@ partial class RPCWindow
             catch (Exception e) when (e is IOException || e is SocketException || e is ObjectDisposedException || e is InvalidOperationException) { }
             finally
             {
+                verified.TryRemove(tcp, out _);
                 clients.TryRemove(tcp, out _);
                 tcp.Dispose();
                 AppendLog($"断开连接: {endpoint}");
             }
         }
 
-        RPCArgs GetArguments(RPCCommand cmd)
-        {
-            cmd.paramItems ??= new Dictionary<string, string>();
-            foreach (var item in _serverParams)
-                if (item.enabled && !cmd.paramItems.ContainsKey(item.key))
-                    cmd.paramItems[item.key] = item.value;
-            return new RPCArgs(cmd.paramItems);
-        }
+        static RPCArgs GetArguments(Type type, RPCCommand cmd) =>
+            RPCArgumentTypes.Read(type, cmd.arguments ?? throw new ArgumentException("请求缺少参数，请更新客户端"));
 
-        void QueryStatus(TcpClient tcp, RPCCommand cmd, MethodInfo query, RPCResult result)
+        void QueryStatus(TcpClient tcp, RPCCommand cmd, Type type, MethodInfo query, RPCResult result)
         {
             try
             {
-                var parameters = query.GetParameters();
-                if (parameters.Length == 0)
-                    result.envVar = query.Invoke(null, null) as Dictionary<string, string>;
-                else if (parameters.Length == 1 && parameters[0].ParameterType == typeof(RPCArgs))
-                    result.envVar = query.Invoke(null, new object[] { GetArguments(cmd) }) as Dictionary<string, string>;
-                else
-                    throw new ArgumentException("远程函数参数定义不正确");
+                var args = GetArguments(type, cmd);
+                var value = query.Invoke(null, new object[] { args });
+                result.queryResult = value == null ? null : JObject.FromObject(value, JsonSerializer.Create());
             }
             catch (Exception e)
             {
                 result.code = (int)LogType.Error;
                 var cause = e is TargetInvocationException invocation && invocation.InnerException != null
                     ? invocation.InnerException : e;
-                result.message = $"远程查询执行出错 [{cmd.remote} · {query.DeclaringType?.FullName}.{query.Name}]: {cause.GetType().Name}: {cause.Message}";
+                result.message = $"远程查询执行出错 [{type.Name} · {query.DeclaringType?.FullName}.{query.Name}]: {cause.GetType().Name}: {cause.Message}";
                 Debug.LogError($"{result.message}\n{cause}");
             }
             SendStatus(tcp, result);
@@ -382,34 +372,39 @@ partial class RPCWindow
 
         bool VerifyRequest(TcpClient tcp, RPCCommand cmd, RPCResult result)
         {
-            if (!_enableVerifyCode || (!string.IsNullOrEmpty(cmd.verifyCode) && cmd.verifyCode == _VerifyCode)) return true;
+            var token = cmd.arguments?[nameof(RPCArgs.verifyCode)];
+            string code = token?.Type == JTokenType.String ? (string)token : "";
+            if (!_enableVerifyCode || (!string.IsNullOrEmpty(code) && code == _VerifyCode))
+            {
+                verified[tcp] = code;
+                return true;
+            }
+            verified.TryRemove(tcp, out _);
             result.code = (int)LogType.Error;
             result.message = "校验码错误";
             send(tcp, result);
             return false;
         }
 
-        void ExecuteRequest(TcpClient tcp, RPCCommand cmd, RPCResult result)
+        void ExecuteRequest(TcpClient tcp, RPCCommand cmd, Type type, MethodGroup group, RPCResult result)
         {
             if (!VerifyRequest(tcp, cmd, result)) return;
-            if (string.IsNullOrEmpty(cmd.remote))
-                result.message = "远程函数为空";
-            else if (!_rpcMethodsByRemote.TryGetValue(cmd.remote, out var methods))
-                result.message = "远程函数不存在";
-            else if (currentExcuteInfo.isExecuting)
+            if (currentExcuteInfo.isExecuting)
             {
                 SendBusy(tcp, result);
                 return;
             }
+            var steps = string.IsNullOrEmpty(cmd.methodName) ? group.steps : group.steps.FindAll(step => step.name == cmd.methodName);
+            if (steps.Count == 0)
+                result.message = $"参数类型 {type.FullName} 没有匹配的执行方法 {cmd.methodName}";
             else
             {
-                var list = string.IsNullOrEmpty(cmd.methodName) ? methods : methods.FindAll(t => t.method.Name == cmd.methodName);
-                if (list.Count > 0)
+                try
                 {
-                    ExcuteRemote(list, GetArguments(cmd), result);
+                    ExcuteRemote(steps, GetArguments(type, cmd), result);
                     return;
                 }
-                result.message = "可执行远程列表为空";
+                catch (Exception e) { result.message = e.Message; }
             }
             result.code = (int)LogType.Error;
             send(tcp, result);
@@ -448,19 +443,20 @@ partial class RPCWindow
             if (result.code != -1)
                 AppendLog($"发送消息到所有端  [{result.message}]", (LogType)result.code);
             foreach (var item in clients.Keys)
-                send(item, result);
+                if (!_enableVerifyCode || (verified.TryGetValue(item, out var code) && code.Length > 0 && code == _VerifyCode))
+                    send(item, result);
         }
-        async void ExcuteRemote(List<(MethodInfo method, RPCAttribute attr)> methods, RPCArgs args, RPCResult result, int firstMethod = 0)
+        async void ExcuteRemote(List<(MethodInfo method, string name)> methods, RPCArgs args, RPCResult result, int firstMethod = 0)
         {
-            executionArgs = args.map;
+            executionArgs = args;
             suppressRecovery = false;
             nextMethodIndex = firstMethod;
             currentExcuteInfo = new RemoteExcuteInfo
             {
                 revision = currentExcuteInfo.revision + 1,
                 isExecuting = true,
-                remote = methods[0].attr.Remote,
-                methods = methods.Select(item => item.method.Name).ToList(),
+                argumentType = RPCArgumentTypes.Id(args.GetType()),
+                methods = methods.Select(item => item.name).ToList(),
                 currentMethodIndex = firstMethod,
                 totalMethodCount = methods.Count
             };
@@ -487,55 +483,21 @@ partial class RPCWindow
                 sendToAll(result);
 
                 object invokeResult = null;
-                var ps = method.method.GetParameters();
-                if (ps.Length == 0)
+                await window.WaitMainThread(() =>
                 {
-                    await window.WaitMainThread(() =>
+                    try
                     {
-                        try
-                        {
-                            invokeResult = method.method.Invoke(null, null);
-                            result.code = (int)LogType.Log;
-                        }
-                        catch (Exception e)
-                        {
-                            result.code = (int)LogType.Error;
-                            result.message = $"远程函数 {method.method.Name} 执行出错 error={(e.InnerException != null ? e.InnerException : e.Message)}";
-                        }
-                    });
-                    if (result.code == (int)LogType.Error)
-                    {
-                        hasError = true;
-                        sendToAll(result);
-                        break;
+                        invokeResult = method.method.Invoke(null, new object[] { args });
+                        result.code = (int)LogType.Log;
                     }
-                }
-                else if (ps.Length == 1 && ps[0].ParameterType == typeof(RPCArgs))
-                {
-                    await window.WaitMainThread(() =>
+                    catch (Exception e)
                     {
-                        try
-                        {
-                            invokeResult = method.method.Invoke(null, new object[] { args });
-                            result.code = (int)LogType.Log;
-                        }
-                        catch (Exception e)
-                        {
-                            result.code = (int)LogType.Error;
-                            result.message = $"远程函数 {method.method.Name} 执行出错 error={(e.InnerException != null ? e.InnerException : e.Message)}";
-                        }
-                    });
-                    if (result.code == (int)LogType.Error)
-                    {
-                        hasError = true;
-                        sendToAll(result);
-                        break;
+                        result.code = (int)LogType.Error;
+                        result.message = $"远程函数 {method.method.Name} 执行出错 error={(e.InnerException != null ? e.InnerException : e.Message)}";
                     }
-                }
-                else
+                });
+                if (result.code == (int)LogType.Error)
                 {
-                    result.code = (int)LogType.Error;
-                    result.message = $"不支持的参数类型";
                     hasError = true;
                     sendToAll(result);
                     break;
@@ -643,7 +605,7 @@ partial class RPCWindow
                 try
                 {
                     var checkpoint = Newtonsoft.Json.Linq.JObject.FromObject(currentExcuteInfo);
-                    checkpoint["args"] = Newtonsoft.Json.Linq.JObject.FromObject(executionArgs);
+                    checkpoint[nameof(ExecutionCheckpoint.args)] = RPCArgumentTypes.Write(executionArgs, checkpoint: true);
                     checkpoint["nextMethodIndex"] = nextMethodIndex;
                     SessionState.SetString(ExecutionCheckpointKey, checkpoint.ToString(Formatting.None));
                 }
@@ -658,7 +620,8 @@ partial class RPCWindow
         }
         sealed class ExecutionCheckpoint : RemoteExcuteInfo
         {
-            public Dictionary<string, string> args { get; set; }
+            [JsonProperty("remote")] public string legacyRemote;
+            public JObject args { get; set; }
             public int? nextMethodIndex { get; set; }
         }
 
@@ -702,13 +665,19 @@ partial class RPCWindow
             summary.Add(status);
             var actions = Row(service);
             var card = Card(parent, "连接设置");
-            var ip = TextInput(card, "本机地址", localIP, _ => { });
-            ip.isReadOnly = true;
-            var path = TextInput(card, "项目路径", Application.dataPath, _ => { });
-            path.isReadOnly = true;
-            var copy = Row(card);
-            ActionButton(copy, "复制地址", () => GUIUtility.systemCopyBuffer = localIP);
-            ActionButton(copy, "复制路径", () => GUIUtility.systemCopyBuffer = Application.dataPath);
+            TextField CopyableField(string label, string value, string buttonText)
+            {
+                var row = Row(card);
+                row.style.flexWrap = Wrap.NoWrap;
+                var field = TextInput(row, label, value, _ => { });
+                field.isReadOnly = true;
+                field.style.minWidth = 0;
+                field.style.flexBasis = 0;
+                ActionButton(row, buttonText, () => GUIUtility.systemCopyBuffer = field.value).style.flexShrink = 0;
+                return field;
+            }
+            var ip = CopyableField("本机地址", localIP, "复制地址");
+            CopyableField("项目路径", Application.dataPath, "复制路径");
 
             NumberInput(card, "监听端口", _serverPort, value =>
             {
@@ -727,9 +696,6 @@ partial class RPCWindow
                 _VerifyCode = value;
                 EditorPrefs.SetString(window.GetCombineKey("RPC_VerifyCode"), value);
             });
-            ParamsUI(card, "服务器全局参数", _serverParams, () =>
-                EditorPrefs.SetString(window.GetCombineKey("RPC_ServerParams"), JsonConvert.SerializeObject(_serverParams)));
-
             var start = ActionButton(actions, "启动服务器", () =>
             {
                 StartServer();
@@ -750,10 +716,11 @@ partial class RPCWindow
                 status.text = _isRunning ? "● 监听中" : "● 已停止";
                 status.EnableInClassList("rpc-online", _isRunning);
                 int port = _isRunning && _listener?.LocalEndpoint is IPEndPoint bound ? bound.Port : _serverPort;
+                if (ip.value != localIP) ip.SetValueWithoutNotify(localIP);
                 address.text = $"{localIP}:{port}";
                 var task = currentExcuteInfo;
                 taskStatus.text = task.isExecuting
-                    ? $"执行中：{task.remote} · {task.methods.ElementAtOrDefault(task.currentMethodIndex)}（{task.currentMethodIndex + 1}/{task.totalMethodCount}）"
+                    ? $"执行中：{task.GroupName} · {task.methods.ElementAtOrDefault(task.currentMethodIndex)}（{task.currentMethodIndex + 1}/{task.totalMethodCount}）"
                     : "任务空闲";
             }
             card.schedule.Execute(Refresh).Every(250);
