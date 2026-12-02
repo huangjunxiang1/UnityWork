@@ -16,7 +16,6 @@ public class MoveComponent : SComponent
         {
             if (math.all(_t == value)) return;
             _t = value;
-            this.SetChangeFlag();
         }
     }
 

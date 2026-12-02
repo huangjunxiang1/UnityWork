@@ -34,11 +34,10 @@ namespace Core
         bool _eventEnable = true;
         bool _timerRigisterd = false;
         Eventer _onDispose;
-        bool _view = true;
         internal Dictionary<Type, SComponent> _components = ObjectPool.Get<Dictionary<Type, SComponent>>();
 
-        public double value;
-        public object data;
+        public double value { get; set; }
+        public object data { get; set; }
 
 #if UNITY_EDITOR
         //做检视面板使用的
@@ -78,11 +77,13 @@ namespace Core
         }
 
         [HideInInspector]
+        [SkipSetChangeFlag]
         public sealed override SObject Entity { get => base.Entity; internal set => base.Entity = value; }
 
         /// <summary>
         /// 服务器生成的ID
         /// </summary>
+        [SkipSetChangeFlag]
         public sealed override long ActorId { get; init; }
 
         /// <summary>
@@ -93,16 +94,19 @@ namespace Core
         /// <summary>
         /// 自用 表id
         /// </summary>
+        [SkipSetChangeFlag]
         public long tid { get; init; }
 
         /// <summary>
         /// 对象组
         /// </summary>
+        [SkipSetChangeFlag]
         public int Group { get; init; }
 
         /// <summary>
         /// 事件监听
         /// </summary>
+        [SkipSetChangeFlag]
         public override bool EventEnable
         {
             get => _eventEnable;
@@ -123,6 +127,7 @@ namespace Core
         /// <summary>
         /// 父节点
         /// </summary>
+        [SkipSetChangeFlag]
         public STree Parent { get; internal set; }
 
         /// <summary>

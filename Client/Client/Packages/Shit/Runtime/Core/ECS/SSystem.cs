@@ -19,6 +19,7 @@ namespace Core
     }
     internal class SSystem
     {
+        public const int MaxSystemComponentCount = 10;
         internal Dictionary<Type, __SystemHandle> _BeforeUpdateSystem = new();
         internal Dictionary<Type, __SystemHandle> _UpdateSystem = new();
         internal Dictionary<Type, __SystemHandle> _LateUpdateSystem = new();
@@ -45,7 +46,7 @@ namespace Core
 
         internal void Load(List<MethodParseData> methods)
         {
-            Type[] _systemHandlerGT = new Type[10]
+            Type[] _systemHandlerGT = new Type[SSystem.MaxSystemComponentCount]
             {
                 typeof(SystemHandler<>),
                 typeof(SystemHandler<,>),
@@ -58,7 +59,7 @@ namespace Core
                 typeof(SystemHandler<,,,,,,,,>),
                 typeof(SystemHandler<,,,,,,,,,>),
             }; 
-            Type[] _eventWatcherGT = new Type[9]
+            Type[] _eventWatcherGT = new Type[SSystem.MaxSystemComponentCount]
             {
                 typeof(EventWatcher<,>),
                 typeof(EventWatcher<,,>),
@@ -69,8 +70,9 @@ namespace Core
                 typeof(EventWatcher<,,,,,,,>),
                 typeof(EventWatcher<,,,,,,,,>),
                 typeof(EventWatcher<,,,,,,,,,>),
+                typeof(EventWatcher<,,,,,,,,,,>),
             };
-            Type[] _kvWatcherGT = new Type[10]
+            Type[] _kvWatcherGT = new Type[SSystem.MaxSystemComponentCount]
             {
                 typeof(KVWatcher<>),
                 typeof(KVWatcher<,>),
@@ -83,7 +85,7 @@ namespace Core
                 typeof(KVWatcher<,,,,,,,,>),
                 typeof(KVWatcher<,,,,,,,,,>),
             };
-            Type[] _actionGT = new Type[10]
+            Type[] _actionGT = new Type[SSystem.MaxSystemComponentCount + 1]
             {
                  typeof(Action<>),
                  typeof(Action<,>),
@@ -95,6 +97,7 @@ namespace Core
                  typeof(Action<,,,,,,,>),
                  typeof(Action<,,,,,,,,>),
                  typeof(Action<,,,,,,,,,>),
+                 typeof(Action<,,,,,,,,,,>),
             };
             Dictionary<Type, __SystemHandle> _EventWatcherSystem = new();
 

@@ -106,7 +106,8 @@ namespace Core
         }
         public void RigisteEvent<T>(Action<T> callBack, long actorId = 0, int sortOrder = 0)
         {
-            Checker.Check(callBack.Method);
+            if (callBack == null) throw new ArgumentNullException(nameof(callBack));
+            Checker.CheckDynamicEventType(typeof(T));
             EventKey k = new(typeof(T), actorId);
             if (!_evtMap.TryGetValue(k, out var queue))
                 _evtMap[k] = queue = new();
@@ -119,19 +120,32 @@ namespace Core
         }
         public void RigisteEvent(Delegate callBack, long actorId = 0, int sortOrder = 0)
         {
-            Checker.Check(callBack.Method);
-            Type[] gs = callBack.GetType().GetGenericArguments();
-            EventKey k = new(gs[0], actorId);
+            var (invoke, parameters, custom) = ReadCallbackSignature(callBack);
+            EventKey k = new(parameters[0].ParameterType, actorId);
             if (!_evtMap.TryGetValue(k, out var queue))
                 _evtMap[k] = queue = new();
 
             EvtData e = new();
             e.action = callBack;
             e.sortOrder = sortOrder;
-            e.isTask = callBack.Method.ReturnType == typeof(STask);
+            e.isTask = invoke.ReturnType == typeof(STask);
             e.isParamDefine = true;
-            e.setHandler = gs.Length >= 2 && gs[1] == typeof(EventHandler);
+            e.setHandler = parameters.Length == 2;
+            e.customDelegate = custom;
             queue.Add(e);
+        }
+
+        static (MethodInfo invoke, ParameterInfo[] parameters, bool custom) ReadCallbackSignature(Delegate callback)
+        {
+            if (callback == null) throw new ArgumentNullException(nameof(callback));
+            var type = callback.GetType();
+            var invoke = type.GetMethod(nameof(Action.Invoke));
+            var parameters = invoke.GetParameters();
+            var definition = type.IsGenericType ? type.GetGenericTypeDefinition() : null;
+            bool custom = definition != typeof(Action<>) && definition != typeof(Action<,>) &&
+                definition != typeof(Func<,>) && definition != typeof(Func<,,>);
+            Checker.CheckDynamicCallback(callback, invoke, parameters, custom);
+            return (invoke, parameters, custom);
         }
 
         /// <summary>
@@ -193,7 +207,8 @@ namespace Core
         }
         public void RemoveEvent<T>(Action<T> callBack, long actorId = 0)
         {
-            Checker.Check(callBack.Method);
+            if (callBack == null) throw new ArgumentNullException(nameof(callBack));
+            Checker.CheckDynamicEventType(typeof(T));
             if (!_evtMap.TryGetValue(new EventKey(typeof(T), actorId), out var queue))
                 return;
 
@@ -208,8 +223,8 @@ namespace Core
         }
         public void RemoveEvent(Delegate callBack, long actorId = 0)
         {
-            Checker.Check(callBack.Method);
-            if (!_evtMap.TryGetValue(new EventKey(callBack.GetType().GetGenericArguments()[0], actorId), out var queue))
+            var (_, parameters, _) = ReadCallbackSignature(callBack);
+            if (!_evtMap.TryGetValue(new EventKey(parameters[0].ParameterType, actorId), out var queue))
                 return;
 
             if (queue.Remove(callBack))
@@ -363,13 +378,16 @@ namespace Core
             {
                 this.Attribute = (EventAttribute)m.attribute;
                 this.isTask = m.method?.ReturnType == typeof(STask);
+                if (this.isTask && this.Attribute.Parallel)
+                    throw new ArgumentException($"{m.method.DeclaringType}.{m.method} — Parallel 仅支持 void 方法");
                 this.isField = m.field != null;
                 this.isParamDefine = this.Attribute.EventType == null;
                 this.method = m.method;
                 this.field = m.field;
                 this.sortOrder = this.Attribute.SortOrder;
                 this.target = target;
-                this.setHandler = m.parameters != null && m.parameters.Length == 2;
+                this.setHandler = m.parameters != null && m.parameters.Length == (this.isParamDefine ? 2 : 1)
+                    && m.parameters[m.parameters.Length - 1].ParameterType == typeof(EventHandler);
 
                 if (!this.isTask)
                 {
@@ -454,6 +472,7 @@ namespace Core
             public int sortOrder;
             public IEvent target;
             public bool setHandler;
+            public bool customDelegate;
 
             public Delegate action;
         }
@@ -561,6 +580,7 @@ namespace Core
 
             STask invoke<T>(EvtData e, T data, EventHandler eh)
             {
+                if (e.customDelegate) return invoke(e, (object)data, eh);
                 STask task = default;
                 if (e.disposed || (e.target != null && (e.target.Disposed || !e.target.EventEnable))) return default;
                 try
@@ -657,13 +677,13 @@ namespace Core
                             var ps = ArrayCache.Get<object>(2);
                             ps[0] = data;
                             ps[1] = eh;
-                            task = e.method.Invoke(e.target, ps) as STask;
+                            task = e.action.DynamicInvoke(ps) as STask;
                         }
                         else
                         {
                             var ps = ArrayCache.Get<object>(1);
                             ps[0] = eh;
-                            task = e.method.Invoke(e.target, ps) as STask;
+                            task = e.action.DynamicInvoke(ps) as STask;
                         }
                     }
                 }

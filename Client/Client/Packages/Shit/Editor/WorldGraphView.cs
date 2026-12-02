@@ -1,4 +1,4 @@
-﻿using Core;
+using Core;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -11,6 +11,9 @@ using UnityEditor.IMGUI.Controls;
 using UnityEngine;
 using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
+using Unity.Mathematics;
+using Toolbar = UnityEditor.UIElements.Toolbar;
+using ToolbarButton = UnityEditor.UIElements.ToolbarButton;
 
 namespace Shit.Editor
 {
@@ -39,19 +42,23 @@ namespace Shit.Editor
     {
         private WorldGraphView _graphView;
         private List<object> _rootAsset;
+        private Label _summary;
+        private Button _frame;
 
         [MenuItem("Shit/World Graph")]
         public static void OpenWindow()
         {
             var wnd = GetWindow<WorldGraphWindow>();
             wnd.titleContent = new GUIContent("World Graph");
-            wnd.minSize = new Vector2(600, 300);
+            wnd.minSize = new Vector2(760, 360);
             wnd.Show();
         }
 
         private void OnEnable()
         {
-            reload();
+            WorldGraphAccessTrace.Subscribe();
+            ConstructUI();
+            LoadWorldRootAndBuild();
             SObject.objChange -= reload;
             SObject.objChange += reload;
             Game.onClose -= reload;
@@ -62,18 +69,19 @@ namespace Shit.Editor
         {
             Game.ThreadSync?.Post(s =>
             {
-                ConstructUI();
+                if (_graphView == null) return;
                 LoadWorldRootAndBuild();
             }, null);
         }
 
         private void OnDisable()
         {
+            WorldGraphAccessTrace.Unsubscribe();
             SObject.objChange -= reload;
             Game.onClose -= reload;
             if (_graphView != null)
             {
-                rootVisualElement.Remove(_graphView);
+                rootVisualElement.Clear();
                 _graphView.Dispose();
                 _graphView = null;
             }
@@ -82,9 +90,18 @@ namespace Shit.Editor
         private void ConstructUI()
         {
             rootVisualElement.Clear();
+            var toolbar = new Toolbar();
+            _summary = new Label("0 个节点");
+            _summary.style.flexGrow = 1;
+            _summary.style.marginLeft = 8;
+            _summary.style.unityTextAlign = TextAnchor.MiddleLeft;
+            toolbar.Add(_summary);
+            toolbar.Add(new ToolbarButton(LoadWorldRootAndBuild) { text = "刷新" });
+            _frame = new ToolbarButton(() => _graphView.FrameAll()) { text = "适配画布" };
+            toolbar.Add(_frame);
+            rootVisualElement.Add(toolbar);
 
-            // Left: GraphView
-            _graphView = new WorldGraphView(this)
+            _graphView = new WorldGraphView()
             {
                 name = "world-graph-view",
                 style =
@@ -102,18 +119,9 @@ namespace Shit.Editor
             _rootAsset.Add(Game.World);
             _rootAsset.Add(Game.Data);
 
-            _graphView.ClearGraph();
-
-            if (_rootAsset != null)
-            {
-                // 将根节点显示为 GraphView 的一个中心节点，并展开 children
-                _graphView.BuildFromRoot(_rootAsset);
-            }
-        }
-
-        internal void OnNodeSelected(object nodeObject)
-        {
-            Repaint();
+            _graphView.BuildFromRoot(_rootAsset);
+            _summary.text = $"{_graphView.NodeCount} 个节点";
+            _frame.SetEnabled(_graphView.NodeCount > 0);
         }
 
         private void DrawObjectFieldsRecursive(object obj, int indentLevel, HashSet<int> visited, int maxDepth = 8)
@@ -193,12 +201,11 @@ namespace Shit.Editor
 
     internal class WorldGraphView : GraphView, IDisposable
     {
-        private WorldGraphWindow _owner;
         private readonly List<Node> _createdNodes = new List<Node>();
-
-        public WorldGraphView(WorldGraphWindow owner)
+        private IVisualElementScheduledItem _reflow;
+        public int NodeCount => _createdNodes.Count;
+        public WorldGraphView()
         {
-            _owner = owner;
             SetupZoom(ContentZoomer.DefaultMinScale, ContentZoomer.DefaultMaxScale);
             this.AddManipulator(new ContentDragger());
             this.AddManipulator(new SelectionDragger());
@@ -211,7 +218,16 @@ namespace Shit.Editor
 
         public void ClearGraph()
         {
-            foreach (var n in _createdNodes.ToList())
+            _reflow?.Pause();
+            _reflow = null;
+            ClearSelection();
+            foreach (var edge in edges.ToList())
+            {
+                edge.input?.Disconnect(edge);
+                edge.output?.Disconnect(edge);
+                RemoveElement(edge);
+            }
+            foreach (var n in _createdNodes)
             {
                 RemoveElement(n);
             }
@@ -241,237 +257,125 @@ namespace Shit.Editor
 
             if (rootAsset == null) return;
 
-            // 常量配置（可以按需调整）
-            float rootX = 100f;
-            float rootY = 200f; // 参考起始 Y，多个根将围绕此处垂直居中排列
-            float nodeWidth = 220f;
-            float nodeHeight = 120f;
-            float horizontalSpacing = 50f; // 父-子间水平间距
-            float verticalSpacing = 20f;   // 兄弟节点间垂直间距
-            float verticalSpacingBetweenRoots = 40f; // 根与根之间的间距
+            const float minimumWidth = 340f;
+            const float columnSpacing = 48f;
+            const float rowSpacing = 12f;
+            var roots = new List<Node>();
+            var visited = new HashSet<object>(NodeIdentity.Instance);
+            var childrenByNode = new Dictionary<Node, List<Node>>();
+            var columnWidths = new List<float>();
+            var columnLeft = new List<float>();
+            var columnBottom = new List<float>();
 
-            // 存储映射与缓存
-            var mapObjToNode = new Dictionary<object, Node>();
-            var subtreeHeight = new Dictionary<object, float>();
-            var visitedForLayout = new HashSet<int>(); // 使用 GetHashCode 做防环检测，减少引用比较成本
-            var createdObjects = new List<object>();
-
-            // 将输入统一为 roots 列表（支持传入 IEnumerable 作为多根）
-            List<object> roots = null;
-            try
+            Node AddNode(object obj)
             {
-                if (rootAsset is System.Collections.IEnumerable && !(rootAsset is string))
+                if (obj == null || !visited.Add(obj)) return null;
+
+                var node = MakeNode(GetDisplayName(obj), obj);
+                node.SetPosition(new Rect(0, 0, minimumWidth, 0));
+                node.style.minWidth = minimumWidth;
+                node.style.maxWidth = 560f;
+                AddElement(node);
+                _createdNodes.Add(node);
+                var children = new List<Node>();
+                childrenByNode.Add(node, children);
+
+                Port output = null;
+                if (obj is STree tree && tree._children != null)
                 {
-                    roots = new List<object>();
-                    foreach (var r in (System.Collections.IEnumerable)rootAsset)
+                    foreach (var item in tree._children)
                     {
-                        if (r != null) roots.Add(r);
+                        var child = AddNode(item);
+                        if (child == null) continue;
+                        children.Add(child);
+                        output ??= AddPort(node, Direction.Output);
+                        var input = AddPort(child, Direction.Input);
+                        AddElement(output.ConnectTo(input));
                     }
                 }
-            }
-            catch
-            {
-                // 如果遍历失败，则退化为单根处理
-                roots = null;
-            }
-            if (roots == null)
-            {
-                roots = new List<object> { rootAsset };
+                node.RegisterCallback<GeometryChangedEvent>(evt =>
+                {
+                    if (!Mathf.Approximately(evt.oldRect.height, evt.newRect.height) ||
+                        !Mathf.Approximately(evt.oldRect.width, evt.newRect.width))
+                        _reflow?.ExecuteLater(0);
+                });
+                return node;
             }
 
-            // 提取子节点通用封装（与原逻辑一致）
-            System.Func<object, IEnumerable<object>> getChildren = o =>
+            void Measure(Node node, int depth)
             {
-                if (o == null) return null;
-                if (o is STree tree) return tree._children?.Cast<object>() ?? Enumerable.Empty<object>();
-                // 尝试更多可能的集合属性（如果需要可以扩展）
-                return null;
-            };
-
-            // 递归计算子树高度
-            System.Func<object, float> computeSubtreeHeight = null;
-            computeSubtreeHeight = (obj) =>
-            {
-                if (obj == null) return nodeHeight;
-                int hash = obj.GetHashCode();
-                if (visitedForLayout.Contains(hash))
-                {
-                    // 遇到循环引用：作为叶子处理
-                    return nodeHeight;
-                }
-                visitedForLayout.Add(hash);
-
-                var children = getChildren(obj)?.ToList();
-                if (children == null || children.Count == 0)
-                {
-                    subtreeHeight[obj] = nodeHeight;
-                    return subtreeHeight[obj];
-                }
-
-                float sum = 0f;
-                for (int i = 0; i < children.Count; i++)
-                {
-                    var c = children[i];
-                    float h = computeSubtreeHeight(c);
-                    sum += h;
-                    if (i > 0) sum += verticalSpacing;
-                }
-
-                float result = Math.Max(nodeHeight, sum);
-                subtreeHeight[obj] = result;
-                return result;
-            };
-
-            // 布局并创建节点、端口与连接（递归）
-            Action<object, float, float> layoutNode = null;
-            layoutNode = (obj, x, centerY) =>
-            {
-                if (obj == null) return;
-                int hash = obj.GetHashCode();
-                // 创建或获取节点
-                Node node;
-                if (!mapObjToNode.TryGetValue(obj, out node))
-                {
-                    node = MakeNode(GetDisplayName(obj), obj);
-                    node.capabilities |= Capabilities.Movable;
-                    node.capabilities |= Capabilities.Selectable;
-
-                    AddElement(node);
-                    _createdNodes.Add(node);
-                    mapObjToNode[obj] = node;
-                    createdObjects.Add(obj);
-                }
-
-                // 放置节点（以 centerY 为中心）
-                float top = centerY - nodeHeight * 0.5f;
-                node.SetPosition(new Rect(x, top, nodeWidth, nodeHeight));
-
-                // 确保节点 ports 与 foldouts 刷新（防止 UI 不更新）
-                node.RefreshExpandedState();
-                node.RefreshPorts();
-
-                // 为节点右侧添加（或获取已有）输出端口（多连接）
-                Port outPort = null;
-                outPort = node.outputContainer.Children().OfType<Port>().FirstOrDefault(p => p.direction == Direction.Output);
-                if (outPort == null)
-                {
-                    outPort = node.InstantiatePort(Orientation.Horizontal, Direction.Output, Port.Capacity.Multi, typeof(bool));
-                    outPort.portName = "";
-                    outPort.style.alignSelf = Align.Center;
-                    node.titleContainer.Add(outPort);
-                    node.RefreshExpandedState();
-                    node.RefreshPorts();
-                }
-
-                // 处理子节点
-                var children = getChildren(obj)?.ToList();
-                if (children == null || children.Count == 0) return;
-
-                // 计算子块总高度（使用之前缓存）
-                float totalChildrenHeight = 0f;
-                for (int i = 0; i < children.Count; i++)
-                {
-                    var c = children[i];
-                    float h = subtreeHeight.ContainsKey(c) ? subtreeHeight[c] : computeSubtreeHeight(c);
-                    totalChildrenHeight += h;
-                    if (i > 0) totalChildrenHeight += verticalSpacing;
-                }
-
-                float startY = centerY - totalChildrenHeight * 0.5f;
-                float childX = x + nodeWidth + horizontalSpacing;
-
-                float cursorY = startY;
-                foreach (var child in children)
-                {
-                    float childSubH = subtreeHeight.ContainsKey(child) ? subtreeHeight[child] : computeSubtreeHeight(child);
-                    float childCenterY = cursorY + childSubH * 0.5f;
-
-                    // 递归布局子节点
-                    layoutNode(child, childX, childCenterY);
-
-                    // 连接 outPort -> child inPort（确保 childNode 已创建）
-                    var childNode = mapObjToNode[child];
-                    Port inPort = childNode.titleContainer.Children().OfType<Port>().FirstOrDefault(p => p.direction == Direction.Input);
-                    if (inPort == null)
-                    {
-                        inPort = childNode.InstantiatePort(Orientation.Horizontal, Direction.Input, Port.Capacity.Single, typeof(bool));
-                        inPort.portName = "";
-                        inPort.style.alignSelf = Align.Center;
-                        childNode.titleContainer.Insert(0, inPort);
-                        childNode.RefreshExpandedState();
-                        childNode.RefreshPorts();
-                    }
-
-                    // 创建连接（避免重复创建相同连接）
-                    bool exists = this.edges.ToList().Any(e =>
-                    {
-                        return (e.input == inPort && e.output == outPort) || (e.input == outPort && e.output == inPort);
-                    });
-                    if (!exists)
-                    {
-                        var edge = outPort.ConnectTo(inPort);
-                        AddElement(edge);
-                    }
-
-                    // 注册点击回调
-                    RegisterNodeClick(childNode, child);
-
-                    cursorY += childSubH + verticalSpacing;
-                }
-
-                // 注册当前节点点击
-                RegisterNodeClick(node, obj);
-            };
-
-            // 重新计算 visitedForLayout 用于 compute，并保证递归能跑通（独立集合）
-            visitedForLayout.Clear();
-
-            // 对每个根计算子树高度（共享 subtreeHeight 缓存）
-            foreach (var r in roots)
-            {
-                try
-                {
-                    computeSubtreeHeight(r);
-                }
-                catch
-                {
-                    // 忽略单个根计算错误，继续处理其他根
-                }
+                if (depth == columnWidths.Count) columnWidths.Add(minimumWidth);
+                float width = node.layout.width;
+                if (!float.IsNaN(width)) columnWidths[depth] = Mathf.Max(columnWidths[depth], width);
+                foreach (var child in childrenByNode[node]) Measure(child, depth + 1);
             }
 
-            // 计算所有根的总高度并按顺序上下排列（垂直堆叠）
-            float totalRootsHeight = 0f;
-            for (int i = 0; i < roots.Count; i++)
+            void Place(Node node, int depth, float parentTop)
             {
-                var r = roots[i];
-                float h = subtreeHeight.ContainsKey(r) ? subtreeHeight[r] : nodeHeight;
-                totalRootsHeight += h;
-                if (i > 0) totalRootsHeight += verticalSpacingBetweenRoots;
+                float y = Mathf.Max(parentTop, columnBottom[depth]);
+                node.style.left = columnLeft[depth];
+                node.style.top = y;
+                float height = node.layout.height;
+                if (float.IsNaN(height) || height <= 0) height = 82f;
+                columnBottom[depth] = y + height + rowSpacing;
+                foreach (var child in childrenByNode[node])
+                    Place(child, depth + 1, y);
             }
 
-            // 根的中心基准（保留原 rootY 为参考中点）
-            float globalCenterY = rootY + nodeHeight * 0.5f;
-            float startYAll = globalCenterY - totalRootsHeight * 0.5f;
-
-            float cursor = startYAll;
-            foreach (var r in roots)
+            void Reflow()
             {
-                float rh = subtreeHeight.ContainsKey(r) ? subtreeHeight[r] : nodeHeight;
-                float centerY = cursor + rh * 0.5f;
-                layoutNode(r, rootX, centerY);
-                cursor += rh + verticalSpacingBetweenRoots;
-            }
-
-            // 最终刷新所有节点 Ports
-            foreach (var kv in mapObjToNode)
-            {
-                try
+                columnWidths.Clear();
+                columnLeft.Clear();
+                columnBottom.Clear();
+                foreach (var root in roots) Measure(root, 0);
+                float x = 100f;
+                foreach (float width in columnWidths)
                 {
-                    kv.Value.RefreshExpandedState();
-                    kv.Value.RefreshPorts();
+                    columnLeft.Add(x);
+                    columnBottom.Add(80f);
+                    x += width + columnSpacing;
                 }
-                catch { }
+                foreach (var root in roots) Place(root, 0, 80f);
             }
+
+            if (rootAsset is IEnumerable sequence && !(rootAsset is string))
+            {
+                foreach (var obj in sequence)
+                {
+                    var node = AddNode(obj);
+                    if (node != null) roots.Add(node);
+                }
+            }
+            else
+            {
+                var node = AddNode(rootAsset);
+                if (node != null) roots.Add(node);
+            }
+
+            _reflow = schedule.Execute(Reflow);
+            Reflow();
+        }
+
+        static Port AddPort(Node node, Direction direction)
+        {
+            var capacity = direction == Direction.Output ? Port.Capacity.Multi : Port.Capacity.Single;
+            var port = node.InstantiatePort(Orientation.Horizontal, direction, capacity, typeof(bool));
+            port.portName = "";
+            port.style.alignSelf = Align.Center;
+            if (direction == Direction.Output)
+                node.titleContainer.Add(port);
+            else
+                node.titleContainer.Insert(0, port);
+            node.RefreshExpandedState();
+            node.RefreshPorts();
+            return port;
+        }
+
+        sealed class NodeIdentity : IEqualityComparer<object>
+        {
+            public static readonly NodeIdentity Instance = new();
+            bool IEqualityComparer<object>.Equals(object a, object b) => ReferenceEquals(a, b);
+            public int GetHashCode(object value) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(value);
         }
 
         private string GetDisplayName(object obj)
@@ -512,26 +416,91 @@ namespace Shit.Editor
             4. 将 sys 的 Foldout 添加到 compFoldout（组件列表之后），风格与组件折叠统一。
             5. 保持其余原有逻辑不变，最后返回节点。
             */
-            var node = new Node
+            var node = new AutoHeightNode { title = title, userData = userData };
+            ApplyRegionBorder(node.mainContainer, new Color32(155, 133, 83, 255), width: 3);
+            node.mainContainer.style.paddingTop = 0;
+            node.mainContainer.style.paddingLeft = 0;
+            node.mainContainer.style.paddingRight = 0;
+            var details = new Foldout { text = "节点详情", value = false };
+            var collapsedTint = new VisualElement { pickingMode = PickingMode.Ignore };
+            collapsedTint.style.position = Position.Absolute;
+            collapsedTint.style.left = collapsedTint.style.right = 0;
+            collapsedTint.style.top = collapsedTint.style.bottom = 0;
+            details.Q<Toggle>().hierarchy.Add(collapsedTint);
+            var highlightNode = CreateAccessHighlight(collapsedTint);
+            Action<bool> highlightSection = null;
+            WatchHighlight(node.titleContainer, () =>
             {
-                title = title
-            };
-            node.style.backgroundColor = new Color(0.12f, 0.12f, 0.12f, 1f);
-            node.userData = userData;
-            node.RefreshExpandedState();
-            node.RefreshPorts();
+                var latest = GetLatestAccess(userData);
+                IDictionary members = userData is SObject entity ? entity._components :
+                    userData is DataManager manager ? manager._dataMap : null;
+                if (members != null)
+                    foreach (DictionaryEntry member in members)
+                        if (member.Value != null) latest = latest.Merge(GetLatestAccess(member.Value));
+                return latest;
+            }, write =>
+            {
+                if (!details.value) highlightNode(write);
+                highlightSection?.Invoke(write);
+            }, checkVisibility: false);
+            bool dark = EditorGUIUtility.isProSkin;
+            Color titleColor = userData is DataManager
+                ? dark ? new Color32(82, 65, 98, 255) : new Color32(221, 209, 235, 255)
+                : dark ? new Color32(53, 75, 95, 255) : new Color32(193, 215, 234, 255);
+            node.titleContainer.style.backgroundColor = titleColor;
+            node.titleContainer.style.alignItems = Align.Center;
+            string summaryText = (string)WorldGraphAccessTrace.ReadWithoutTracing(() => Summarize(userData));
+            var summary = new Label(summaryText) { tooltip = summaryText };
+            summary.style.marginLeft = 14;
+            summary.style.marginRight = 4;
+            summary.style.marginTop = 5;
+            summary.style.whiteSpace = WhiteSpace.Normal;
+            node.mainContainer.Add(summary);
+            details.style.flexShrink = 0;
+            details.style.marginLeft = 10;
+            details.style.marginRight = 10;
+            bool populated = false;
+            details.RegisterValueChangedCallback(evt =>
+            {
+                if (evt.target != details) return;
+                collapsedTint.style.display = evt.newValue ? DisplayStyle.None : DisplayStyle.Flex;
+                if (!evt.newValue || populated) return;
+                populated = true;
+                WorldGraphAccessTrace.RunWithoutTracing(() => BuildDetails(details, userData, flash => highlightSection = flash));
+            });
+            node.mainContainer.Add(details);
+            VisualElement titleLabel = node.titleContainer.Q<Label>();
+            if (titleLabel != null) titleLabel.style.flexGrow = 1;
+            return node;
+        }
 
-            // 确保节点默认可移动与可选择（避免遗漏）
-            node.capabilities |= Capabilities.Movable;
-            node.capabilities |= Capabilities.Selectable;
+        sealed class AutoHeightNode : Node
+        {
+            public override void SetPosition(Rect position)
+            {
+                base.SetPosition(position);
+                style.height = StyleKeyword.Auto;
+                style.width = StyleKeyword.Auto;
+            }
+        }
 
+        static string Summarize(object value)
+        {
+            if (value is SObject entity)
+                return $"GID {entity.gid}  ·  Actor {entity.ActorId}\n{entity._components?.Count ?? 0} 个组件";
+            if (value is DataManager data)
+                return $"{data._dataMap?.Count ?? 0} 项数据";
+            return value.GetType().Name;
+        }
+
+        private void BuildDetails(VisualElement inspector, object userData, Action<Action<bool>> bindSection)
+        {
             try
             {
                 // 新增：在添加组件折叠面板之前，插入一行显示 userData.ToString() 的文本
                 try
                 {
                     var toStringRow = new VisualElement();
-                    toStringRow.style.backgroundColor = new StyleColor(new Color(0.12f, 0.12f, 0.12f, 1f));
                     toStringRow.style.flexDirection = FlexDirection.Row;
                     toStringRow.style.alignItems = Align.Center;
                     toStringRow.style.marginLeft = 6;
@@ -544,7 +513,7 @@ namespace Shit.Editor
                         toStringLabel.style.flexGrow = 1;
                         toStringRow.Add(toStringLabel);
 
-                        node.mainContainer.Add(toStringRow);
+                        inspector.Add(toStringRow);
                     }
                     else
                     {
@@ -553,7 +522,7 @@ namespace Shit.Editor
                         toStringLabel.style.flexGrow = 1;
                         toStringRow.Add(toStringLabel);
 
-                        node.mainContainer.Add(toStringRow);
+                        inspector.Add(toStringRow);
                     }
                 }
                 catch
@@ -561,8 +530,18 @@ namespace Shit.Editor
                     // 忽略 UI 构建异常，避免影响节点创建
                 }
 
-                var compFoldout = new Foldout { text = "Components", value = false };
-                node.mainContainer.Add(compFoldout);
+                var compFoldout = new Foldout { text = "组件 / 数据", value = true };
+                ApplyRegionBorder(compFoldout, width: 3);
+                var componentHeader = compFoldout.Q<Toggle>() ?? (VisualElement)compFoldout;
+                ClearHighlightMargins(componentHeader);
+                componentHeader.style.alignSelf = Align.Stretch;
+                var sectionRow = new VisualElement();
+                var sectionParent = componentHeader.hierarchy.parent;
+                sectionParent.hierarchy.Insert(sectionParent.hierarchy.IndexOf(componentHeader), sectionRow);
+                sectionRow.Add(componentHeader);
+                var highlightComponents = CreateAccessHighlight(sectionRow);
+                bindSection(highlightComponents);
+                inspector.Add(compFoldout);
 
                 IDictionary entries = null;
                 if (userData is SObject s)
@@ -576,99 +555,113 @@ namespace Shit.Editor
                 }
                 else
                 {
+                    var displayed = new HashSet<object>(NodeIdentity.Instance);
                     foreach (DictionaryEntry e in entries)
                     {
-                        var compType = e.Key as Type;
                         var compInstance = e.Value;
+                        if (compInstance == null || !displayed.Add(compInstance)) continue;
+                        var compType = compInstance.GetType();
 
                         var singleCompFold = new Foldout { text = compType.Name, value = false };
+                        ApplyRegionBorder(singleCompFold, width: 2);
+                        var classHeader = singleCompFold.Q<Toggle>();
+                        Action<bool> highlightClass = null;
+                        if (classHeader != null)
+                        {
+                            VisualElement highlightRegion = classHeader;
+                            if (compInstance is SComponent component)
+                            {
+                                var headerParent = classHeader.hierarchy.parent;
+                                int headerIndex = headerParent.hierarchy.IndexOf(classHeader);
+                                var headerRow = new VisualElement
+                                {
+                                    style = { flexDirection = FlexDirection.Row, alignItems = Align.Center }
+                                };
+                                var enabled = new Toggle { tooltip = "启用组件" };
+                                void RefreshEnabled() => WorldGraphAccessTrace.RunWithoutTracing(() =>
+                                {
+                                    bool available = !component.Disposed;
+                                    enabled.SetEnabled(available);
+                                    enabled.SetValueWithoutNotify(available && component.Enable);
+                                });
+                                enabled.RegisterValueChangedCallback(evt =>
+                                {
+                                    WorldGraphAccessTrace.RunWithoutTracing(() =>
+                                    {
+                                        if (!component.Disposed) component.Enable = evt.newValue;
+                                    });
+                                    RefreshEnabled();
+                                });
+                                RefreshEnabled();
+                                enabled.schedule.Execute(RefreshEnabled).Every(250);
+                                headerParent.hierarchy.Insert(headerIndex, headerRow);
+                                headerRow.Add(enabled);
+                                var nameRegion = new VisualElement
+                                {
+                                    style = { flexGrow = 1, flexBasis = 0, minWidth = 0, alignSelf = Align.Stretch }
+                                };
+                                headerRow.Add(nameRegion);
+                                classHeader.style.flexGrow = 1;
+                                nameRegion.Add(classHeader);
+                                highlightRegion = nameRegion;
+                            }
+                            ClearHighlightMargins(classHeader);
+                            var highlightName = CreateAccessHighlight(highlightRegion);
+                            highlightClass = write =>
+                            {
+                                highlightName(write);
+                                highlightComponents?.Invoke(write);
+                            };
+                            WatchHighlight(highlightRegion, () => GetLatestAccess(compInstance), highlightClass);
+                        }
                         singleCompFold.style.marginLeft = 4;
                         singleCompFold.style.marginTop = 2;
 
-                        bool hasField = false;
-                        try
+                        for (var declaringType = compType; declaringType != null && declaringType != typeof(object);
+                            declaringType = declaringType.BaseType)
                         {
-                            // 包含 NonPublic，以便我们能检测带 ShowInInspector 的私有字段/属性
-                            var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                            var fields = compType.GetFields(flags);
-                            foreach (var f in fields)
+                            if (declaringType == compType)
                             {
-                                // 只显示公开字段或打了 ShowInInspector 的私有/非公开字段
-                                if ((!f.IsPublic && f.GetCustomAttribute<ShowInInspector>() == null) || f.GetCustomAttribute<HideInInspector>() != null) continue;
-
-                                object val = null;
-                                try { val = f.GetValue(compInstance); } catch { val = "<get error>"; }
-
-                                // 行容器：字段名 + 值控件（尽量不要纯文本）
-                                var row = new VisualElement();
-                                row.style.flexDirection = FlexDirection.Row;
-                                row.style.alignItems = Align.Center;
-                                row.style.marginLeft = 6;
-                                row.style.marginTop = 2;
-
-                                var nameLabel = new Label(f.Name) { style = { minWidth = 80 } };
-                                nameLabel.style.unityTextAlign = TextAnchor.MiddleLeft;
-                                row.Add(nameLabel);
-
-                                var valElem = CreateValueElement(val, f.FieldType, 0);
-                                row.Add(valElem);
-
-                                singleCompFold.Add(row);
-                                hasField = true;
+                                if (!AddTypeMembers(singleCompFold, compInstance, declaringType, highlightClass))
+                                    singleCompFold.Add(new Label("当前类无可显示成员"));
                             }
-
-                            var props = compType.GetProperties(flags).Where(p => p.GetIndexParameters().Length == 0);
-                            foreach (var p in props)
+                            else
                             {
-                                // 只显示可公开读取的属性，或带 ShowInInspector 的非公开属性
-
-                                var getMethod = p.GetGetMethod(true);
-                                bool isPublicGetter = getMethod != null && getMethod.IsPublic;
-                                if ((!isPublicGetter && p.GetCustomAttribute<ShowInInspector>() == null) || p.GetCustomAttribute<HideInInspector>() != null) continue;
-
-                                object val = null;
-                                try { val = p.GetValue(compInstance, null); } catch { val = "<get error>"; }
-
-                                var row = new VisualElement();
-                                row.style.flexDirection = FlexDirection.Row;
-                                row.style.alignItems = Align.Center;
-                                row.style.marginLeft = 6;
-                                row.style.marginTop = 2;
-
-                                var nameLabel = new Label(p.Name) { style = { minWidth = 80 } };
-                                nameLabel.style.unityTextAlign = TextAnchor.MiddleLeft;
-                                row.Add(nameLabel);
-
-                                var valElem = CreateValueElement(val, p.PropertyType, 0);
-                                row.Add(valElem);
-
-                                singleCompFold.Add(row);
-                                hasField = true;
+                                var baseFold = new Foldout { text = declaringType.Name, value = true };
+                                baseFold.style.marginLeft = 6;
+                                ApplyRegionBorder(baseFold, width: 2);
+                                if (AddTypeMembers(baseFold, compInstance, declaringType, highlightClass))
+                                    singleCompFold.Add(baseFold);
                             }
-                        }
-                        catch
-                        {
-                            // 忽略反射获取字段可能出现的异常，保证编辑器不崩溃
-                        }
-
-                        if (!hasField)
-                        {
-                            var noFields = new Label("无字段");
-                            noFields.style.unityTextAlign = TextAnchor.MiddleLeft;
-                            noFields.style.marginLeft = 6;
-                            singleCompFold.Add(noFields);
+                            if (declaringType == typeof(SObject)) break;
                         }
 
                         compFoldout.Add(singleCompFold);
                     }
+
+
                 }
 
                 // 预先声明 sysFoldout 但不要直接添加到 compFoldout —— 我们要把它作为与 Components 平级的元素
-                Foldout sysFoldout = new Foldout { text = "Systems", value = false };
-                node.mainContainer.Add(sysFoldout);
+                Foldout sysFoldout = new Foldout { text = "系统回调", value = false };
+                Color callbackBorder = EditorGUIUtility.isProSkin
+                    ? new Color32(151, 115, 171, 255)
+                    : new Color32(119, 79, 142, 255);
+                ApplyRegionBorder(sysFoldout, callbackBorder, width: 3);
+                sysFoldout.style.marginTop = 8;
+                sysFoldout.style.overflow = Overflow.Hidden;
+                var systemsHeader = sysFoldout.Q<Toggle>();
+                if (systemsHeader != null)
+                {
+                    ClearHighlightMargins(systemsHeader);
+                    systemsHeader.style.alignSelf = Align.Stretch;
+                }
+                inspector.Add(sysFoldout);
 
                 EcsSystemMethod sys = new();
-                sys.Get(userData as SObject);
+                var systemEntity = userData as SObject;
+                sys.Get(systemEntity);
+                var allCallbacks = new HashSet<RuntimeMethodHandle>();
 
                 var sysType = typeof(EcsSystemMethod);
                 var sysFields = sysType.GetFields(BindingFlags.Instance | BindingFlags.Public);
@@ -682,8 +675,17 @@ namespace Shit.Editor
                     {
                         int count = list.Count;
                         var fieldFold = new Foldout { text = $"{f.Name} (count={count})", value = false };
+                        ApplyRegionBorder(fieldFold, callbackBorder, width: 2);
                         fieldFold.style.marginLeft = 6;
                         fieldFold.style.marginTop = 2;
+                        if (systemEntity != null && count > 0)
+                        {
+                            var callbacks = list.OfType<EcsSystemMethod.temp>()
+                                .Where(item => item.Callback != null)
+                                .Select(item => item.Callback.MethodHandle).Distinct().ToArray();
+                            allCallbacks.UnionWith(callbacks);
+                            WatchSystemGroup(fieldFold, systemEntity, callbacks);
+                        }
 
                         if (count == 0)
                         {
@@ -711,11 +713,17 @@ namespace Shit.Editor
 
                                 var row = new VisualElement();
                                 row.style.flexDirection = FlexDirection.Row;
-                                row.style.alignItems = Align.Center;
+                                row.style.alignItems = Align.FlexStart;
                                 row.style.marginLeft = 6;
                                 row.style.marginTop = 2;
+                                ApplyRegionBorder(row, callbackBorder);
+                                if (t?.Callback != null && userData is SObject entity)
+                                {
+                                    var handle = t.Callback.MethodHandle;
+                                    WatchHighlight(row, () => WorldGraphAccessTrace.GetSystemCall(entity, handle));
+                                }
 
-                                var idxLabel = new Label($"[{idx}]") { style = { minWidth = 40 } };
+                                var idxLabel = new Label($"[{idx}]") { style = { width = 40, flexShrink = 0 } };
                                 idxLabel.style.unityTextAlign = TextAnchor.MiddleLeft;
                                 row.Add(idxLabel);
 
@@ -745,24 +753,38 @@ namespace Shit.Editor
                                 // 右侧内容容器：竖直排列 Method 与 Parameter（分别为只读 TextField）
                                 var contentContainer = new VisualElement();
                                 contentContainer.style.flexDirection = FlexDirection.Column;
-                                contentContainer.style.alignItems = Align.FlexStart;
+                                contentContainer.style.alignItems = Align.Stretch;
                                 contentContainer.style.flexGrow = 1;
+                                contentContainer.style.minWidth = 0;
 
-                                var methodField = new TextField();
+                                var methodField = new TextField { isReadOnly = true };
                                 try { methodField.SetValueWithoutNotify(methodStr); } catch { methodField.SetValueWithoutNotify("<toString error>"); }
                                 methodField.SetEnabled(true);
                                 methodField.style.flexGrow = 1;
-                                methodField.style.marginRight = 2;
                                 methodField.style.marginBottom = 2;
                                 contentContainer.Add(methodField);
 
-                                var paramField = new TextField();
+                                var paramField = new TextField { isReadOnly = true };
                                 try { paramField.SetValueWithoutNotify(paramStr); } catch { paramField.SetValueWithoutNotify(""); }
                                 paramField.SetEnabled(true);
                                 paramField.style.flexGrow = 1;
                                 contentContainer.Add(paramField);
 
                                 row.Add(contentContainer);
+                                if (t != null && systemEntity != null)
+                                {
+                                    TextField payload = null;
+                                    if (t.IsEvent)
+                                    {
+                                        payload = new TextField("事件 JSON") { value = "{}" };
+                                        contentContainer.Add(payload);
+                                    }
+                                    row.Add(new Button(() =>
+                                    {
+                                        try { t.Invoke(systemEntity, payload?.value); }
+                                        catch (Exception ex) { Debug.LogException(ex.InnerException ?? ex); }
+                                    }) { text = "执行一次" });
+                                }
 
                                 fieldFold.Add(row);
                                 idx++;
@@ -777,6 +799,7 @@ namespace Shit.Editor
                         if (fieldVal != null)
                         {
                             var simpleFold = new Foldout { text = $"{f.Name}", value = false };
+                            ApplyRegionBorder(simpleFold, callbackBorder, width: 2);
                             simpleFold.style.marginLeft = 6;
                             simpleFold.style.marginTop = 2;
 
@@ -791,23 +814,408 @@ namespace Shit.Editor
                     }
                 }
 
+                if (systemEntity != null && allCallbacks.Count > 0)
+                    WatchSystemGroup(sysFoldout, systemEntity, allCallbacks);
             }
             catch (Exception e)
             {
                 Debug.LogError(e);
             }
 
-            // 确保标题栏（顶部）与扩展区（底部）是横向排列并左右分布，以便端口在左右两侧显示
-            node.titleContainer.style.flexDirection = FlexDirection.Row;
-            node.titleContainer.style.justifyContent = Justify.SpaceBetween;
-            node.titleContainer.style.alignItems = Align.Center;
-            node.extensionContainer.style.flexDirection = FlexDirection.Row;
-            node.extensionContainer.style.justifyContent = Justify.Center;
-
-            return node;
         }
 
-        private VisualElement CreateValueElement(object value, Type valueType, int depth = 0)
+        void WatchSystemGroup(Foldout group, SObject entity, IEnumerable<RuntimeMethodHandle> callbacks)
+        {
+            var header = group.Q<Toggle>();
+            if (header == null) return;
+            WatchHighlight(header, () =>
+            {
+                var latest = default(WorldGraphAccessTrace.Access);
+                foreach (var callback in callbacks)
+                    latest = latest.Merge(WorldGraphAccessTrace.GetSystemCall(entity, callback));
+                return latest;
+            });
+        }
+
+        bool AddTypeMembers(Foldout group, object instance, Type declaringType, Action<bool> highlightClass)
+        {
+            bool hasMembers = AddDeclaredMembers(group, instance, declaringType, highlightClass);
+            if (declaringType != typeof(SObject)) return hasMembers;
+
+            group.text = "SObject / SComponent";
+            return AddDeclaredMembers(group, instance, typeof(SComponent), highlightClass) || hasMembers;
+        }
+
+        bool AddDeclaredMembers(VisualElement parent, object instance, Type declaringType, Action<bool> highlightClass)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public |
+                BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            bool hasMembers = false;
+
+            void AddValue(string name, Type type, Func<object> read, Action<object> write, bool trackAccess = false)
+            {
+                var readMember = read;
+                read = () => WorldGraphAccessTrace.ReadWithoutTracing(readMember);
+                object value;
+                try { value = read(); }
+                catch { value = "<读取失败>"; }
+
+                if (value is IEnumerable && !(value is string))
+                {
+                    var collection = CreateValueElement(value, type, memberName: name);
+                    collection.style.marginLeft = 6;
+                    collection.style.marginTop = 2;
+                    parent.Add(collection);
+                    ApplyRegionBorder(collection);
+                    if (trackAccess) WatchAccess(collection, instance, declaringType, name,
+                        CreateAccessHighlight(collection), highlightClass);
+                    hasMembers = true;
+                    return;
+                }
+
+                var row = new VisualElement();
+                row.style.flexDirection = FlexDirection.Row;
+                row.style.alignItems = Align.Center;
+                row.style.marginLeft = 6;
+                row.style.marginTop = 2;
+                ApplyRegionBorder(row);
+                var nameLabel = new Label(name) { style = { minWidth = 80 } };
+                row.Add(nameLabel);
+                var editor = CreateMemberEditor(row, type, value, read, write, out var highlight,
+                    nameRegion: nameLabel);
+                row.Add(editor ?? CreateValueElement(value, type));
+                if (trackAccess) WatchAccess(row, instance, declaringType, name, highlight, highlightClass);
+                parent.Add(row);
+                hasMembers = true;
+            }
+
+            foreach (var field in declaringType.GetFields(flags))
+            {
+                if (field.IsDefined(typeof(HideInInspector), false) ||
+                    (!field.IsPublic && !field.IsDefined(typeof(ShowInInspector), false))) continue;
+                Action<object> write = field.IsInitOnly || instance.GetType().IsValueType
+                    ? null : value => field.SetValue(instance, value);
+                AddValue(field.Name, field.FieldType, () => field.GetValue(instance), write);
+            }
+
+            foreach (var property in declaringType.GetProperties(flags))
+            {
+                if (declaringType == typeof(SComponent) && property.Name == nameof(SComponent.Enable)) continue;
+                var getter = property.GetGetMethod(true);
+                if (getter == null || getter.GetBaseDefinition().DeclaringType != getter.DeclaringType ||
+                    property.GetIndexParameters().Length != 0 ||
+                    Attribute.IsDefined(property, typeof(HideInInspector), true) ||
+                    (!getter.IsPublic && !property.IsDefined(typeof(ShowInInspector), false))) continue;
+                var setter = property.GetSetMethod(true);
+                bool writable = setter != null && (setter.IsPublic || property.IsDefined(typeof(ShowInInspector), false))
+                    && !instance.GetType().IsValueType
+                    && !setter.ReturnParameter.GetRequiredCustomModifiers().Any(type =>
+                        type.FullName == "System.Runtime.CompilerServices.IsExternalInit");
+                Action<object> write = writable ? value => property.SetValue(instance, value) : null;
+                AddValue(property.Name, property.PropertyType, () => property.GetValue(instance), write, true);
+            }
+
+            return hasMembers;
+        }
+
+        void WatchAccess(VisualElement row, object instance, Type declaringType, string name,
+            Action<bool> highlight, Action<bool> highlightClass)
+        {
+            WatchHighlight(row, () =>
+                WorldGraphAccessTrace.TryGet(instance, declaringType, name, out var access) ? access : default, write =>
+                {
+                    highlight(write);
+                    highlightClass?.Invoke(write);
+                });
+        }
+
+        static WorldGraphAccessTrace.Access GetLatestAccess(object instance) =>
+            WorldGraphAccessTrace.TryGetLatest(instance, out var access) ? access : default;
+
+        void WatchHighlight(VisualElement element, Func<WorldGraphAccessTrace.Access> read, Action<bool> highlight = null, bool checkVisibility = true)
+        {
+            var lastSeen = read();
+            highlight ??= CreateAccessHighlight(element);
+            element.schedule.Execute(() =>
+            {
+                var access = read();
+                bool readChanged = access.ReadSequence > lastSeen.ReadSequence;
+                bool writeChanged = access.WriteSequence > lastSeen.WriteSequence;
+                if (!readChanged && !writeChanged) return;
+                lastSeen = lastSeen.Merge(access);
+                if (checkVisibility && !element.worldBound.Overlaps(worldBound)) return;
+                if (readChanged) highlight(false);
+                if (writeChanged) highlight(true);
+            }).Every(50);
+        }
+
+        static void ApplyRegionBorder(VisualElement region, Color? color = null, float width = 1)
+        {
+            Color blue = color ?? (EditorGUIUtility.isProSkin ? new Color32(79, 124, 178, 255) : new Color32(56, 105, 157, 255));
+            region.style.borderTopColor = blue;
+            region.style.borderRightColor = blue;
+            region.style.borderBottomColor = blue;
+            region.style.borderLeftColor = blue;
+            region.style.borderTopWidth = width;
+            region.style.borderRightWidth = width;
+            region.style.borderBottomWidth = width;
+            region.style.borderLeftWidth = width;
+            var content = region is Foldout foldout ? foldout.contentContainer : region;
+            float spacing = width + 1;
+            content.style.paddingLeft = spacing;
+            content.style.paddingRight = spacing;
+            content.style.paddingTop = spacing;
+            content.style.paddingBottom = spacing;
+            region.style.borderTopLeftRadius = 3;
+            region.style.borderTopRightRadius = 3;
+            region.style.borderBottomLeftRadius = 3;
+            region.style.borderBottomRightRadius = 3;
+        }
+
+        static void ClearHighlightMargins(VisualElement element)
+        {
+            element.style.marginLeft = 0;
+            element.style.marginRight = 0;
+            element.style.marginTop = 0;
+            element.style.marginBottom = 0;
+        }
+
+        static Action<bool> CreateAccessHighlight(VisualElement row)
+        {
+            double lastRead = double.NegativeInfinity;
+            double lastWrite = double.NegativeInfinity;
+            float readOpacity = 0;
+            float writeOpacity = 0;
+            VisualElement tint = null;
+            IVisualElementScheduledItem fade = null;
+            void DrawTint(MeshGenerationContext context)
+            {
+                var rect = tint.contentRect;
+                if (rect.width <= 0 || rect.height <= 0 || (readOpacity <= 0 && writeOpacity <= 0)) return;
+                Color32 read = new Color(0, 1, 0, readOpacity);
+                Color32 write = new Color(1, 0, 0, writeOpacity);
+                var upper = readOpacity > 0 ? read : write;
+                var lower = writeOpacity > 0 ? write : read;
+
+                // Build both faces directly: path tessellation can discard long, thin triangles on wide headers.
+                var mesh = context.Allocate(6, 6);
+                void AddVertex(float x, float y, Color32 color) => mesh.SetNextVertex(new UnityEngine.UIElements.Vertex
+                {
+                    position = new Vector3(x, y, UnityEngine.UIElements.Vertex.nearZ),
+                    tint = color
+                });
+                AddVertex(rect.xMin, rect.yMin, upper);
+                AddVertex(rect.xMax, rect.yMin, upper);
+                AddVertex(rect.xMin, rect.yMax, upper);
+                AddVertex(rect.xMax, rect.yMin, lower);
+                AddVertex(rect.xMax, rect.yMax, lower);
+                AddVertex(rect.xMin, rect.yMax, lower);
+                for (ushort i = 0; i < 6; i++) mesh.SetNextIndex(i);
+            }
+
+            void UpdateHighlight()
+            {
+                double now = EditorApplication.timeSinceStartup;
+                readOpacity = 0.32f * Mathf.Clamp01(1f - (float)(now - lastRead) / 0.9f);
+                writeOpacity = 0.32f * Mathf.Clamp01(1f - (float)(now - lastWrite) / 0.9f);
+                bool active = readOpacity > 0 || writeOpacity > 0;
+                tint.style.display = active ? DisplayStyle.Flex : DisplayStyle.None;
+                if (active) tint.MarkDirtyRepaint();
+                else fade?.Pause();
+            }
+            return write =>
+            {
+                if (tint == null)
+                {
+                    tint = new VisualElement { pickingMode = PickingMode.Ignore };
+                    tint.style.position = Position.Absolute;
+                    tint.style.top = 0;
+                    tint.style.right = 0;
+                    tint.style.bottom = 0;
+                    tint.style.left = 0;
+                    tint.generateVisualContent += DrawTint;
+                    row.hierarchy.Add(tint);
+                }
+                if (write)
+                {
+                    lastWrite = EditorApplication.timeSinceStartup;
+                }
+                else
+                {
+                    lastRead = EditorApplication.timeSinceStartup;
+                }
+                if (fade == null) fade = row.schedule.Execute(UpdateHighlight).Every(50);
+                else fade.Resume();
+                UpdateHighlight();
+            };
+        }
+
+        VisualElement CreateMemberEditor(VisualElement row, Type type, object initialValue, Func<object> read, Action<object> write,
+            out Action<bool> highlight, string numericLabel = null, Label nameRegion = null)
+        {
+            var flash = CreateAccessHighlight(row);
+            highlight = flash;
+            VisualElement Bind<T>(BaseField<T> field, Func<object, T> display, Func<T, object> convert)
+            {
+                object previous = initialValue;
+                try { field.SetValueWithoutNotify(display(previous)); }
+                catch { return null; }
+                field.style.flexGrow = 1;
+                field.style.minWidth = 0;
+                field.SetEnabled(write != null);
+                if (write != null)
+                {
+                    string editHint = field.tooltip;
+                    field.RegisterValueChangedCallback(evt =>
+                    {
+                        try
+                        {
+                            WorldGraphAccessTrace.RunWithoutTracing(() => write(convert(evt.newValue)));
+                            previous = read();
+                            field.SetValueWithoutNotify(display(previous));
+                            field.tooltip = editHint;
+                        }
+                        catch (Exception e)
+                        {
+                            field.SetValueWithoutNotify(display(previous));
+                            field.tooltip = (e.InnerException ?? e).Message;
+                            Debug.LogWarning($"节点字段写入失败: {field.tooltip}");
+                        }
+                    });
+                }
+
+                row.schedule.Execute(() =>
+                {
+                    if (!row.worldBound.Overlaps(worldBound)) return;
+                    for (var parent = row.parent; parent != null; parent = parent.parent)
+                        if (parent is Foldout foldout && !foldout.value) return;
+                    var focused = row.panel?.focusController.focusedElement as VisualElement;
+                    if (focused != null && (focused == field || field.Contains(focused))) return;
+                    try
+                    {
+                        object current = read();
+                        if (Equals(previous, current)) return;
+                        field.SetValueWithoutNotify(display(current));
+                        previous = current;
+                    }
+                    catch { }
+                }).Every(250);
+                return field;
+            }
+
+            if (type == typeof(string)) return Bind(new TextField { isDelayed = true }, v => (string)v ?? "", v => v);
+            if (type == typeof(bool)) return Bind(new Toggle(), v => (bool)v, v => v);
+            if (type == typeof(Vector2)) return Bind(new Vector2Field(), v => (Vector2)v, v => v);
+            if (type == typeof(Vector3)) return Bind(new Vector3Field(), v => (Vector3)v, v => v);
+            if (type == typeof(Vector4)) return Bind(new Vector4Field(), v => (Vector4)v, v => v);
+            if (type == typeof(Vector2Int)) return Bind(new Vector2IntField(), v => (Vector2Int)v, v => v);
+            if (type == typeof(Vector3Int)) return Bind(new Vector3IntField(), v => (Vector3Int)v, v => v);
+            if (type == typeof(float2)) return Bind(new Vector2Field(), v => (Vector2)(float2)v, v => (float2)v);
+            if (type == typeof(float3)) return Bind(new Vector3Field(), v => (Vector3)(float3)v, v => (float3)v);
+            if (type == typeof(float4)) return Bind(new Vector4Field(), v => (Vector4)(float4)v, v => (float4)v);
+            if (type == typeof(quaternion))
+                return Bind(new Vector4Field(), v => (Vector4)((quaternion)v).value, v => new quaternion((float4)v));
+            if (type == typeof(Quaternion))
+                return Bind(new Vector4Field(), v =>
+                {
+                    var q = (Quaternion)v;
+                    return new Vector4(q.x, q.y, q.z, q.w);
+                }, v => new Quaternion(v.x, v.y, v.z, v.w));
+            if (type == typeof(half)) return Bind(new FloatField(numericLabel), v => (float)(half)v, v => (half)v);
+            if (type == typeof(Rect)) return Bind(new RectField(), v => (Rect)v, v => v);
+            if (type == typeof(RectInt)) return Bind(new RectIntField(), v => (RectInt)v, v => v);
+            if (type == typeof(Bounds)) return Bind(new BoundsField(), v => (Bounds)v, v => v);
+            if (type == typeof(BoundsInt)) return Bind(new BoundsIntField(), v => (BoundsInt)v, v => v);
+            if (type == typeof(Color)) return Bind(new UnityEditor.UIElements.ColorField(), v => (Color)v, v => v);
+            if (type == typeof(Color32)) return Bind(new UnityEditor.UIElements.ColorField(), v => (Color)(Color32)v, v => (Color32)v);
+            if (type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) ||
+                type == typeof(ushort) || type == typeof(int))
+                return Bind(new IntegerField(numericLabel), Convert.ToInt32,
+                    v => Convert.ChangeType(v, type));
+            if (type == typeof(uint) || type == typeof(long))
+                return Bind(new LongField(numericLabel), Convert.ToInt64,
+                    v => Convert.ChangeType(v, type));
+            if (type == typeof(float)) return Bind(new FloatField(numericLabel), v => (float)v, v => v);
+            if (type == typeof(double)) return Bind(new DoubleField(numericLabel), v => (double)v, v => v);
+            if (type.IsEnum && initialValue is Enum selected) return Bind(new EnumField(selected), v => (Enum)v, v => v);
+            if (typeof(UnityEngine.Object).IsAssignableFrom(type))
+                return Bind(new UnityEditor.UIElements.ObjectField { objectType = type }, v => (UnityEngine.Object)v, v => v);
+            if (type.IsPrimitive || type == typeof(decimal))
+                return Bind(new TextField { isDelayed = true },
+                    v => Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture),
+                    v => Convert.ChangeType(v, type, System.Globalization.CultureInfo.InvariantCulture));
+            if (type.IsValueType && initialValue != null && !type.IsEnum)
+            {
+                var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public)
+                    .Where(member => !member.IsDefined(typeof(HideInInspector), false)).ToArray();
+                if (fields.Length == 0) return null;
+                float labelWidth = Mathf.Clamp(fields.Max(member => member.Name.Length) * 7 + 12, 32, 120);
+                var container = new VisualElement { style = { flexGrow = 1, minWidth = 0 } };
+                bool vector = type.Namespace == typeof(int2).Namespace && fields.Length >= 2 && fields.Length <= 4 &&
+                    fields.All(f => f.Name.Length == 1 && "xyzw".Contains(f.Name));
+                if (vector)
+                {
+                    container.style.flexDirection = FlexDirection.Row;
+                    labelWidth = 14;
+                }
+                row.style.alignItems = Align.FlexStart;
+                if (nameRegion != null)
+                {
+                    ClearHighlightMargins(nameRegion);
+                    nameRegion.style.alignSelf = Align.Stretch;
+                    nameRegion.style.unityTextAlign = TextAnchor.UpperLeft;
+                    highlight = CreateAccessHighlight(nameRegion);
+                }
+                foreach (var member in fields)
+                {
+                    var childRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.FlexStart } };
+                    if (vector)
+                    {
+                        childRow.style.flexGrow = 1;
+                        childRow.style.flexBasis = 0;
+                        childRow.style.minWidth = 0;
+                    }
+                    else ApplyRegionBorder(childRow);
+                    var code = Type.GetTypeCode(member.FieldType);
+                    bool numeric = member.FieldType == typeof(half) || (!member.FieldType.IsEnum && code >= TypeCode.SByte &&
+                        code <= TypeCode.Double && code != TypeCode.UInt64);
+                    Action<object> writeMember = null;
+                    if (write != null && !member.IsInitOnly)
+                    {
+                        writeMember = value =>
+                        {
+                            object updated = System.Runtime.CompilerServices.RuntimeHelpers.GetObjectValue(read());
+                            member.SetValue(updated, value);
+                            write(updated);
+                        };
+                    }
+                    object memberValue = member.GetValue(initialValue);
+                    var label = new Label(member.Name) { tooltip = member.Name };
+                    var editor = CreateMemberEditor(childRow, member.FieldType, memberValue,
+                        () => member.GetValue(read()), writeMember, out _, numeric ? member.Name : null, label);
+                    if (numeric && editor != null && editor.Q<Label>() is Label nativeLabel)
+                    {
+                        nativeLabel.style.width = labelWidth;
+                        nativeLabel.style.minWidth = labelWidth;
+                        nativeLabel.style.flexShrink = 0;
+                    }
+                    else
+                    {
+                        label.style.width = labelWidth;
+                        label.style.flexShrink = 0;
+                        label.style.overflow = Overflow.Hidden;
+                        label.style.textOverflow = TextOverflow.Ellipsis;
+                        childRow.Add(label);
+                    }
+                    childRow.Add(editor ?? CreateValueElement(memberValue, member.FieldType));
+                    container.Add(childRow);
+                }
+                return container;
+            }
+            return null;
+        }
+
+        private VisualElement CreateValueElement(object value, Type valueType, int depth = 0, string memberName = null)
         {
             // 返回一个非纯文本的 VisualElement，用合适的 UI 控件来展示常见类型（只读）
             try
@@ -939,7 +1347,8 @@ namespace Shit.Editor
                     }
 
                     var fold = new Foldout();
-                    fold.text = $"{value.GetType().Name} (count={list.Count})";
+                    string collectionLabel = $"{value.GetType().Name} ({list.Count})";
+                    fold.text = memberName == null ? collectionLabel : $"{memberName}   ·   {collectionLabel}";
                     fold.value = false;
 
                     // 使用 ScrollView 承载元素列表，避免占用过多空间
@@ -1009,21 +1418,11 @@ namespace Shit.Editor
                 return lbl;
             }
         }
-        private void RegisterNodeClick(Node node, object obj)
-        {
-            node.RegisterCallback<MouseDownEvent>(evt =>
-            {
-                if (evt.button == 0)
-                {
-                    _owner.OnNodeSelected(obj);
-                    // 不再 StopPropagation，以免阻断 GraphView 的拖拽/选择等交互处理
-                }
-            });
-        }
 
         public void Dispose()
         {
-            
+            _reflow?.Pause();
+            _reflow = null;
         }
     }
     internal class EcsSystemMethod
@@ -1037,8 +1436,30 @@ namespace Shit.Editor
         public List<temp> EventWatcher = new();
         public class temp
         {
+            public MethodInfo Callback;
             public string Method;
             public string Parameter;
+            public Delegate Action;
+            public bool IsEvent;
+
+            public void Invoke(SObject entity, string payload)
+            {
+                var types = Action.GetType().GetGenericArguments();
+                var args = new object[types.Length];
+                WorldGraphAccessTrace.RunWithoutTracing(() =>
+                {
+                    if (entity.Disposed) throw new InvalidOperationException("节点已销毁");
+                    for (int i = 0; i < types.Length; i++)
+                    {
+                        if (IsEvent && i == 0)
+                            args[i] = Newtonsoft.Json.JsonConvert.DeserializeObject(payload, types[i]);
+                        else if (entity.TryGetComponent(types[i], out var component) && !component.Disposed)
+                            args[i] = component;
+                        else throw new InvalidOperationException($"缺少组件 {types[i].Name}");
+                    }
+                });
+                Action.DynamicInvoke(args);
+            }
         }
 
         public void Get(SObject obj)
@@ -1050,27 +1471,29 @@ namespace Shit.Editor
             addView(obj._Other.FindAll(t => t.type == SystemType.AnyChange), AnyChange);
             addView(obj._Other.FindAll(t => t.type == SystemType.Update), Update);
             addView(obj._Other.FindAll(t => t.type == SystemType.KvWatcher), KVWatcher);
-            addView(obj._EventWatcher, EventWatcher);
+            foreach (var handler in obj._EventWatcher)
+                if (handler.GetActions() is IList callbacks)
+                    foreach (Delegate callback in callbacks)
+                        addToList(EventWatcher, callback, true);
         }
         void addView(List<ComponentFilter> ds, List<temp> ret)
         {
+            var seen = new HashSet<Delegate>();
             foreach (var d in ds)
-                foreach (var d2 in (IList)d.system.GetActions())
-                    addToList(ret, ((Delegate)d2).Method);
-        }
-        void addView(HashSet<__SystemHandle> ds, List<temp> ret)
-        {
-            foreach (var d in ds)
-                foreach (var d2 in (IList)d.GetActions())
-                    addToList(ret, ((Delegate)d2).Method);
+                if (!d.Disposed && d.system.GetActions() is IList callbacks)
+                    foreach (Delegate callback in callbacks)
+                        if (seen.Add(callback)) addToList(ret, callback);
         }
 
-        void addToList(List<temp> ret, MethodInfo d)
+        void addToList(List<temp> ret, Delegate callback, bool isEvent = false)
         {
             temp s = new();
-            var method = d;
+            s.Action = callback;
+            s.IsEvent = isEvent;
+            var method = s.Callback = callback.Method;
 
-            s.Method = $"{d.ReflectedType.Assembly.GetName().Name}:{method.ReflectedType.Name}:{method.Name}";
+            var owner = method.DeclaringType;
+            s.Method = $"{owner.Assembly.GetName().Name} · {GetTypeName(owner)}.{method.Name}";
             s.Parameter = GetTypeName(method.GetParameters());
 
             ret.Add(s);
@@ -1092,7 +1515,8 @@ namespace Shit.Editor
             string name;
             if (type.IsGenericType)
             {
-                name = type.Name[..^2];
+                string fullName = type.GetGenericTypeDefinition().FullName ?? type.Name;
+                name = string.Join(".", fullName.Split('+').Select(part => part.Split('`')[0]));
                 name += "<";
                 foreach (var item2 in type.GetGenericArguments())
                     name += $"{GetTypeName(item2)},";
@@ -1100,7 +1524,7 @@ namespace Shit.Editor
                 name += ">";
             }
             else
-                name = type.Name;
+                name = (type.FullName ?? type.Name).Replace('+', '.');
             return name;
         }
     }

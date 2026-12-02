@@ -8,7 +8,6 @@ using Unity.Mathematics;
 
 public class MoveToByUTCComponent : SComponent
 {
-
     STask<bool> _task;
     float3 _start;
     float3 _end;
@@ -24,7 +23,6 @@ public class MoveToByUTCComponent : SComponent
         {
             if (value.Equals(_r)) return;
             _r = value;
-            this.SetChangeFlag();
         }
     }
 

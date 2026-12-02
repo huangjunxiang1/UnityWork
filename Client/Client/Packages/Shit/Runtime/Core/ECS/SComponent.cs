@@ -60,7 +60,7 @@ namespace Core
         }
         public virtual void SetChangeFlag()
         {
-            if (this.Disposed || !_enable || !this.Entity._Initialized) return;
+            if (this.Disposed || !_enable || this.Entity?._Initialized != true) return;
             Game.System.Change(this, false);
         }
         public virtual void Dispose()

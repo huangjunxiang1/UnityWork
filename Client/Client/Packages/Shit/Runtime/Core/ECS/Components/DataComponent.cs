@@ -8,15 +8,6 @@ namespace Core
 {
     public class DataComponent<T> : SComponent
     {
-        T _value;
-        public T Value
-        {
-            get => _value;
-            set
-            {
-                _value = value;
-                this.SetChangeFlag();
-            }
-        }
+        public T Value { get; set; }
     }
 }

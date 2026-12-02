@@ -1,0 +1,22 @@
+{
+    "name": "Unity.Shit.Editor.CodeGen",
+    "rootNamespace": "",
+    "references": [
+        "Shit.Runtime",
+        "Shit.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "Mono.Cecil.dll",
+        "Mono.Cecil.Rocks.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

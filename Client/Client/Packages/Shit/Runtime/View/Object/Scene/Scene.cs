@@ -14,7 +14,9 @@ public class Scene : STree
 
     internal object[] _paramObjects;
 
+    [SkipSetChangeFlag]
     public GameObject root { get; private set; }
+    [SkipSetChangeFlag]
     public SLoader Loader { get; private set; }
     public DataManager Data { get; } = new();
 

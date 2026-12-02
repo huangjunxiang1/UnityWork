@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 #if FairyGUI
 using FairyGUI;
 using Unity.Mathematics;
+using UnityEngine;
 
 public enum AdaptStyle
 {
@@ -36,7 +37,7 @@ public abstract class FUI : FUIBase
         set
         {
             base.isShow = value;
-            if (this._ui != null)
+            if (this._ui?.displayObject != null && !this._ui.displayObject.isDisposed)
                 this._ui.visible = value;
         }
     }

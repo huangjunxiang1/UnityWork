@@ -11,6 +11,7 @@ public abstract class UIBase : STree
 {
     internal object[] _paramObjects;
 
+    [SkipSetChangeFlag]
     public UIConfig uiConfig { get; private set; }
     public abstract string url { get; }
 
@@ -30,6 +31,7 @@ public abstract class UIBase : STree
     /// <summary>
     /// 加载中异步
     /// </summary>
+    [SkipSetChangeFlag]
     public STask onCompleted { get; private set; }
 
     public virtual STask LoadConfig(UIConfig config, STask completed)
@@ -203,14 +205,12 @@ public abstract class UIBase : STree
     protected virtual void OnShow() { }//UI每次重显示调用 包括第一次打开
     protected virtual void OnHide() { }//UI每次隐藏时调用 
 
-    protected virtual void OnView() { }//UI刷新
-    protected abstract void Binding();//UI元件绑定
-
     /// <summary>
     /// 网络重连上则重新刷新UI
     /// </summary>
-    /// <param name="e"></param>
-    [Event(10)] void EC_NetworkReconnection(EC_NetworkReconnection e) => this.OnView();
+    [Event(0, EventType = typeof(EC_NetworkReconnection))]
+    protected virtual void OnView() { }//UI刷新
+    protected abstract void Binding();//UI元件绑定
 
     public sealed override void AcceptedEvent() { base.AcceptedEvent(); }
     public sealed override bool EventEnable { get => base.EventEnable && isShow; set => base.EventEnable = value; }

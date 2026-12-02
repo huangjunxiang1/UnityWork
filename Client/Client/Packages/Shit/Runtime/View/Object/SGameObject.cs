@@ -17,9 +17,14 @@ public class SGameObject : STree
         this.PlayingStep.Enable = false;
     }
 
+    [SkipSetChangeFlag]
     public KVComponent KV { get; private set; }
+    [SkipSetChangeFlag]
     public TransformComponent Transform { get; private set; }
+    [SkipSetChangeFlag]
     public GameObjectComponent GameObject { get; private set; }
+    [SkipSetChangeFlag]
     public PlayingComponent Playing { get; private set; }
+    [SkipSetChangeFlag]
     public PlayingStepComponent PlayingStep { get; private set; }
 }

@@ -18,6 +18,7 @@ public enum UIStatus
     OnTask,
     Success,
 }
+[SkipSetChangeFlag]
 public class UIManager : Core.STree
 {
     public UIManager() : base()

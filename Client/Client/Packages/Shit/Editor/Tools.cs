@@ -13,7 +13,6 @@ internal class Tools
     [MenuItem("Shit/生成SystemHandle")]
     static void genGroupsCode()
     {
-        const int count = 10;
         string path = Application.dataPath + "/../Packages/Shit/Runtime/Core/ECS/Handle/";
         foreach (var item in Directory.GetFiles(path, "*.cs"))
         {
@@ -29,7 +28,7 @@ internal class Tools
             for (int i = 0; i < begin; i++)
                 code.AppendLine(lines[i]);
 
-            for (int cnt = cntBegin; cnt < count; cnt++)
+            for (int cnt = cntBegin; cnt < SSystem.MaxSystemComponentCount; cnt++)
             {
                 for (int i = begin + 1; i < end; i++)
                 {

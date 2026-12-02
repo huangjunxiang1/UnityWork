@@ -1,7 +1,7 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEditorInternal;
 using UnityEngine;
 
@@ -17,26 +17,27 @@ public class ShitSettings : ScriptableObject
 {
     public string src;
     public float PathNodeDrawLineRadius = 0.5f;
+    public bool enableWorldGraphReport = true;
 
     static ShitSettings _inst;
     public static ShitSettings Inst => get();
-    internal SerializedObject target;
+    public const string SettingsPath = "ProjectSettings/" + nameof(ShitSettings) + ".asset";
 
-    
     static ShitSettings get()
     {
         if (!_inst)
         {
-            _inst = InternalEditorUtility.LoadSerializedFileAndForget("ProjectSettings/" + nameof(ShitSettings) + ".asset").FirstOrDefault() as ShitSettings;
+            _inst = InternalEditorUtility.LoadSerializedFileAndForget(SettingsPath).FirstOrDefault() as ShitSettings;
             if (!_inst)
             {
                 _inst = CreateInstance<ShitSettings>();
-                InternalEditorUtility.SaveToSerializedFileAndForget(new UnityEngine.Object[] { _inst }, "ProjectSettings/" + nameof(ShitSettings) + ".asset", true);
+                _inst.Save();
             }
-            _inst.target = new SerializedObject(_inst);
         }
         return _inst;
     }
+
+    internal void Save() => InternalEditorUtility.SaveToSerializedFileAndForget(new UnityEngine.Object[] { this }, SettingsPath, true);
 
 }
 class ShitProvider : SettingsProvider
@@ -47,12 +48,19 @@ class ShitProvider : SettingsProvider
     }
     public override void OnGUI(string searchContext)
     {
-        ShitSettings.Inst.src = EditorGUILayout.TextField(nameof(ShitSettings.Inst.src), ShitSettings.Inst.src);
-        ShitSettings.Inst.PathNodeDrawLineRadius = EditorGUILayout.FloatField(nameof(ShitSettings.Inst.PathNodeDrawLineRadius), ShitSettings.Inst.PathNodeDrawLineRadius);
+        var settings = ShitSettings.Inst;
+        EditorGUI.BeginChangeCheck();
+        settings.src = EditorGUILayout.TextField(nameof(settings.src), settings.src);
+        settings.PathNodeDrawLineRadius = EditorGUILayout.FloatField(nameof(settings.PathNodeDrawLineRadius), settings.PathNodeDrawLineRadius);
+        bool wasEnabled = settings.enableWorldGraphReport;
+        settings.enableWorldGraphReport = EditorGUILayout.Toggle(
+            new GUIContent("WorldGraph Report 插桩", "在编辑器中记录组件属性读写和系统回调。切换后会重新编译脚本。"),
+            wasEnabled);
         if (EditorGUI.EndChangeCheck())
         {
-            ShitSettings.Inst.target.ApplyModifiedProperties();
-            InternalEditorUtility.SaveToSerializedFileAndForget(new UnityEngine.Object[] { ShitSettings.Inst }, "ProjectSettings/" + nameof(ShitSettings) + ".asset", true);
+            settings.Save();
+            if (settings.enableWorldGraphReport != wasEnabled)
+                CompilationPipeline.RequestScriptCompilation(RequestScriptCompilationOptions.CleanBuildCache);
         }
     }
 

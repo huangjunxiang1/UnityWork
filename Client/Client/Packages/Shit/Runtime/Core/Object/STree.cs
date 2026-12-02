@@ -22,6 +22,7 @@ namespace Core
         /// <summary>
         /// 关键节点
         /// </summary>
+        [SkipSetChangeFlag]
         public bool isCrucialRoot { get; init; }
 
         public override void Dispose()

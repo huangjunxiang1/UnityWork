@@ -22,7 +22,6 @@ public class TransformComponent : SComponent
             value = math.clamp(value, _aabb.Min, _aabb.Max);
             if (math.all(_p == value)) return;
             _p = value;
-            this.SetChangeFlag();
         }
     }
     public float3 scale
@@ -32,7 +31,6 @@ public class TransformComponent : SComponent
         {
             if (math.all(_s == value)) return;
             _s = value;
-            this.SetChangeFlag();
         }
     }
     public quaternion rotation
@@ -42,7 +40,6 @@ public class TransformComponent : SComponent
         {
             if (math.all(_r.value == value.value)) return;
             _r = value;
-            this.SetChangeFlag();
         }
     }
     public float3 forward
@@ -58,7 +55,6 @@ public class TransformComponent : SComponent
             if (_aabb.Equals(value)) return;
             _aabb = value;
             _p = math.clamp(_p, _aabb.Min, _aabb.Max);
-            this.SetChangeFlag();
         }
     }
 

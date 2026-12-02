@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Threading.Tasks;
 using UnityEngine;
 
+[SkipSetChangeFlag]
 public sealed class World : STree
 {
     public World() : base()

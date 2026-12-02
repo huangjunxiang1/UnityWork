@@ -34,7 +34,6 @@ public class MoveToComponent : SComponent
             if (_paths == null || _paths.Count < 1) return;
             if (math.all(value == _paths[0])) return;
             _paths[0] = value;
-            this.SetChangeFlag();
         }
     }
     public quaternion rotation
@@ -44,7 +43,6 @@ public class MoveToComponent : SComponent
         {
             if (math.all(value.value == _r.value)) return;
             _r = value;
-            this.SetChangeFlag();
         }
     }
     public float3 forward

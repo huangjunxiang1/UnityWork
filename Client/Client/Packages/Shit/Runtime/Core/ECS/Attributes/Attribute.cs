@@ -5,6 +5,10 @@ using System.Text;
 using System.Threading.Tasks;
 
 public class SystemAttribute : SAttribute { }
+
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Property, Inherited = true)]
+public sealed class SkipSetChangeFlagAttribute : SAttribute { }
+
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
 public class InSystem : SystemAttribute { }
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = true)]

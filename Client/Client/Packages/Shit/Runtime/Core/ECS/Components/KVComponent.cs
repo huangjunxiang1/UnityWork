@@ -190,7 +190,7 @@ public class KVComponent : SComponent
         this.SetChangeFlag();
     }
 
-    long GetSomeoneValue(int id)
+    public long GetSomeoneValue(int id)
     {
         Values.TryGetValue(id, out var v);
         return v;

@@ -9,20 +9,24 @@ using UnityEngine;
 class PlayerComponent : SComponent
 {
     public WorldScene scene;
-    public int2 xy = int.MinValue;
-    public int2 center = int.MinValue;
+    public int2 xy { get; set; } = int.MinValue;
+    public int2 center { get; set; } = int.MinValue;
 
     PlayerControl ctr = new();
     PlayingComponent playing;
     MoveComponent move;
 
     [InSystem]
-    static void In(PlayerComponent player, PlayingComponent playing, MoveComponent move, GameObjectComponent gc)
+    static void In(PlayerComponent player, PlayingComponent playing, MoveComponent move)
     {
         player.ctr.PlayerMove.performed += player.input;
         player.ctr.PlayerMove.canceled += player.cancel;
         player.playing = playing;
         player.move = move;
+    }
+    [InSystem]
+    static void In(PlayerComponent player, GameObjectComponent gc)
+    {
         BaseCamera.SetCamera(new LockingCamera(Camera.main.GetComponent<CinemachineBrain>()));
         BaseCamera.Current.Init(gc.gameRoot);
     }
