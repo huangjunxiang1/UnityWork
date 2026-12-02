@@ -6,13 +6,14 @@ using Unity.CompilationPipeline.Common.ILPostProcessing;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
+using UnityTrace;
 
 namespace Shit.CodeGen
 {
     public sealed class ReportPostProcessor : ILPostProcessor
     {
-        const string TraceTypeName = nameof(Core) + "." + nameof(Core.WorldGraphAccessTrace);
-        const string TraceMethodName = nameof(Core.WorldGraphAccessTrace.Report);
+        const string TraceTypeName = nameof(UnityTrace) + "." + nameof(WorldGraphAccessTrace);
+        const string TraceMethodName = nameof(WorldGraphAccessTrace.Report);
 
         public override ILPostProcessor GetInstance() => this;
         public override bool WillProcess(ICompiledAssembly assembly) => ReadReportSetting(assembly);
@@ -120,7 +121,7 @@ namespace Shit.CodeGen
                     if (systemAttribute == null || !method.CustomAttributes.Any(attribute =>
                         ComponentWeaving.InheritsFrom(attribute.AttributeType, systemAttribute))) break;
                     var tracer = runtimeModule.GetType(TraceTypeName)?.Methods.SingleOrDefault(candidate =>
-                        candidate.Name == nameof(Core.WorldGraphAccessTrace.ReportSystemCall));
+                        candidate.Name == nameof(WorldGraphAccessTrace.ReportSystemCall));
                     if (tracer == null) break;
                     var il = method.Body.GetILProcessor();
                     var first = method.Body.Instructions[0];

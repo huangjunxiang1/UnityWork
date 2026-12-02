@@ -634,7 +634,6 @@ namespace Core
                 {
                     Loger.Error("Event Execute Error :" + ex.ToString());
                 }
-                e.target?.AcceptedEvent();
                 return task;
             }
             STask invoke(EvtData e, object data, EventHandler eh)
@@ -691,7 +690,6 @@ namespace Core
                 {
                     Loger.Error("Event Execute Error :" + ex.ToString());
                 }
-                e.target?.AcceptedEvent();
                 return task;
             }
         }

@@ -5,6 +5,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
 using Unity.CompilationPipeline.Common.ILPostProcessing;
+using UnityTrace;
 
 namespace Shit.CodeGen
 {
@@ -191,8 +192,8 @@ namespace Shit.CodeGen
             if ((instruction.OpCode == OpCodes.Call || instruction.OpCode == OpCodes.Callvirt) &&
                 instruction.Operand is MethodReference call && call.Name != ".ctor")
             {
-                if (call.Name == nameof(Core.WorldGraphAccessTrace.Report) &&
-                    call.DeclaringType.FullName == nameof(Core) + "." + nameof(Core.WorldGraphAccessTrace)) return false;
+                if (call.Name == nameof(WorldGraphAccessTrace.Report) &&
+                    call.DeclaringType.FullName == nameof(Core) + "." + nameof(WorldGraphAccessTrace)) return false;
                 return call.ReturnType.MetadataType == MetadataType.Void || instruction.Next?.OpCode == OpCodes.Pop;
             }
 

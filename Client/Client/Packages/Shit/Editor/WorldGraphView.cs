@@ -14,6 +14,7 @@ using UnityEngine.UIElements;
 using Unity.Mathematics;
 using Toolbar = UnityEditor.UIElements.Toolbar;
 using ToolbarButton = UnityEditor.UIElements.ToolbarButton;
+using UnityTrace;
 
 namespace Shit.Editor
 {

@@ -1,3 +1,4 @@
+using Core;
 using System;
 #if UNITY_EDITOR
 using System.Collections.Concurrent;
@@ -6,7 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 #endif
 
-namespace Core
+namespace UnityTrace
 {
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     public static class WorldGraphAccessTrace

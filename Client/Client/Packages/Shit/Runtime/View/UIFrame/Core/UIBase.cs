@@ -212,7 +212,6 @@ public abstract class UIBase : STree
     protected virtual void OnView() { }//UI刷新
     protected abstract void Binding();//UI元件绑定
 
-    public sealed override void AcceptedEvent() { base.AcceptedEvent(); }
     public sealed override bool EventEnable { get => base.EventEnable && isShow; set => base.EventEnable = value; }
     public sealed override bool TimerEnable { get => base.TimerEnable && isShow; set => base.TimerEnable = value; }
     public sealed override void AddChild(SObject child) => base.AddChild(child);

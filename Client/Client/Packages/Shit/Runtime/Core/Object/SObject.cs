@@ -201,7 +201,6 @@ namespace Core
         /// </summary>
         public Eventer onDispose => _onDispose ??= new Eventer(this);
 
-        public override void AcceptedEvent() { }
         public sealed override void SetChange() => base.SetChange();
         public sealed override void SetChangeFlag() => base.SetChangeFlag();
 

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Renci.SshNet;
 using Renci.SshNet.Common;
@@ -40,49 +40,49 @@ internal static class BundleUpload
         var pending = new List<FileEntry>();
         try
         {
-            yield return $"开始校验 {files.Count} 个文件，并发 {sessions.Length} 路";
-            await Task.Run(() =>
-            {
-                sessions[0] = connect();
-                foreach (var dir in files.Select(file => Parent(file.Name)).Distinct(StringComparer.Ordinal))
-                    sessions[0].EnsureDirectory(dir);
-            }).ConfigureAwait(false);
+            yield return $"开始按文件名比对 {files.Count} 个文件";
+            sessions[0] = await Task.Run(connect).ConfigureAwait(false);
             int scanned = 0;
             var progress = System.Diagnostics.Stopwatch.StartNew();
-            await foreach (var file in Process(files, sessions, connect, (remote, entry) =>
+            foreach (var group in files.GroupBy(file => Parent(file.Name), StringComparer.Ordinal))
             {
-                byte[] digest = remote.GetDigest(entry.Name, entry.Size);
-                if (digest == null) return;
-                // Keep the local file stable between the final comparison and removal.
-                using var stream = new FileStream(entry.LocalPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                if (stream.Length != entry.Size || !Digest(stream).SequenceEqual(digest)) return;
-                File.Delete(entry.LocalPath);
-                entry.Identical = true;
-            }).ConfigureAwait(false))
-            {
-                if (!file.Identical) pending.Add(file);
-                scanned++;
+                await Task.Run(() =>
+                {
+                    sessions[0].EnsureDirectory(group.Key);
+                    var entries = sessions[0].ListEntries(group.Key);
+                    foreach (var file in group)
+                    {
+                        bool exists = entries.TryGetValue(Path.GetFileName(file.Name), out bool isFile);
+                        if (exists && !isFile)
+                            throw new IOException($"远端同名条目不是普通文件: {file.Name}");
+                        if (exists && !file.IsVersion)
+                            File.Delete(file.LocalPath);
+                        else
+                            pending.Add(file);
+                        scanned++;
+                    }
+                }).ConfigureAwait(false);
                 if (progress.ElapsedMilliseconds >= 1000)
                 {
-                    yield return $"已校验 {scanned}/{files.Count}，已移除相同文件 {scanned - pending.Count}";
+                    yield return $"已比对 {scanned}/{files.Count}，已移除本地同名文件 {scanned - pending.Count}";
                     progress.Restart();
                 }
             }
 
             long total = pending.Sum(file => file.Size);
-            yield return $"校验完成：已移除相同文件 {files.Count - pending.Count}，待上传 {pending.Count} 个，共 {total:N0} 字节";
+            yield return $"文件名比对完成：已移除本地同名文件 {files.Count - pending.Count}，待上传 {pending.Count} 个，共 {total:N0} 字节";
             if (pending.Count == 0) yield break;
 
             int completed = 0;
             long bytes = 0;
             // A client may start loading as soon as it sees the new YooAsset version.
-            foreach (var phase in pending.GroupBy(file => file.Name.EndsWith(".version", StringComparison.OrdinalIgnoreCase))
+            foreach (var phase in pending.GroupBy(file => file.IsVersion)
                 .OrderBy(group => group.Key))
             {
                 await foreach (var file in Process(phase.ToList(), sessions, connect, (remote, entry) =>
                 {
                     using var input = File.OpenRead(entry.LocalPath);
-                    if (input.Length != entry.Size) throw new IOException("校验后本地文件大小发生变化");
+                    if (input.Length != entry.Size) throw new IOException("扫描后本地文件大小发生变化");
                     remote.Publish(entry.Name, input);
                 }).ConfigureAwait(false))
                 {
@@ -102,7 +102,7 @@ internal static class BundleUpload
         public string Name;
         public string LocalPath;
         public long Size;
-        public bool Identical;
+        public bool IsVersion => Name.EndsWith(".version", StringComparison.OrdinalIgnoreCase);
     }
 
     static List<FileEntry> CollectFiles(DirectoryInfo root)
@@ -163,15 +163,11 @@ internal static class BundleUpload
     }
 
     static string Parent(string name) => name.Substring(0, Math.Max(0, name.LastIndexOf('/')));
-    static byte[] Digest(Stream stream)
-    {
-        using var sha = SHA256.Create();
-        return sha.ComputeHash(stream);
-    }
 
     internal abstract class Remote : IDisposable
     {
-        public abstract byte[] GetDigest(string name, long localSize);
+        // Directory entry name -> whether it is a regular file that can match a local output.
+        public abstract Dictionary<string, bool> ListEntries(string directory);
         public abstract void EnsureDirectory(string directory);
         protected abstract void Write(string name, Stream input);
         protected abstract void Replace(string staged, string name);
@@ -215,7 +211,10 @@ internal static class BundleUpload
         readonly Uri root;
         readonly NetworkCredential credentials;
         readonly HashSet<Uri> directories = new HashSet<Uri>();
-        readonly Dictionary<string, HashSet<string>> listings = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        // FTP LIST has no standard wire format. Recognize Unix and Windows/IIS file types
+        // so that a directory or a symlink can never cause a local file to be removed.
+        static readonly Regex UnixEntry = new Regex(@"^(?<kind>[-dlbcps])[rwxstST-]{9}[+@.]?\s+\d+\s+.*?\s+\d+\s+\S+\s+\d+\s+(?:\d{1,2}:\d{2}(?::\d{2})?|\d{4}) (?<name>.+)$");
+        static readonly Regex WindowsEntry = new Regex(@"^\d{2}[-/]\d{2}[-/]\d{2,4}\s+\d{1,2}:\d{2}(?:\s*[AP]M)?\s+(?<kind><[^>]+>|\d+)\s+(?<name>.+)$", RegexOptions.IgnoreCase);
         public Ftp(Uri root, NetworkCredential credentials, int lanes)
         {
             this.root = root;
@@ -237,36 +236,26 @@ internal static class BundleUpload
         static bool Unavailable(WebException error) =>
             error.Response is FtpWebResponse response && response.StatusCode == FtpStatusCode.ActionNotTakenFileUnavailable;
 
-        public override byte[] GetDigest(string name, long localSize)
+        public override Dictionary<string, bool> ListEntries(string directory)
         {
-            // RETR also works on servers that do not implement SIZE or HASH.
-            FtpWebResponse response;
-            try { response = (FtpWebResponse)Request(Address(name), WebRequestMethods.Ftp.DownloadFile).GetResponse(); }
-            catch (WebException e) when (Unavailable(e))
+            var entries = new Dictionary<string, bool>(StringComparer.Ordinal);
+            var dir = Address(directory.Length == 0 ? "" : directory + "/");
+            using var response = Request(dir, WebRequestMethods.Ftp.ListDirectoryDetails).GetResponse();
+            using var reader = new StreamReader(response.GetResponseStream());
+            string line;
+            while ((line = reader.ReadLine()) != null)
             {
-                e.Response.Dispose();
-                // FTP uses 550 for both missing files and denied reads. Do not replace an unreadable file.
-                string parent = Parent(name);
-                if (!listings.TryGetValue(parent, out var names))
-                {
-                    var dir = Address(parent.Length == 0 ? "" : parent + "/");
-                    using var list = Request(dir, WebRequestMethods.Ftp.ListDirectory).GetResponse();
-                    using var reader = new StreamReader(list.GetResponseStream());
-                    names = new HashSet<string>(StringComparer.Ordinal);
-                    string line;
-                    while ((line = reader.ReadLine()) != null)
-                        names.Add(line.Substring(line.LastIndexOf('/') + 1));
-                    listings.Add(parent, names);
-                }
-                if (names.Contains(name.Substring(name.LastIndexOf('/') + 1))) throw;
-                return null;
+                if (line.Length == 0 || Regex.IsMatch(line, @"^total\s+\d+$")) continue;
+                var match = UnixEntry.Match(line);
+                if (!match.Success) match = WindowsEntry.Match(line);
+                if (!match.Success) throw new IOException($"无法识别 FTP 目录清单 {dir.AbsolutePath}: {line}");
+                string name = match.Groups["name"].Value;
+                char kind = match.Groups["kind"].Value[0];
+                int arrow = kind == 'l' ? name.IndexOf(" -> ", StringComparison.Ordinal) : -1;
+                if (arrow >= 0) name = name.Substring(0, arrow);
+                entries.Add(name, kind == '-' || char.IsDigit(kind));
             }
-            using (response)
-            {
-                if (response.ContentLength >= 0 && response.ContentLength != localSize) return null;
-                using var data = response.GetResponseStream();
-                return Digest(data);
-            }
+            return entries;
         }
         public override void EnsureDirectory(string directory)
         {
@@ -305,8 +294,7 @@ internal static class BundleUpload
             catch (WebException e) when (Unavailable(e) || (e.Response as FtpWebResponse)?.StatusCode == FtpStatusCode.ActionNotTakenFilenameNotAllowed)
             {
                 e.Response.Dispose();
-                // 550 can also mean a directory or denied access. Only move a readable file aside.
-                using (Request(Address(name), WebRequestMethods.Ftp.DownloadFile).GetResponse()) { }
+                if (!ListEntries(Parent(name)).TryGetValue(Path.GetFileName(name), out bool isFile) || !isFile) throw;
                 ReplaceWithBackup(staged, name, Rename);
             }
         }
@@ -342,16 +330,10 @@ internal static class BundleUpload
             catch { Dispose(); throw; }
         }
         string Address(string name) => root + "/" + name;
-        public override byte[] GetDigest(string name, long localSize)
+        public override Dictionary<string, bool> ListEntries(string directory)
         {
-            string path = Address(name);
-            Renci.SshNet.Sftp.SftpFileAttributes attrs;
-            try { attrs = client.GetAttributes(path); }
-            catch (SftpPathNotFoundException) { return null; }
-            if (!attrs.IsRegularFile) throw new IOException($"远端路径不是普通文件: {path}");
-            if (attrs.Size != localSize) return null;
-            using var data = client.OpenRead(path);
-            return Digest(data);
+            return client.ListDirectory(Address(directory)).ToDictionary(entry => entry.Name,
+                entry => entry.IsRegularFile, StringComparer.Ordinal);
         }
         public override void EnsureDirectory(string directory)
         {

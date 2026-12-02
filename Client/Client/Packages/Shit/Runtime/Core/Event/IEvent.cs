@@ -9,5 +9,4 @@ public interface IEvent : IDispose
     public long ActorId { get; init; }
     public long gid { get; }
     public bool EventEnable { get; set; }
-    void AcceptedEvent();
 }
