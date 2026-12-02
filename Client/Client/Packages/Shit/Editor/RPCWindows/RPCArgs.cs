@@ -64,14 +64,8 @@ internal static class RPCArgumentTypes
     {
         var args = Create(type);
         foreach (var field in Fields(type, checkpoint))
-        {
-            if (!data.TryGetValue(field.Name, out var value))
-            {
-                string legacy = checkpoint ? field.GetCustomAttribute<DataMemberAttribute>()?.Name : null;
-                if (legacy == null || !data.TryGetValue(legacy, out value)) continue;
-            }
-            field.SetValue(args, ConvertField(field, value));
-        }
+            if (data.TryGetValue(field.Name, out var value))
+                field.SetValue(args, ConvertField(field, value));
         return args;
     }
 

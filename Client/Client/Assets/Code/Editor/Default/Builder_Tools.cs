@@ -24,7 +24,7 @@ public class BuilderArgs : RPCArgs
     public string path = "";
     public int uploadConcurrency = 4;
 
-    [System.Runtime.Serialization.DataMember(Name = "Builder_Tools.CompilationCheckpoint")] internal string compilationCheckpoint;
+    [System.Runtime.Serialization.DataMember] internal string compilationCheckpoint;
 }
 
 [Serializable]
