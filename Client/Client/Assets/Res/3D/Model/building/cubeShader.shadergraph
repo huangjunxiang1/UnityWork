@@ -52,9 +52,6 @@
             "m_Id": "3663abf789174d9a8aa834a8043058dc"
         },
         {
-            "m_Id": "809243cd8ba4470ebc699152cf227cec"
-        },
-        {
             "m_Id": "64d296d0412b49fdaffee48f4f621db8"
         },
         {
@@ -498,8 +495,8 @@
     ],
     "m_VertexContext": {
         "m_Position": {
-            "x": 0.0,
-            "y": 0.0
+            "x": 0,
+            "y": 0
         },
         "m_Blocks": [
             {
@@ -515,8 +512,8 @@
     },
     "m_FragmentContext": {
         "m_Position": {
-            "x": 0.0,
-            "y": 200.0
+            "x": 0,
+            "y": 200
         },
         "m_Blocks": [
             {
@@ -524,9 +521,6 @@
             },
             {
                 "m_Id": "3663abf789174d9a8aa834a8043058dc"
-            },
-            {
-                "m_Id": "809243cd8ba4470ebc699152cf227cec"
             },
             {
                 "m_Id": "64d296d0412b49fdaffee48f4f621db8"
@@ -563,26 +557,6 @@
             "m_Id": "44e9852167a247858a87d2ee62242ec8"
         }
     ]
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.BuiltinData",
-    "m_ObjectId": "0045b434d0744473b68f582f7a7576db",
-    "m_Distortion": false,
-    "m_DistortionMode": 0,
-    "m_DistortionDepthTest": true,
-    "m_AddPrecomputedVelocity": false,
-    "m_TransparentWritesMotionVec": false,
-    "m_AlphaToMask": false,
-    "m_DepthOffset": false,
-    "m_ConservativeDepthOffset": false,
-    "m_TransparencyFog": true,
-    "m_AlphaTestShadow": false,
-    "m_BackThenFrontRendering": false,
-    "m_TransparentDepthPrepass": false,
-    "m_TransparentDepthPostpass": false,
-    "m_SupportLodCrossFade": false
 }
 
 {
@@ -943,20 +917,6 @@
 
 {
     "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.LightingData",
-    "m_ObjectId": "1cd4fbfbf0254d7da99b26c671351ebb",
-    "m_NormalDropOffSpace": 0,
-    "m_BlendPreserveSpecular": true,
-    "m_ReceiveDecals": true,
-    "m_ReceiveSSR": true,
-    "m_ReceiveSSRTransparent": false,
-    "m_SpecularAA": false,
-    "m_SpecularOcclusionMode": 0,
-    "m_OverrideBakedGI": false
-}
-
-{
-    "m_SGVersion": 0,
     "m_Type": "UnityEditor.ShaderGraph.MultiplyNode",
     "m_ObjectId": "1fb21e104d3d454a8a65a88e3868baed",
     "m_Group": {
@@ -1098,30 +1058,6 @@
     },
     "m_Labels": [],
     "m_Channel": 0
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.NormalMaterialSlot",
-    "m_ObjectId": "2720af44ebd94dd0914543494e6794af",
-    "m_Id": 0,
-    "m_DisplayName": "Bent Normal",
-    "m_SlotType": 0,
-    "m_Hidden": false,
-    "m_ShaderOutputName": "BentNormal",
-    "m_StageCapability": 2,
-    "m_Value": {
-        "x": 0.0,
-        "y": 0.0,
-        "z": 0.0
-    },
-    "m_DefaultValue": {
-        "x": 0.0,
-        "y": 0.0,
-        "z": 0.0
-    },
-    "m_Labels": [],
-    "m_Space": 3
 }
 
 {
@@ -1533,60 +1469,28 @@
 }
 
 {
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.HDTarget",
+    "m_SGVersion": 1,
+    "m_Type": "UnityEditor.Rendering.Universal.ShaderGraph.UniversalTarget",
     "m_ObjectId": "44e9852167a247858a87d2ee62242ec8",
+    "m_Datas": [],
     "m_ActiveSubTarget": {
         "m_Id": "562f81ae64ae493b91d6053acd4af2c3"
     },
-    "m_Datas": [
-        {
-            "m_Id": "80f2337faeca4b3bb86b3d64c8360fb8"
-        },
-        {
-            "m_Id": "0045b434d0744473b68f582f7a7576db"
-        },
-        {
-            "m_Id": "1cd4fbfbf0254d7da99b26c671351ebb"
-        },
-        {
-            "m_Id": "45f148a88a6046aeb75e4f534e81ef5c"
-        }
-    ],
+    "m_AllowMaterialOverride": false,
+    "m_SurfaceType": 1,
+    "m_ZTestMode": 4,
+    "m_ZWriteControl": 0,
+    "m_AlphaMode": 0,
+    "m_RenderFace": 2,
+    "m_AlphaClip": false,
+    "m_CastShadows": true,
+    "m_ReceiveShadows": true,
+    "m_DisableTint": false,
+    "m_AdditionalMotionVectorMode": 0,
+    "m_AlembicMotionVectors": false,
+    "m_SupportsLODCrossFade": false,
     "m_CustomEditorGUI": "",
     "m_SupportVFX": false
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.SystemData",
-    "m_ObjectId": "45f148a88a6046aeb75e4f534e81ef5c",
-    "m_MaterialNeedsUpdateHash": 529,
-    "m_SurfaceType": 1,
-    "m_RenderingPass": 4,
-    "m_BlendMode": 0,
-    "m_ZTest": 4,
-    "m_ZWrite": false,
-    "m_TransparentCullMode": 2,
-    "m_OpaqueCullMode": 2,
-    "m_SortPriority": 0,
-    "m_AlphaTest": false,
-    "m_TransparentDepthPrepass": false,
-    "m_TransparentDepthPostpass": false,
-    "m_SupportLodCrossFade": false,
-    "m_DoubleSidedMode": 0,
-    "m_DOTSInstancing": false,
-    "m_CustomVelocity": false,
-    "m_Tessellation": false,
-    "m_TessellationMode": 0,
-    "m_TessellationFactorMinDistance": 20.0,
-    "m_TessellationFactorMaxDistance": 50.0,
-    "m_TessellationFactorTriangleSize": 100.0,
-    "m_TessellationShapeFactor": 0.75,
-    "m_TessellationBackFaceCullEpsilon": -0.25,
-    "m_TessellationMaxDisplacement": 0.009999999776482582,
-    "m_Version": 1,
-    "inspectorFoldoutMask": 9
 }
 
 {
@@ -1673,8 +1577,8 @@
 }
 
 {
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.HDLitSubTarget",
+    "m_SGVersion": 2,
+    "m_Type": "UnityEditor.Rendering.Universal.ShaderGraph.UniversalLitSubTarget",
     "m_ObjectId": "562f81ae64ae493b91d6053acd4af2c3"
 }
 
@@ -2082,21 +1986,6 @@
 
 {
     "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.Vector1MaterialSlot",
-    "m_ObjectId": "6e173836e39a4e08babd92f8b3edf812",
-    "m_Id": 3,
-    "m_DisplayName": "Exposure Weight",
-    "m_SlotType": 0,
-    "m_Hidden": false,
-    "m_ShaderOutputName": "Exposure Weight",
-    "m_StageCapability": 3,
-    "m_Value": 1.0,
-    "m_DefaultValue": 1.0,
-    "m_Labels": []
-}
-
-{
-    "m_SGVersion": 0,
     "m_Type": "UnityEditor.ShaderGraph.Vector3MaterialSlot",
     "m_ObjectId": "6ea1d80861494a1c89d16976332440f1",
     "m_Id": 3,
@@ -2252,51 +2141,6 @@
         "z": 0.0,
         "w": 0.0
     }
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.ShaderGraph.BlockNode",
-    "m_ObjectId": "809243cd8ba4470ebc699152cf227cec",
-    "m_Group": {
-        "m_Id": ""
-    },
-    "m_Name": "SurfaceDescription.BentNormal",
-    "m_DrawState": {
-        "m_Expanded": true,
-        "m_Position": {
-            "serializedVersion": "2",
-            "x": 0.0,
-            "y": 0.0,
-            "width": 0.0,
-            "height": 0.0
-        }
-    },
-    "m_Slots": [
-        {
-            "m_Id": "2720af44ebd94dd0914543494e6794af"
-        }
-    ],
-    "synonyms": [],
-    "m_Precision": 0,
-    "m_PreviewExpanded": true,
-    "m_PreviewMode": 0,
-    "m_CustomColors": {
-        "m_SerializableColors": []
-    },
-    "m_SerializedDescriptor": "SurfaceDescription.BentNormal"
-}
-
-{
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.HDLitData",
-    "m_ObjectId": "80f2337faeca4b3bb86b3d64c8360fb8",
-    "m_RayTracing": false,
-    "m_MaterialType": 0,
-    "m_RefractionModel": 0,
-    "m_SSSTransmission": true,
-    "m_EnergyConservingSpecular": true,
-    "m_ClearCoat": false
 }
 
 {
@@ -4151,20 +3995,20 @@
 
 {
     "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.EmissionNode",
+    "m_Type": "UnityEditor.ShaderGraph.CustomFunctionNode",
     "m_ObjectId": "f2ed15c013ac479d9bf83f49240a3d79",
     "m_Group": {
         "m_Id": ""
     },
-    "m_Name": "Emission Node",
+    "m_Name": "Emission",
     "m_DrawState": {
         "m_Expanded": true,
         "m_Position": {
             "serializedVersion": "2",
             "x": -299.9999694824219,
-            "y": 553.0000610351563,
-            "width": 227.00001525878907,
-            "height": 187.0
+            "y": 553.0000610351562,
+            "width": 227.00001525878906,
+            "height": 187
         }
     },
     "m_Slots": [
@@ -4173,9 +4017,6 @@
         },
         {
             "m_Id": "bfe79abd9f1747a595cd1433d755670b"
-        },
-        {
-            "m_Id": "6e173836e39a4e08babd92f8b3edf812"
         },
         {
             "m_Id": "86b215e302b7436d8f0b5c52f480d2bf"
@@ -4188,8 +4029,10 @@
     "m_CustomColors": {
         "m_SerializableColors": []
     },
-    "_intensityUnit": 0,
-    "m_NormalizeColor": false
+    "m_SourceType": 1,
+    "m_FunctionName": "EmissionRadiance",
+    "m_FunctionSource": "",
+    "m_FunctionBody": "Output = Color * Intensity;"
 }
 
 {
@@ -4236,4 +4079,3 @@
     "m_DefaultValue": 1.0,
     "m_Labels": []
 }
-

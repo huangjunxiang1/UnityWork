@@ -17,35 +17,36 @@ Shader "UnityChan/Skin"
 		{
 			"RenderType"="Opaque"
 			"Queue"="Geometry"
-			"LightMode"="ForwardBase"
+			"RenderPipeline"="UniversalPipeline"
 		}
 
 		Pass
 		{
+			Tags { "LightMode"="UniversalForwardOnly" }
 			Cull Back
 			ZTest LEqual
-CGPROGRAM
-#pragma multi_compile_fwdbase
-#pragma target 3.0
+HLSLPROGRAM
+#pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+#pragma target 3.5
 #pragma vertex vert
 #pragma fragment frag
-#include "UnityCG.cginc"
-#include "AutoLight.cginc"
+#include "CharaInput.hlsl"
 #include "CharaSkin.cg"
-ENDCG
+ENDHLSL
 		}
 
 		Pass
 		{
+			Tags { "LightMode"="SRPDefaultUnlit" }
 			Cull Front
 			ZTest Less
-CGPROGRAM
-#pragma target 3.0
+HLSLPROGRAM
+#pragma target 3.5
 #pragma vertex vert
 #pragma fragment frag
-#include "UnityCG.cginc"
+#include "CharaInput.hlsl"
 #include "CharaOutline.cg"
-ENDCG
+ENDHLSL
 		}
 
 	}

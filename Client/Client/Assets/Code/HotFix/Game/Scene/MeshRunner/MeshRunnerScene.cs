@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.HighDefinition;
 using Unity.Cinemachine;
 using Unity.Mathematics;
 
@@ -198,18 +197,6 @@ class CinemachineHelper
         cam.backgroundColor = new Color(0.06f, 0.08f, 0.13f, 1f);
         cam.enabled = true;
 
-        try
-        {
-            var hd = cam.GetComponent<HDAdditionalCameraData>();
-            if (hd == null) hd = cam.gameObject.AddComponent<HDAdditionalCameraData>();
-            hd.clearColorMode = HDAdditionalCameraData.ClearColorMode.Color;
-            hd.backgroundColorHDR = new Color(0.06f, 0.08f, 0.13f, 1f);
-        }
-        catch (Exception e)
-        {
-            Debug.LogWarning($"[Kingdom] HDRP 相机设置异常（可忽略）: {e.Message}");
-        }
-
         if (cam.GetComponent<CinemachineBrain>() == null)
             cam.gameObject.AddComponent<CinemachineBrain>();
 
@@ -377,6 +364,7 @@ class KingdomScene : Scene
         if (_buildingMesh) UnityEngine.Object.Destroy(_buildingMesh);
         if (_mapMaterial) UnityEngine.Object.Destroy(_mapMaterial);
         if (_unitMaterial) UnityEngine.Object.Destroy(_unitMaterial);
+        base.Dispose();
     }
 
     [Timer(0, -1)]
@@ -409,17 +397,10 @@ class KingdomScene : Scene
         _citizenMesh = CreatePrismMesh(8, 0.20f, 0.17f, 0.55f);   // 八棱柱当人
         _buildingMesh = CreatePrismMesh(4, 0.72f, 0.72f, 1.1f);    // 四棱柱当房子
 
-        var mapShader = FindShader("HDRP/Unlit", "Universal Render Pipeline/Unlit", "Unlit/Texture", "Sprites/Default");
-        var unitShader = FindShader("HDRP/Lit", "Universal Render Pipeline/Lit", "Standard", "HDRP/Unlit", "Sprites/Default");
+        _mapMaterial = new Material(Loader.Load<Material>(AssetsID.Res.other.KingdomSurface));
 
-        _mapMaterial = new Material(mapShader);
-
-        _unitMaterial = new Material(unitShader);
+        _unitMaterial = new Material(Loader.Load<Material>(AssetsID.Res.other.KingdomUnits));
         _unitMaterial.enableInstancing = true;
-        if (_unitMaterial.HasProperty("_BaseColor")) _unitMaterial.SetColor("_BaseColor", Color.white);
-        if (_unitMaterial.HasProperty("_UnlitColor")) _unitMaterial.SetColor("_UnlitColor", Color.white);
-        if (_unitMaterial.HasProperty("_Color")) _unitMaterial.SetColor("_Color", Color.white);
-        if (_unitMaterial.HasProperty("_Smoothness")) _unitMaterial.SetFloat("_Smoothness", 0.05f);
 
         _chunkRoot = new GameObject("KingdomMapChunks");
         _unitRoot = new GameObject("KingdomUnits");
@@ -430,16 +411,6 @@ class KingdomScene : Scene
         _labelRenderer = labelGO.AddComponent<KingdomLabelRenderer>();
 
         Debug.Log($"[Kingdom] 地图 shader = {_mapMaterial.shader.name}, 单位 shader = {_unitMaterial.shader.name}");
-    }
-
-    static Shader FindShader(params string[] names)
-    {
-        foreach (var n in names)
-        {
-            var s = Shader.Find(n);
-            if (s != null) return s;
-        }
-        return Shader.Find("Diffuse");
     }
 
     /// <summary>
@@ -574,9 +545,7 @@ class KingdomScene : Scene
         _mapTex.SetPixels32(pixels);
         _mapTex.Apply(false, false);
 
-        if (_mapMaterial.HasProperty("_BaseColorMap")) _mapMaterial.SetTexture("_BaseColorMap", _mapTex);
-        if (_mapMaterial.HasProperty("_MainTex")) _mapMaterial.SetTexture("_MainTex", _mapTex);
-        if (_mapMaterial.HasProperty("_UnlitColorMap")) _mapMaterial.SetTexture("_UnlitColorMap", _mapTex);
+        _mapMaterial.SetTexture("_BaseMap", _mapTex);
         _mapMaterial.mainTexture = _mapTex;
     }
 
@@ -1577,9 +1546,6 @@ class KingdomScene : Scene
     {
         Color cc = c; cc.a = alpha;
         mpb.SetColor("_BaseColor", cc);
-        mpb.SetColor("_UnlitColor", cc);
-        mpb.SetColor("_Color", cc);
-        mpb.SetColor("_EmissiveColor", c * 0.25f);
     }
 
     // ========================================================================

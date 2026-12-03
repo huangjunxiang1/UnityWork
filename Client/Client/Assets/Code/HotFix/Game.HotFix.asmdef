@@ -15,7 +15,7 @@
         "Unity.Burst",
         "Game.Main",
         "YooAsset",
-        "Unity.RenderPipelines.HighDefinition.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime",
         "Luban.Runtime"
     ],

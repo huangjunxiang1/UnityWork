@@ -4,13 +4,13 @@ using System.Linq;
 using System.Text;
 using Unity.Mathematics;
 using UnityEngine;
-using UnityEngine.Rendering.HighDefinition;
 using static ShaderProperties;
 
 [Scene(AssetsID.Res.scene.Emerge)]
 public class EmergeScene : Scene
 {
     ComputeShader_Emerge emerge = new();
+    Material material;
     public override void OnEnter()
     {
         emerge.kingLand = new UnityEngine.GraphicsBuffer(UnityEngine.GraphicsBuffer.Target.Structured, Define.Emerge_SceneSize.x * Define.Emerge_SceneSize.y, sizeof(int));
@@ -28,16 +28,9 @@ public class EmergeScene : Scene
         emerge.unitDir = new UnityEngine.GraphicsBuffer(UnityEngine.GraphicsBuffer.Target.Structured, Define.Emerge_SceneSize.x * Define.Emerge_SceneSize.y, sizeof(int));
         emerge.unitDir.Clear();
 
-        List<CustomPassVolume> activeVolumes = new List<CustomPassVolume>();
-        foreach (CustomPassInjectionPoint point in Enum.GetValues(typeof(CustomPassInjectionPoint)))
-        {
-            List<CustomPassVolume> tempVolumes = new List<CustomPassVolume>();
-            CustomPassVolume.GetActivePassVolumes(point, tempVolumes);
-            activeVolumes.AddRange(tempVolumes);
-        }
-        var pass = activeVolumes.Find(t => t.customPasses?.Find(x => x is FullScreenCustomPass) != null).customPasses.Find(t => t is FullScreenCustomPass) as FullScreenCustomPass;
-        pass.fullscreenPassMaterial.SetBuffer(ShaderProperties.Emerge.PT_kingLand, emerge.kingLand);
-        pass.fullscreenPassMaterial.SetBuffer(ShaderProperties.Emerge.PT_unitLand, emerge.unitLand);
+        material = new Material(Loader.Load<Shader>(AssetsID.Res.shader.EmergeView));
+        material.SetBuffer(ShaderProperties.Emerge.PT_kingLand, emerge.kingLand);
+        material.SetBuffer(ShaderProperties.Emerge.PT_unitLand, emerge.unitLand);
 
         int[] tmp = new int[emerge.kingLand.count];
         for (int i = 0; i < 3; i++)
@@ -46,11 +39,14 @@ public class EmergeScene : Scene
             tmp[index] = i + 1;
         }
         emerge.kingLand.SetData(tmp, 0, 0, tmp.Length);
+        EmergeRenderFeature.ActiveMaterial = material;
     }
     public override void Dispose()
     {
-        base.Dispose();
+        if (EmergeRenderFeature.ActiveMaterial == material) EmergeRenderFeature.ActiveMaterial = null;
+        if (material) UnityEngine.Object.Destroy(material);
         emerge.Dispose();
+        base.Dispose();
     }
 
     [Timer(0, -1)]

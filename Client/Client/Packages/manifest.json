@@ -15,7 +15,7 @@
     "com.unity.memoryprofiler": "1.2.1",
     "com.unity.nuget.mono-cecil": "1.11.6",
     "com.unity.nuget.newtonsoft-json": "3.2.2",
-    "com.unity.render-pipelines.high-definition": "17.7.0",
+    "com.unity.render-pipelines.universal": "17.7.0",
     "com.unity.shadergraph": "17.7.0",
     "com.unity.test-framework": "1.9.0",
     "com.unity.timeline": "7.0.0",

@@ -11,6 +11,7 @@
         "DOTween.Modules",
         "IngameDebugConsole.Runtime",
         "YooAsset",
+        "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Core.Runtime.Shared",
         "HybridCLR.Runtime",

@@ -215,13 +215,6 @@
 
 {
     "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.HDFullscreenData",
-    "m_ObjectId": "23acf96db49b4b76b03b3f73f7c8cd82",
-    "m_ShowOnlyHDStencilBits": true
-}
-
-{
-    "m_SGVersion": 0,
     "m_Type": "UnityEditor.ShaderGraph.CategoryData",
     "m_ObjectId": "2d27b102765f48f6a33072702a5bc29d",
     "m_Name": "",
@@ -415,23 +408,32 @@
 }
 
 {
-    "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.HDTarget",
+    "m_SGVersion": 1,
+    "m_Type": "UnityEditor.Rendering.Universal.ShaderGraph.UniversalTarget",
     "m_ObjectId": "a7719e64487947beb87eee986c525abd",
-    "m_ActiveSubTarget": {
-        "m_Id": "affa82e562a541b3a1762123ec5e2954"
-    },
     "m_Datas": [
-        {
-            "m_Id": "23acf96db49b4b76b03b3f73f7c8cd82"
-        },
         {
             "m_Id": "06d13bf5d79d4b3187f4cbc678069479"
         }
     ],
+    "m_ActiveSubTarget": {
+        "m_Id": "affa82e562a541b3a1762123ec5e2954"
+    },
+    "m_AllowMaterialOverride": false,
+    "m_SurfaceType": 0,
+    "m_ZTestMode": 4,
+    "m_ZWriteControl": 0,
+    "m_AlphaMode": 0,
+    "m_RenderFace": 2,
+    "m_AlphaClip": false,
+    "m_CastShadows": true,
+    "m_ReceiveShadows": true,
+    "m_DisableTint": false,
+    "m_AdditionalMotionVectorMode": 0,
+    "m_AlembicMotionVectors": false,
+    "m_SupportsLODCrossFade": false,
     "m_CustomEditorGUI": "",
-    "m_SupportVFX": false,
-    "m_SupportLineRendering": false
+    "m_SupportVFX": false
 }
 
 {
@@ -497,7 +499,7 @@
 
 {
     "m_SGVersion": 0,
-    "m_Type": "UnityEditor.Rendering.HighDefinition.ShaderGraph.HDFullscreenSubTarget",
+    "m_Type": "UnityEditor.Rendering.Universal.ShaderGraph.UniversalFullscreenSubTarget",
     "m_ObjectId": "affa82e562a541b3a1762123ec5e2954"
 }
 
@@ -624,4 +626,3 @@
         "a": 1.0
     }
 }
-

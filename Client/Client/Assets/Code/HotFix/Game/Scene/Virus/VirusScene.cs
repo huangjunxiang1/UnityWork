@@ -13,6 +13,8 @@ enum WeaponKind { MultiArrow = 0, Shotgun = 1, Boomerang = 2, Explosive = 3 }
 [Scene(AssetsID.Res.scene.Virus)]
 class VirusScene : Scene
 {
+    VMesh _mesh;
+
     const float WORLD_H = 30f;
     float _worldW = 53f;
 
@@ -197,6 +199,7 @@ class VirusScene : Scene
 
     public override void OnEnter()
     {
+        _mesh = new VMesh(Loader);
         var rootGO = new GameObject("VirusRoot");
         _root = rootGO.transform;
         SetupCamera();
@@ -210,6 +213,7 @@ class VirusScene : Scene
         ClearAll();
         if (_hud != null && _hud.gameObject != null) UnityEngine.Object.Destroy(_hud.gameObject);
         if (_root != null) UnityEngine.Object.Destroy(_root.gameObject);
+        _mesh?.Dispose();
         base.Dispose();
     }
 
@@ -409,7 +413,7 @@ class VirusScene : Scene
         if (_player != null)
         {
             Color c = WeaponColor(w);
-            _player.tr.GetComponent<MeshRenderer>().sharedMaterial = VMesh.Mat(c);
+            _player.tr.GetComponent<MeshRenderer>().sharedMaterial = _mesh.Mat(c);
         }
     }
 
@@ -640,9 +644,9 @@ class VirusScene : Scene
 
         go.transform.localScale = Vector3.one * scale;
         var mf = go.AddComponent<MeshFilter>();
-        mf.sharedMesh = VMesh.Poly(sides);
+        mf.sharedMesh = _mesh.Poly(sides);
         var mr = go.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = VMesh.Mat(col);
+        mr.sharedMaterial = _mesh.Mat(col);
         mr.shadowCastingMode = ShadowCastingMode.Off;
         mr.receiveShadows = false;
 
@@ -1257,7 +1261,7 @@ class VirusScene : Scene
         rotLife.z = new ParticleSystem.MinMaxCurve(-rotSpeed * Mathf.Deg2Rad, rotSpeed * Mathf.Deg2Rad);
 
         var renderer = go.GetComponent<ParticleSystemRenderer>();
-        renderer.material = VMesh.ParticleMat();
+        renderer.material = _mesh.ParticleMat();
         renderer.renderMode = ParticleSystemRenderMode.Billboard;
         renderer.alignment = ParticleSystemRenderSpace.View;
         renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -1656,9 +1660,9 @@ class VirusScene : Scene
         go.transform.localPosition = new Vector3(pos.x, pos.y, -0.05f);
 
         var mf = go.AddComponent<MeshFilter>();
-        mf.sharedMesh = VMesh.Poly(3);
+        mf.sharedMesh = _mesh.Poly(3);
         var mr = go.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = VMesh.Mat(col);
+        mr.sharedMaterial = _mesh.Mat(col);
         mr.shadowCastingMode = ShadowCastingMode.Off;
         mr.receiveShadows = false;
 
@@ -1847,7 +1851,7 @@ class VirusScene : Scene
                 _playerRadius = PLAYER_BASE_RADIUS + (_playerSides - 3) * 0.05f;
                 _player.sides = _playerSides;
                 _player.radius = _playerRadius;
-                _player.tr.GetComponent<MeshFilter>().sharedMesh = VMesh.Poly(_playerSides);
+                _player.tr.GetComponent<MeshFilter>().sharedMesh = _mesh.Poly(_playerSides);
                 _player.tr.localScale = Vector3.one * _playerRadius;
             }
             _playerMaxHp += EXP_UPGRADE_SIDES_HP;
@@ -2110,7 +2114,7 @@ class VirusScene : Scene
         rotLife.z = new ParticleSystem.MinMaxCurve(-rotSpeed * Mathf.Deg2Rad, rotSpeed * Mathf.Deg2Rad);
 
         var renderer = psGO.GetComponent<ParticleSystemRenderer>();
-        renderer.material = VMesh.ParticleMat();
+        renderer.material = _mesh.ParticleMat();
         renderer.renderMode = ParticleSystemRenderMode.Billboard;
         renderer.alignment = ParticleSystemRenderSpace.View;
         renderer.shadowCastingMode = ShadowCastingMode.Off;
@@ -2452,9 +2456,9 @@ class VirusScene : Scene
         go.transform.SetParent(_root, false);
         go.transform.localScale = Vector3.one * radius;
         var mf = go.AddComponent<MeshFilter>();
-        mf.sharedMesh = VMesh.Poly(sides);
+        mf.sharedMesh = _mesh.Poly(sides);
         var mr = go.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = VMesh.Mat(color);
+        mr.sharedMaterial = _mesh.Mat(color);
         mr.shadowCastingMode = ShadowCastingMode.Off;
         mr.receiveShadows = false;
         mr.lightProbeUsage = LightProbeUsage.Off;
@@ -2474,9 +2478,9 @@ class VirusScene : Scene
         go.transform.SetParent(_root, false);
         go.transform.localScale = Vector3.one * size;
         var mf = go.AddComponent<MeshFilter>();
-        mf.sharedMesh = VMesh.Arrow();
+        mf.sharedMesh = _mesh.Arrow();
         var mr = go.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = VMesh.Mat(color);
+        mr.sharedMaterial = _mesh.Mat(color);
         mr.shadowCastingMode = ShadowCastingMode.Off;
         mr.receiveShadows = false;
         mr.lightProbeUsage = LightProbeUsage.Off;
@@ -2982,15 +2986,32 @@ class VirusHUD : MonoBehaviour
 // =====================================================================
 //  网格 & 材质工厂
 // =====================================================================
-static class VMesh
+sealed class VMesh : IDisposable
 {
-    static readonly Dictionary<int, Mesh> _polyCache = new Dictionary<int, Mesh>();
-    static readonly Dictionary<int, Material> _matCache = new Dictionary<int, Material>();
-    static Mesh _arrow;
-    static Texture2D _circleTex;
-    static Material _particleMat;
+    readonly Dictionary<int, Mesh> _polyCache = new Dictionary<int, Mesh>();
+    readonly Dictionary<int, Material> _matCache = new Dictionary<int, Material>();
+    Mesh _arrow;
+    Texture2D _circleTex;
+    Material _particleMat;
+    readonly Material _surfaceTemplate;
+    readonly Material _particleTemplate;
 
-    public static Mesh Poly(int sides)
+    public VMesh(SLoader loader)
+    {
+        _surfaceTemplate = loader.Load<Material>(AssetsID.Res.other.KingdomSurface);
+        _particleTemplate = loader.Load<Material>(AssetsID.Res.other.VirusParticles);
+    }
+
+    public void Dispose()
+    {
+        foreach (var mesh in _polyCache.Values) UnityEngine.Object.Destroy(mesh);
+        foreach (var material in _matCache.Values) UnityEngine.Object.Destroy(material);
+        if (_arrow) UnityEngine.Object.Destroy(_arrow);
+        if (_particleMat) UnityEngine.Object.Destroy(_particleMat);
+        if (_circleTex) UnityEngine.Object.Destroy(_circleTex);
+    }
+
+    public Mesh Poly(int sides)
     {
         sides = Mathf.Clamp(sides, 3, 64);
         if (_polyCache.TryGetValue(sides, out var cached) && cached != null) return cached;
@@ -3024,7 +3045,7 @@ static class VMesh
         return mesh;
     }
 
-    public static Mesh Arrow()
+    public Mesh Arrow()
     {
         if (_arrow != null) return _arrow;
         Vector3 tip = new Vector3(0.00f, 1.00f, 0f);
@@ -3042,7 +3063,7 @@ static class VMesh
         return _arrow;
     }
 
-    public static Texture2D CircleTex()
+    public Texture2D CircleTex()
     {
         if (_circleTex != null) return _circleTex;
         int size = 64;
@@ -3068,55 +3089,26 @@ static class VMesh
         return _circleTex;
     }
 
-    public static Material ParticleMat()
+    public Material ParticleMat()
     {
         if (_particleMat != null) return _particleMat;
-        Shader shader = Shader.Find("HDRP/Particles/Unlit");
-        if (shader == null) shader = Shader.Find("Particles/Standard Unlit");
-        if (shader == null) shader = Shader.Find("Legacy Shaders/Particles/Alpha Blended");
-        if (shader == null) shader = Shader.Find("Sprites/Default");
-        if (shader == null) shader = Shader.Find("Unlit/Transparent");
-
-        _particleMat = new Material(shader);
+        _particleMat = new Material(_particleTemplate);
         _particleMat.name = "VirusParticleMat";
-        var tex = CircleTex();
-        if (_particleMat.HasProperty("_MainTex")) _particleMat.SetTexture("_MainTex", tex);
-        if (_particleMat.HasProperty("_BaseColorMap")) _particleMat.SetTexture("_BaseColorMap", tex);
-        if (_particleMat.HasProperty("_UnlitColorMap")) _particleMat.SetTexture("_UnlitColorMap", tex);
-        if (_particleMat.HasProperty("_BaseMap")) _particleMat.SetTexture("_BaseMap", tex);
-        if (_particleMat.HasProperty("_BaseColor")) _particleMat.SetColor("_BaseColor", Color.white);
-        if (_particleMat.HasProperty("_Color")) _particleMat.SetColor("_Color", Color.white);
-        if (_particleMat.HasProperty("_UnlitColor")) _particleMat.SetColor("_UnlitColor", Color.white);
-        if (_particleMat.HasProperty("_SurfaceType")) _particleMat.SetFloat("_SurfaceType", 1f);
-        if (_particleMat.HasProperty("_BlendMode")) _particleMat.SetFloat("_BlendMode", 0f);
-        if (_particleMat.HasProperty("_ZWrite")) _particleMat.SetFloat("_ZWrite", 0f);
-        if (_particleMat.HasProperty("_ZTest")) _particleMat.SetFloat("_ZTest", 4f);
-        if (_particleMat.HasProperty("_Cull")) _particleMat.SetFloat("_Cull", 0f);
-        _particleMat.renderQueue = 3000;
+        _particleMat.SetTexture("_BaseMap", CircleTex());
         return _particleMat;
     }
 
-    public static Material Mat(Color c)
+    public Material Mat(Color c)
     {
         int key = (Mathf.RoundToInt(c.r * 255f) << 24)
                 | (Mathf.RoundToInt(c.g * 255f) << 16)
                 | (Mathf.RoundToInt(c.b * 255f) << 8)
                 | Mathf.RoundToInt(c.a * 255f);
         if (_matCache.TryGetValue(key, out var cached) && cached != null) return cached;
-        Shader shader = Shader.Find("HDRP/Unlit");
-        if (shader == null) shader = Shader.Find("Unlit/Color");
-        if (shader == null) shader = Shader.Find("Sprites/Default");
-        if (shader == null) shader = Shader.Find("Standard");
-
-        var m = new Material(shader);
+        var m = new Material(_surfaceTemplate);
         m.name = "VirusMat_" + key.ToString("X8");
-        if (m.HasProperty("_UnlitColor")) m.SetColor("_UnlitColor", c);
-        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
-        if (m.HasProperty("_Color")) m.SetColor("_Color", c);
-        if (m.HasProperty("_UnlitColorMap")) m.SetTexture("_UnlitColorMap", Texture2D.whiteTexture);
-        if (m.HasProperty("_BaseColorMap")) m.SetTexture("_BaseColorMap", Texture2D.whiteTexture);
-        if (m.HasProperty("_AlphaCutoffEnable")) m.SetFloat("_AlphaCutoffEnable", 0f);
-        if (m.HasProperty("_DoubleSidedEnable")) m.SetFloat("_DoubleSidedEnable", 1f);
+        m.SetColor("_BaseColor", c);
+        m.SetFloat("_Cull", (int)UnityEngine.Rendering.CullMode.Off);
         _matCache[key] = m;
         return m;
     }

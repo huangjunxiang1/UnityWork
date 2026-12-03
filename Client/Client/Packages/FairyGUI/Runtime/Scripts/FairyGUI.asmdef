@@ -27,6 +27,11 @@
             "define": "URP"
         },
         {
+            "name": "com.unity.render-pipelines.universal",
+            "expression": "[17.0.0,17.4.0)",
+            "define": "FAIRYGUI_URP_LEGACY_PASS"
+        },
+        {
             "name": "com.unity.inputsystem",
             "expression": "",
             "define": "FAIRYGUI_INPUT_SYSTEM"

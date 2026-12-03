@@ -111,6 +111,12 @@ public static class AssetsID
         /// <summary>Group: other</summary>
         public static class other
         {
+            /// <summary>other_KingdomSurface</summary>
+            public const string KingdomSurface = "other_KingdomSurface";
+            /// <summary>other_KingdomUnits</summary>
+            public const string KingdomUnits = "other_KingdomUnits";
+            /// <summary>other_VirusParticles</summary>
+            public const string VirusParticles = "other_VirusParticles";
         }
 
         /// <summary>Group: shader</summary>
@@ -124,6 +130,10 @@ public static class AssetsID
             public const string Emerge = "shader_Emerge";
             /// <summary>shader_EmergeView</summary>
             public const string EmergeView = "shader_EmergeView";
+            /// <summary>shader_GameCompute</summary>
+            public const string GameCompute = "shader_GameCompute";
+            /// <summary>shader_GameUnlit</summary>
+            public const string GameUnlit = "shader_GameUnlit";
             /// <summary>shader_GridCulling</summary>
             public const string GridCulling = "shader_GridCulling";
             /// <summary>shader_PathFinding</summary>

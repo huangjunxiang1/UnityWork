@@ -18,22 +18,22 @@ Shader "UnityChan/Eye - Transparent"
 			"Queue"="Geometry+1" // Transparent+1"
 			"IgnoreProjector"="True"
 			"RenderType"="Overlay"
-			"LightMode"="ForwardBase"
+			"RenderPipeline"="UniversalPipeline"
 		}
 
 		Pass
 		{
+			Tags { "LightMode"="UniversalForwardOnly" }
 			Cull Back
 			ZTest LEqual
-CGPROGRAM
-#pragma multi_compile_fwdbase
-#pragma target 3.0
+HLSLPROGRAM
+#pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+#pragma target 3.5
 #pragma vertex vert
 #pragma fragment frag
-#include "UnityCG.cginc"
-#include "AutoLight.cginc"
+#include "CharaInput.hlsl"
 #include "CharaSkin.cg"
-ENDCG
+ENDHLSL
 		}
 	}
 
