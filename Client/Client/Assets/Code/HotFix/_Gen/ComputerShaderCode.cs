@@ -1,6 +1,181 @@
 using UnityEngine;
 using Unity.Mathematics;
 
+public partial class ComputeShader_GameCompute
+{
+    public ComputeShader_GameCompute()
+    {
+        this.Shader = Game.Loader.Load<ComputeShader>(AssetsID.Res.shader.GameCompute);
+        TowerUpdateEnemies_kernel = Shader.FindKernel("TowerUpdateEnemies");
+        TowerUpdateBullets_kernel = Shader.FindKernel("TowerUpdateBullets");
+    }
+
+    public ComputeShader Shader { get; private set; }
+
+    float __TDt;
+    public float _TDt
+    {
+        get => __TDt;
+        set
+        {
+            __TDt = value;
+            Shader.SetFloat("_TDt", value);
+        }
+    }
+
+    float2 __TWorldHalf;
+    public float2 _TWorldHalf
+    {
+        get => __TWorldHalf;
+        set
+        {
+            __TWorldHalf = value;
+            Shader.SetFloats("_TWorldHalf", value[0], value[1]);
+        }
+    }
+
+    float __TEndX;
+    public float _TEndX
+    {
+        get => __TEndX;
+        set
+        {
+            __TEndX = value;
+            Shader.SetFloat("_TEndX", value);
+        }
+    }
+
+    public int TowerUpdateEnemies_kernel { get; private set; }
+    public int TowerUpdateBullets_kernel { get; private set; }
+
+    GraphicsBuffer __EnemiesRead;
+    public GraphicsBuffer _EnemiesRead
+    {
+        get => __EnemiesRead;
+        set
+        {
+            if (__EnemiesRead == value) return;
+            if (__EnemiesRead != null && __EnemiesRead.IsValid())
+                __EnemiesRead.Dispose();
+            __EnemiesRead = value;
+            if (value != null && value.IsValid())
+            {
+                Shader.SetBuffer(TowerUpdateEnemies_kernel, "_EnemiesRead", value);
+                Shader.SetBuffer(TowerUpdateBullets_kernel, "_EnemiesRead", value);
+            }
+        }
+    }
+
+
+    GraphicsBuffer __EnemiesWrite;
+    public GraphicsBuffer _EnemiesWrite
+    {
+        get => __EnemiesWrite;
+        set
+        {
+            if (__EnemiesWrite == value) return;
+            if (__EnemiesWrite != null && __EnemiesWrite.IsValid())
+                __EnemiesWrite.Dispose();
+            __EnemiesWrite = value;
+            if (value != null && value.IsValid())
+            {
+                Shader.SetBuffer(TowerUpdateEnemies_kernel, "_EnemiesWrite", value);
+                Shader.SetBuffer(TowerUpdateBullets_kernel, "_EnemiesWrite", value);
+            }
+        }
+    }
+
+
+    GraphicsBuffer __TowerFlags;
+    public GraphicsBuffer _TowerFlags
+    {
+        get => __TowerFlags;
+        set
+        {
+            if (__TowerFlags == value) return;
+            if (__TowerFlags != null && __TowerFlags.IsValid())
+                __TowerFlags.Dispose();
+            __TowerFlags = value;
+            if (value != null && value.IsValid())
+            {
+                Shader.SetBuffer(TowerUpdateEnemies_kernel, "_TowerFlags", value);
+                Shader.SetBuffer(TowerUpdateBullets_kernel, "_TowerFlags", value);
+            }
+        }
+    }
+
+
+    GraphicsBuffer __BulletsRead;
+    public GraphicsBuffer _BulletsRead
+    {
+        get => __BulletsRead;
+        set
+        {
+            if (__BulletsRead == value) return;
+            if (__BulletsRead != null && __BulletsRead.IsValid())
+                __BulletsRead.Dispose();
+            __BulletsRead = value;
+            if (value != null && value.IsValid())
+            {
+                Shader.SetBuffer(TowerUpdateBullets_kernel, "_BulletsRead", value);
+            }
+        }
+    }
+
+
+    GraphicsBuffer __BulletsWrite;
+    public GraphicsBuffer _BulletsWrite
+    {
+        get => __BulletsWrite;
+        set
+        {
+            if (__BulletsWrite == value) return;
+            if (__BulletsWrite != null && __BulletsWrite.IsValid())
+                __BulletsWrite.Dispose();
+            __BulletsWrite = value;
+            if (value != null && value.IsValid())
+            {
+                Shader.SetBuffer(TowerUpdateBullets_kernel, "_BulletsWrite", value);
+            }
+        }
+    }
+
+    public void TowerUpdateEnemies_Dispatch(int2 dispatch_xy) => TowerUpdateEnemies_Dispatch(dispatch_xy.x, dispatch_xy.y);
+    public void TowerUpdateEnemies_Dispatch(int3 dispatch_xyz) => TowerUpdateEnemies_Dispatch(dispatch_xyz.x, dispatch_xyz.y, dispatch_xyz.z);
+    public void TowerUpdateEnemies_Dispatch(int dispatch_x = 1, int dispatch_y = 1, int dispatch_z = 1)
+    {
+        dispatch_x = (dispatch_x - 1) / 64 + 1;
+        dispatch_y = (dispatch_y - 1) / 1 + 1;
+        dispatch_z = (dispatch_z - 1) / 1 + 1;
+        TowerUpdateEnemies_DispatchThreadXYZ(dispatch_x, dispatch_y, dispatch_z);
+    }
+    public void TowerUpdateEnemies_DispatchThreadXYZ(int threadx = 1, int thready = 1, int threadz = 1) => Shader.Dispatch(TowerUpdateEnemies_kernel, threadx, thready, threadz);
+
+    public void TowerUpdateBullets_Dispatch(int2 dispatch_xy) => TowerUpdateBullets_Dispatch(dispatch_xy.x, dispatch_xy.y);
+    public void TowerUpdateBullets_Dispatch(int3 dispatch_xyz) => TowerUpdateBullets_Dispatch(dispatch_xyz.x, dispatch_xyz.y, dispatch_xyz.z);
+    public void TowerUpdateBullets_Dispatch(int dispatch_x = 1, int dispatch_y = 1, int dispatch_z = 1)
+    {
+        dispatch_x = (dispatch_x - 1) / 64 + 1;
+        dispatch_y = (dispatch_y - 1) / 1 + 1;
+        dispatch_z = (dispatch_z - 1) / 1 + 1;
+        TowerUpdateBullets_DispatchThreadXYZ(dispatch_x, dispatch_y, dispatch_z);
+    }
+    public void TowerUpdateBullets_DispatchThreadXYZ(int threadx = 1, int thready = 1, int threadz = 1) => Shader.Dispatch(TowerUpdateBullets_kernel, threadx, thready, threadz);
+
+    public void Dispose()
+    {
+        if (__EnemiesRead != null && __EnemiesRead.IsValid())
+            __EnemiesRead.Dispose();
+        if (__EnemiesWrite != null && __EnemiesWrite.IsValid())
+            __EnemiesWrite.Dispose();
+        if (__TowerFlags != null && __TowerFlags.IsValid())
+            __TowerFlags.Dispose();
+        if (__BulletsRead != null && __BulletsRead.IsValid())
+            __BulletsRead.Dispose();
+        if (__BulletsWrite != null && __BulletsWrite.IsValid())
+            __BulletsWrite.Dispose();
+    }
+}
 public partial class ComputeShader_PathFinding
 {
     public ComputeShader_PathFinding()
