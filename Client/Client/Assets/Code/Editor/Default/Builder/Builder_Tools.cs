@@ -70,8 +70,15 @@ static class Builder_Tools
         string packageName = args.PackageName;
         if (string.IsNullOrWhiteSpace(packageName))
             throw new ArgumentException("缺少 PackageName，请在 RPC 参数中填写资源包名。");
-        GetBuildPackageVersion(packageName, out var version);
-        return new BuilderQueryResult { vs = version };
+        string marker = YooAssetConfiguration.GetPackageVersionFileName(packageName);
+        foreach (var dir in BuildVersions(packageName))
+        {
+            string file = Path.Combine(dir, marker);
+            if (!File.Exists(file)) continue;
+            string version = File.ReadAllText(file).Trim();
+            if (version == Path.GetFileName(dir)) return new BuilderQueryResult { vs = version };
+        }
+        return new BuilderQueryResult { vs = "" };
     }
 
 
@@ -82,7 +89,19 @@ static class Builder_Tools
 
     public static async Task GitOrSvnPull(BuilderArgs args)
     {
-        // A restored invocation already reached this marker after the repository update.
+        if (PowerShellBuildWorker.IsRunning)
+        {
+            AssetDatabase.DisallowAutoRefresh();
+            try
+            {
+                await UpdateWorkingCopy();
+                PowerShellBuildWorker.RefreshScriptsAfterReturn();
+            }
+            finally { AssetDatabase.AllowAutoRefresh(); }
+            return;
+        }
+
+        // A restored window invocation already reached this marker after the repository update.
         if (Guid.TryParseExact(args.compilationCheckpoint, "N", out _))
         {
             string failure = SessionState.GetString(CompilationFailure + "." + args.compilationCheckpoint, "");
@@ -91,6 +110,49 @@ static class Builder_Tools
             return;
         }
         args.compilationCheckpoint = null;
+        await UpdateWorkingCopy();
+
+        var errors = new List<string>();
+        string token = Guid.NewGuid().ToString("N");
+        string failureKey = CompilationFailure + "." + token;
+        bool finished = false;
+        bool compiledAssembly = false;
+        void OnAssemblyCompiled(string assembly, CompilerMessage[] messages)
+        {
+            compiledAssembly = true;
+            errors.AddRange(messages.Where(message => message.type == CompilerMessageType.Error).Select(message => message.message));
+            if (errors.Count > 0)
+                SessionState.SetString(failureKey, "脚本编译失败\n" + string.Join("\n", errors));
+        }
+        void OnCompilationFinished(object context)
+        {
+            finished = true;
+        }
+        CompilationPipeline.assemblyCompilationFinished += OnAssemblyCompiled;
+        CompilationPipeline.compilationFinished += OnCompilationFinished;
+        try
+        {
+            args.compilationCheckpoint = token;
+            AssetDatabase.Refresh();
+            if (!finished && !EditorApplication.isCompiling) CompilationPipeline.RequestScriptCompilation();
+            var deadline = DateTime.UtcNow.AddMinutes(10);
+            while (!finished && DateTime.UtcNow < deadline) await Task.Delay(100);
+            if (errors.Count > 0) throw new InvalidOperationException("脚本编译失败\n" + string.Join("\n", errors));
+            if (!finished) throw new TimeoutException("等待脚本编译超时");
+            while (compiledAssembly && DateTime.UtcNow < deadline) await Task.Delay(100);
+            if (compiledAssembly) throw new TimeoutException("等待程序集重载超时");
+        }
+        finally
+        {
+            CompilationPipeline.assemblyCompilationFinished -= OnAssemblyCompiled;
+            CompilationPipeline.compilationFinished -= OnCompilationFinished;
+            SessionState.EraseString(failureKey);
+            args.compilationCheckpoint = null;
+        }
+    }
+
+    static async Task UpdateWorkingCopy()
+    {
         // 从当前 Unity 项目目录向上查找 .git .svn 目录
         string currentDir = Application.dataPath;
         string repoPath = null;
@@ -161,44 +223,6 @@ static class Builder_Tools
             };
             await RunUpdate(psi, "svn update");
         }
-     
-        var errors = new List<string>();
-        string token = Guid.NewGuid().ToString("N");
-        string failureKey = CompilationFailure + "." + token;
-        bool finished = false;
-        bool compiledAssembly = false;
-        void OnAssemblyCompiled(string assembly, CompilerMessage[] messages)
-        {
-            compiledAssembly = true;
-            errors.AddRange(messages.Where(message => message.type == CompilerMessageType.Error).Select(message => message.message));
-            if (errors.Count > 0)
-                SessionState.SetString(failureKey, "脚本编译失败\n" + string.Join("\n", errors));
-        }
-        void OnCompilationFinished(object context)
-        {
-            finished = true;
-        }
-        CompilationPipeline.assemblyCompilationFinished += OnAssemblyCompiled;
-        CompilationPipeline.compilationFinished += OnCompilationFinished;
-        try
-        {
-            args.compilationCheckpoint = token;
-            AssetDatabase.Refresh();
-            if (!finished && !EditorApplication.isCompiling) CompilationPipeline.RequestScriptCompilation();
-            var deadline = DateTime.UtcNow.AddMinutes(10);
-            while (!finished && DateTime.UtcNow < deadline) await Task.Delay(100);
-            if (errors.Count > 0) throw new InvalidOperationException("脚本编译失败\n" + string.Join("\n", errors));
-            if (!finished) throw new TimeoutException("等待脚本编译超时");
-            while (compiledAssembly && DateTime.UtcNow < deadline) await Task.Delay(100);
-            if (compiledAssembly) throw new TimeoutException("等待程序集重载超时");
-        }
-        finally
-        {
-            CompilationPipeline.assemblyCompilationFinished -= OnAssemblyCompiled;
-            CompilationPipeline.compilationFinished -= OnCompilationFinished;
-            SessionState.EraseString(failureKey);
-            args.compilationCheckpoint = null;
-        }
     }
 
     static async Task RunUpdate(ProcessStartInfo startInfo, string operation)
@@ -241,8 +265,7 @@ static class Builder_Tools
         buildParameters.BuildBundleType = (int)EBundleType.RawBundle;
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
         buildParameters.PackageName = PackageName;
-        GetBuildPackageVersion(PackageName,out var vsStr);
-        buildParameters.PackageVersion = args.vs = ResolveVersion(vs, vsStr);
+        buildParameters.PackageVersion = args.vs = ResolveVersion(vs, GetNextBuildVersion(PackageName));
         buildParameters.VerifyBuildingResult = true;
         buildParameters.FileNameStyle = fileNameStyle;
         buildParameters.ClearBuildCacheFiles = clearBuildCache;
@@ -286,8 +309,7 @@ static class Builder_Tools
         buildParameters.BuildBundleType = (int)EBundleType.AssetBundle;
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
         buildParameters.PackageName = PackageName;
-        GetBuildPackageVersion(PackageName, out var vsStr);
-        buildParameters.PackageVersion = args.vs = ResolveVersion(vs, vsStr);
+        buildParameters.PackageVersion = args.vs = ResolveVersion(vs, GetNextBuildVersion(PackageName));
         buildParameters.EnableSharePackRule = true;
         buildParameters.VerifyBuildingResult = true;
         buildParameters.FileNameStyle = fileNameStyle;
@@ -352,13 +374,7 @@ static class Builder_Tools
     // ============================================================
     public static async IAsyncEnumerable<string> Up_Bundles(BuilderArgs args)
     {
-        string outputRoot = BundleBuilderHelper.GetDefaultBuildOutputRoot();
-        BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
-        string package = args.PackageName;
-        if (string.IsNullOrWhiteSpace(package) || package == "." || package == ".." ||
-            package.IndexOfAny(new[] { '/', '\\', ':' }) >= 0)
-            throw new ArgumentException("PackageName 必须是单个目录名");
-        string packageDir = Path.Combine(outputRoot, target.ToString(), package);
+        string packageDir = GetPackageOutputDirectory(args.PackageName);
         if (!Directory.Exists(packageDir)) throw new DirectoryNotFoundException($"包目录不存在: {packageDir}");
         string version = args.vs;
         if (string.IsNullOrEmpty(version))
@@ -386,36 +402,29 @@ static class Builder_Tools
         return version;
     }
 
-    static bool GetBuildPackageVersion(string packageName, out string vs)
+    static string GetPackageOutputDirectory(string packageName)
     {
-        string dir = $"{BundleBuilderHelper.GetDefaultBuildOutputRoot()}/{EditorUserBuildSettings.activeBuildTarget}/{packageName}";
+        if (string.IsNullOrWhiteSpace(packageName) || packageName == "." || packageName == ".." ||
+            packageName.IndexOfAny(new[] { '/', '\\', ':' }) >= 0)
+            throw new ArgumentException("PackageName 必须是单个目录名");
+        return Path.Combine(BundleBuilderHelper.GetDefaultBuildOutputRoot(), EditorUserBuildSettings.activeBuildTarget.ToString(), packageName);
+    }
 
-        if (Directory.Exists(dir))
-        {
-            var ds = Directory.GetDirectories(dir)
-            .Select(t => new DirectoryInfo(t))
-            .Where(t => Version.TryParse(t.Name, out _))
-            .ToList();
-            ds.Sort((x, y) =>
-            {
-                Version v1 = new Version(x.Name);
-                Version v2 = new Version(y.Name);
-                return v1.CompareTo(v2);
-            });
+    static IEnumerable<string> BuildVersions(string packageName)
+    {
+        string root = GetPackageOutputDirectory(packageName);
+        if (!Directory.Exists(root)) return Enumerable.Empty<string>();
+        return Directory.EnumerateDirectories(root)
+            .Where(dir => Version.TryParse(Path.GetFileName(dir), out _))
+            .OrderByDescending(dir => new Version(Path.GetFileName(dir)));
+    }
 
-            if (!Version.TryParse(ds.LastOrDefault()?.Name, out var ret))
-            {
-                vs = "1.0.0";
-                return false;
-            }
-            vs = $"{ret.Major}.{ret.Minor}.{ret.Build + 1}";
-            return true;
-        }
-        else
-        {
-            vs = "1.0.0";
-            return false;
-        }
+    static string GetNextBuildVersion(string packageName)
+    {
+        string latest = BuildVersions(packageName).FirstOrDefault();
+        if (latest == null) return "1.0.0";
+        var version = new Version(Path.GetFileName(latest));
+        return $"{version.Major}.{version.Minor}.{version.Build + 1}";
     }
 
     // ============================================================

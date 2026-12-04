@@ -1,3 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+/Client/Tools/RPC/Start-RpcServer.command text eol=lf
 cudnn64_7.dll filter=lfs diff=lfs merge=lfs -text

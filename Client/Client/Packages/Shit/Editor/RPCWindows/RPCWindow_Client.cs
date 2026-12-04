@@ -148,11 +148,12 @@ partial class RPCWindow
                                     entry.SetOverride(tab.argumentType, field.Name, RPCArgumentTypes.Token(value), (bool?)item["enabled"] != false);
                             }
                         string code = EditorPrefs.GetString($"{window.GetCombineKey("RPC_VerifyCode")}_{entry.id}", "");
-                        if (code.Length > 0) entry.SetOverride(tab.argumentType, nameof(RPCArgs.verifyCode), code, true);
+                        if (code.Length > 0) entry.SetOverride(tab.argumentType, nameof(RPCArgs.code), code, true);
                     }
                     foreach (var item in entry.overrides)
                     {
                         if (item == null || item.field == null) throw new JsonSerializationException("重载字段配置无效");
+                        if (item.field == RPCArgs.LegacyCode) item.field = nameof(RPCArgs.code);
                         item.value ??= JValue.CreateNull();
                         var field = Array.Find(fields, f => f.Name == item.field);
                         if (item.type == tab.argumentType && field != null)
@@ -433,6 +434,11 @@ partial class RPCWindow
             if (entry != null && id != tab.argumentType)
                 throw new JsonSerializationException($"连接使用 {tab.Arguments.GetType().Name}，剪贴板为 {type.Name}。可先粘贴到页参数。");
             var members = RPCArgumentTypes.Fields(type).ToDictionary(field => field.Name, StringComparer.Ordinal);
+            if (!fields.ContainsKey(nameof(RPCArgs.code)) && fields.TryGetValue(RPCArgs.LegacyCode, out var legacyCode))
+            {
+                fields.Remove(RPCArgs.LegacyCode);
+                fields[nameof(RPCArgs.code)] = legacyCode;
+            }
             if (fields.Count != members.Count || members.Keys.Any(name => !fields.ContainsKey(name)))
                 throw new JsonSerializationException($"{type.Name} 的字段已变更，请重新复制整组参数");
             var args = RPCArgumentTypes.Read(type, fields);
@@ -457,7 +463,8 @@ partial class RPCWindow
                     if (!(saved is JObject overrides)) throw new JsonSerializationException("覆盖设置格式无效");
                     foreach (var property in overrides.Properties())
                     {
-                        if (!members.TryGetValue(property.Name, out var field) || !(property.Value is JObject item) ||
+                        string fieldName = property.Name == RPCArgs.LegacyCode ? nameof(RPCArgs.code) : property.Name;
+                        if (!members.TryGetValue(fieldName, out var field) || !(property.Value is JObject item) ||
                             item[nameof(FieldOverride.enabled)]?.Type != JTokenType.Boolean || !item.TryGetValue(nameof(FieldOverride.value), out var value))
                             throw new JsonSerializationException($"覆盖字段 {property.Name} 无效");
                         next.Add(new FieldOverride { type = id, field = field.Name, enabled = (bool)item[nameof(FieldOverride.enabled)],
@@ -478,7 +485,7 @@ partial class RPCWindow
 
         static VisualElement FieldInput(VisualElement parent, FieldInfo field, object value, Action<object> change)
         {
-            string label = field.Name == nameof(RPCArgs.verifyCode) ? "校验码" : field.Name;
+            string label = field.Name == nameof(RPCArgs.code) ? "校验码" : field.Name;
             if (field.FieldType == typeof(bool))
             {
                 var input = new Toggle(label) { value = (bool)value };

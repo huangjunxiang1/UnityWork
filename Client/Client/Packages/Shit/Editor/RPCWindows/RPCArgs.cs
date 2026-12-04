@@ -11,7 +11,8 @@ using UnityEngine;
 [Serializable]
 public class RPCArgs
 {
-    public string verifyCode = "";
+    public string code = "";
+    internal const string LegacyCode = "verifyCode";
 }
 
 internal static class RPCArgumentTypes
@@ -64,7 +65,8 @@ internal static class RPCArgumentTypes
     {
         var args = Create(type);
         foreach (var field in Fields(type, checkpoint))
-            if (data.TryGetValue(field.Name, out var value))
+            if (data.TryGetValue(field.Name, out var value) ||
+                (field.Name == nameof(RPCArgs.code) && data.TryGetValue(RPCArgs.LegacyCode, out value)))
                 field.SetValue(args, ConvertField(field, value));
         return args;
     }

@@ -372,7 +372,7 @@ partial class RPCWindow
 
         bool VerifyRequest(TcpClient tcp, RPCCommand cmd, RPCResult result)
         {
-            var token = cmd.arguments?[nameof(RPCArgs.verifyCode)];
+            var token = cmd.arguments?[nameof(RPCArgs.code)] ?? cmd.arguments?[RPCArgs.LegacyCode];
             string code = token?.Type == JTokenType.String ? (string)token : "";
             if (!_enableVerifyCode || (!string.IsNullOrEmpty(code) && code == _VerifyCode))
             {

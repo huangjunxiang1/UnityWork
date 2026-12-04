@@ -1,0 +1,25 @@
+{
+  "servers": [
+    {
+      "ip": "127.0.0.1",
+      "port": 8888,
+      "projects": [ "../../Client" ]
+    }
+  ],
+  "methods": [],
+  "arguments": {
+    "type": "Builder_raw, Game.Editor",
+    "fields": {
+      "code": "",
+      "PackageName": "Raw",
+      "vs": "",
+      "upmethod": "ssh",
+      "url": "",
+      "user": "",
+      "pass": "",
+      "sshKey": "",
+      "path": "",
+      "uploadConcurrency": 4
+    }
+  }
+}
