@@ -31,7 +31,7 @@ class GPUInstanceRender : SObject
             args[i] = arg;
             this.mesh.Add(mesh);
             mat.EnableKeyword(ShaderProperties.Shader_Graphs_HexLit.KW_INSTANCE_ON);
-            mat.SetInt(ShaderProperties.vertex.PT_offsetIndex, maxInstance * i);
+            mat.SetInt(ShaderProperties.Shader_Graphs_HexLit.PT_offsetIndex, maxInstance * i);
             this.RenderParams[i] = new(mat);
             this.RenderParams[i].worldBounds = new Bounds(Vector3.zero, Vector3.one * float.MaxValue);
         }

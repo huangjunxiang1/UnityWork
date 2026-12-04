@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text;
 using Unity.Mathematics;
 using UnityEngine;
-using static ShaderProperties;
 
 [Scene(AssetsID.Res.scene.Emerge)]
 public class EmergeScene : Scene
@@ -29,8 +28,8 @@ public class EmergeScene : Scene
         emerge.unitDir.Clear();
 
         material = new Material(Loader.Load<Shader>(AssetsID.Res.shader.EmergeView));
-        material.SetBuffer(ShaderProperties.Emerge.PT_kingLand, emerge.kingLand);
-        material.SetBuffer(ShaderProperties.Emerge.PT_unitLand, emerge.unitLand);
+        material.SetBuffer(ShaderProperties.Shader_Graphs_EmergeView.PT_kingLand, emerge.kingLand);
+        material.SetBuffer(ShaderProperties.Shader_Graphs_EmergeView.PT_unitLand, emerge.unitLand);
 
         int[] tmp = new int[emerge.kingLand.count];
         for (int i = 0; i < 3; i++)

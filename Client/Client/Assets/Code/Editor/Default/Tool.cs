@@ -700,156 +700,44 @@ public class Tool
         code.AppendLine("using Unity.Mathematics;");
         code.AppendLine();
 
-        string[] paths = Directory.GetFiles($"{Application.dataPath}/Res/Shader/", "*.compute", SearchOption.AllDirectories);
-        foreach (string path in paths)
+        var paths = Directory.GetFiles("Assets/Res/Shader", "*.compute", SearchOption.AllDirectories);
+        Array.Sort(paths, StringComparer.Ordinal);
+        foreach (string file in paths)
         {
-            var fi = new FileInfo(path);
-            string fileName = fi.Name.Split('.').FirstOrDefault();
+            string path = file.Replace('\\', '/');
+            string fileName = Path.GetFileNameWithoutExtension(path);
+            var bindings = ComputeShaderBindings.Read(path);
+            var kernels = bindings.kernels.Values;
             code.AppendLine($"public partial class ComputeShader_{fileName}");
             code.AppendLine($"{{");
             code.AppendLine($"    public ComputeShader_{fileName}()");
             code.AppendLine($"    {{");
             code.AppendLine($"        this.Shader = Game.Loader.Load<ComputeShader>(AssetsID.Res.shader.{fileName});");
 
-            var codes = File.ReadAllLines(path.ToFullPath()).ToList();
-            for (int i = 0; i < codes.Count; i++)
-            {
-                if (codes[i].StartsWith("//"))
-                    continue;
-                if (codes[i].StartsWith("#include"))
-                {
-                    var spath = $"{fi.Directory}/{codes[i].Split(new char[] { ' ', '"' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault()}";
-                    codes.AddRange(File.ReadAllLines(spath));
-                }
-            }
-            List<string> tmp = new();
-            for (int i = 0; i < codes.Count; i++)
-            {
-                if (codes[i].TrimStart(' ').StartsWith("//"))
-                    continue;
-                tmp.Add(codes[i]);
-            }
-            codes = tmp;
-
-            Dictionary<string, KernelParse> map = new();
-            HashSet<string> buffNames = new HashSet<string>();
-            HashSet<string> textureNames = new HashSet<string>();
-            for (int i = 0; i < codes.Count; i++)
-            {
-                var line = codes[i];
-                var ps = line.Split(new char[] { ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
-                if (ps.Length > 0)
-                {
-                    if (ps[0].Contains("Buffer"))
-                        buffNames.Add(ps[1]);
-                    else if (ps[0].ToLower().Contains("texture"))
-                        textureNames.Add(ps[1]);
-                }
-            }
-            for (int i = 0; i < codes.Count; i++)
-            {
-                var line = codes[i];
-                var ps = line.Split(new char[] { ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
-                if (line.StartsWith("#pragma kernel"))
-                {
-                    string kernel = ps[2];
-                    KernelParse kp = new();
-                    parseKernel(codes, i + 1, map[kernel] = new() { kernel = kernel }, buffNames, textureNames);
-                }
-            }
-
-            // ============================================================
-            // 收集所有 kernel 用到的唯一 buffer / texture 名字
-            // ============================================================
-            HashSet<string> allBuffNames = new HashSet<string>();
-            HashSet<string> allTextureNames = new HashSet<string>();
-            foreach (var key in map.Values)
-            {
-                foreach (var b in key.buffs) allBuffNames.Add(b);
-                foreach (var t in key.textures) allTextureNames.Add(t);
-            }
+            var allBuffNames = new SortedSet<string>(kernels.SelectMany(k => k.buffers), StringComparer.Ordinal);
+            var allTextureNames = new SortedSet<string>(kernels.SelectMany(k => k.textures), StringComparer.Ordinal);
+            if (allBuffNames.Overlaps(allTextureNames) || bindings.uniforms.Keys.Any(n => allBuffNames.Contains(n) || allTextureNames.Contains(n)))
+                throw new InvalidDataException($"{path}: 同名参数在不同编译结果中具有不同的资源类型。");
 
             // 构造函数里 FindKernel
-            foreach (var key in map.Values)
-                code.AppendLine($"        {key.kernel}_kernel = Shader.FindKernel(\"{key.kernel}\");");
+            foreach (var key in kernels)
+                code.AppendLine($"        {key.name}_kernel = Shader.FindKernel(\"{key.name}\");");
             code.AppendLine($"    }}");
             code.AppendLine();
             code.AppendLine($"    public ComputeShader Shader {{ get; private set; }}");
             code.AppendLine();
 
             // ============================================================
-            // 普通字段（int / float / bool 等）
+            // 普通字段
             // ============================================================
-            for (int i = 0; i < codes.Count; i++)
-            {
-                var line = codes[i];
-                if (line.StartsWith("void") || line.StartsWith("struct"))
-                {
-                    for (int j = i + 1; j < codes.Count; j++)
-                    {
-                        if (codes[j] == "}" || codes[j] == "};")
-                        {
-                            i = j + 1;
-                            break;
-                        }
-                    }
-                    continue;
-                }
-                var ps = line.Split(new char[] { ' ', ';' }, StringSplitOptions.RemoveEmptyEntries);
-                bool isField = (line.StartsWith("int") && line.TrimEnd(' ').EndsWith(';'))
-                            || (line.StartsWith("float") && line.TrimEnd(' ').EndsWith(';'))
-                            || (line.StartsWith("bool") && line.TrimEnd(' ').EndsWith(';'));
-                if (isField)
-                {
-                    bool isArray = ps[0].Contains('2') || ps[0].Contains('3') || ps[0].Contains('4');
-                    code.AppendLine($"    {ps[0]} _{ps[1]};");
-                    code.AppendLine($"    public {ps[0]} {ps[1]}");
-                    code.AppendLine($"    {{");
-                    code.AppendLine($"        get => _{ps[1]};");
-                    code.AppendLine($"        set");
-                    code.AppendLine($"        {{");
-                    code.AppendLine($"            _{ps[1]} = value;");
-                    string apiName = null;
-                    if (ps[0].StartsWith("int")) apiName = "Int";
-                    if (ps[0].StartsWith("float")) apiName = "Float";
-                    if (ps[0].StartsWith("bool")) apiName = "Bool";
-                    if (isArray)
-                    {
-                        var s = ps[0].Replace("int", null).Replace("float", null).Replace("bool", null).Split('x');
-                        code.Append($"            Shader.Set{apiName}s(\"{ps[1]}\"");
-                        if (s.Length == 1)
-                        {
-                            int len = int.Parse(s[0]);
-                            for (int k = 0; k < len; k++)
-                                code.Append($", value[{k}]");
-                        }
-                        else if (s.Length == 2)
-                        {
-                            int len1 = int.Parse(s[1]);
-                            int len2 = int.Parse(s[0]);
-                            for (int m = 0; m < len1; m++)
-                            {
-                                for (int n = 0; n < len2; n++)
-                                {
-                                    code.Append($", value[{m}][{n}]");
-                                }
-                            }
-                        }
-                        code.AppendLine(");");
-                    }
-                    else
-                        code.AppendLine($"            Shader.Set{apiName}(\"{ps[1]}\", value);");
-                    code.AppendLine($"        }}");
-                    code.AppendLine($"    }}");
-                    code.AppendLine();
-                }
-            }
+            foreach (var field in bindings.uniforms)
+                AppendComputeUniform(code, field.Key, field.Value);
 
             // ============================================================
             // Kernel 索引字段（每个 kernel 一个）
             // ============================================================
-            foreach (var key in map.Values)
-                code.AppendLine($"    public int {key.kernel}_kernel {{ get; private set; }}");
+            foreach (var key in kernels)
+                code.AppendLine($"    public int {key.name}_kernel {{ get; private set; }}");
 
             // ============================================================
             // Buffer 字段（每个 buffer 唯一一份，setter 自动绑定所有引用的 kernel）
@@ -869,10 +757,10 @@ public class Tool
                 code.AppendLine($"            _{item} = value;");
                 code.AppendLine($"            if (value != null && value.IsValid())");
                 code.AppendLine($"            {{");
-                foreach (var key in map.Values)
+                foreach (var key in kernels)
                 {
-                    if (key.buffs.Contains(item))
-                        code.AppendLine($"                Shader.SetBuffer({key.kernel}_kernel, \"{item}\", value);");
+                    if (key.buffers.Contains(item))
+                        code.AppendLine($"                Shader.SetBuffer({key.name}_kernel, \"{item}\", value);");
                 }
                 code.AppendLine($"            }}");
                 code.AppendLine($"        }}");
@@ -894,10 +782,10 @@ public class Tool
                 code.AppendLine($"        {{");
                 code.AppendLine($"            _{item} = value;");
                 code.AppendLine($"            if (value == null) return;");
-                foreach (var key in map.Values)
+                foreach (var key in kernels)
                 {
                     if (key.textures.Contains(item))
-                        code.AppendLine($"            Shader.SetTexture({key.kernel}_kernel, \"{item}\", value);");
+                        code.AppendLine($"            Shader.SetTexture({key.name}_kernel, \"{item}\", value);");
                 }
                 code.AppendLine($"        }}");
                 code.AppendLine($"    }}");
@@ -907,18 +795,19 @@ public class Tool
             // ============================================================
             // 每个 kernel 的 Dispatch 方法
             // ============================================================
-            foreach (var key in map.Values)
+            foreach (var key in kernels)
             {
-                code.AppendLine($"    public void {key.kernel}_Dispatch(int2 dispatch_xy) => {key.kernel}_Dispatch(dispatch_xy.x, dispatch_xy.y);");
-                code.AppendLine($"    public void {key.kernel}_Dispatch(int3 dispatch_xyz) => {key.kernel}_Dispatch(dispatch_xyz.x, dispatch_xyz.y, dispatch_xyz.z);");
-                code.AppendLine($"    public void {key.kernel}_Dispatch(int dispatch_x = 1, int dispatch_y = 1, int dispatch_z = 1)");
+                code.AppendLine($"    public void {key.name}_Dispatch(int2 dispatch_xy) => {key.name}_Dispatch(dispatch_xy.x, dispatch_xy.y);");
+                code.AppendLine($"    public void {key.name}_Dispatch(int3 dispatch_xyz) => {key.name}_Dispatch(dispatch_xyz.x, dispatch_xyz.y, dispatch_xyz.z);");
+                code.AppendLine($"    public void {key.name}_Dispatch(int dispatch_x = 1, int dispatch_y = 1, int dispatch_z = 1)");
                 code.AppendLine("    {");
-                code.AppendLine($"        dispatch_x = (dispatch_x - 1) / {key.threadX} + 1;");
-                code.AppendLine($"        dispatch_y = (dispatch_y - 1) / {key.threadY} + 1;");
-                code.AppendLine($"        dispatch_z = (dispatch_z - 1) / {key.threadZ} + 1;");
-                code.AppendLine($"        {key.kernel}_DispatchThreadXYZ(dispatch_x, dispatch_y, dispatch_z);");
+                code.AppendLine($"        Shader.GetKernelThreadGroupSizes({key.name}_kernel, out uint x, out uint y, out uint z);");
+                code.AppendLine("        dispatch_x = (dispatch_x - 1) / (int)x + 1;");
+                code.AppendLine("        dispatch_y = (dispatch_y - 1) / (int)y + 1;");
+                code.AppendLine("        dispatch_z = (dispatch_z - 1) / (int)z + 1;");
+                code.AppendLine($"        {key.name}_DispatchThreadXYZ(dispatch_x, dispatch_y, dispatch_z);");
                 code.AppendLine("    }");
-                code.AppendLine($"    public void {key.kernel}_DispatchThreadXYZ(int threadx = 1, int thready = 1, int threadz = 1) => Shader.Dispatch({key.kernel}_kernel, threadx, thready, threadz);");
+                code.AppendLine($"    public void {key.name}_DispatchThreadXYZ(int threadx = 1, int thready = 1, int threadz = 1) => Shader.Dispatch({key.name}_kernel, threadx, thready, threadz);");
                 code.AppendLine();
             }
 
@@ -937,52 +826,51 @@ public class Tool
             code.AppendLine($"}}");
         }
 
-        File.WriteAllText(Application.dataPath + $"/Code/Hotfix/_Gen/ComputerShaderCode.cs", code.ToString());
+        const string output = "Assets/Code/HotFix/_Gen/ComputerShaderCode.cs";
+        string content = code.ToString();
+        if (!File.Exists(output) || File.ReadAllText(output) != content) File.WriteAllText(output, content);
         AssetDatabase.Refresh();
     }
-    static void parseKernel(List<string> codes, int startIndex, KernelParse kp, HashSet<string> buffNames, HashSet<string> textureNames)
+    static void AppendComputeUniform(StringBuilder code, string name, string type)
     {
-        for (int i = startIndex; i < codes.Count; i++)
+        string scalar = type.TrimEnd('2', '3', '4', 'x');
+        string shape = type.Substring(scalar.Length);
+        string api;
+        var values = new List<string>();
+        if (shape.Length == 0)
         {
-            var line = codes[i];
-            if (line.StartsWith($"void {kp.kernel}"))
+            api = scalar == "float" ? "Float" : scalar == "bool" ? "Bool" : "Int";
+            values.Add(scalar == "uint" ? "unchecked((int)value)" : "value");
+        }
+        else
+        {
+            api = scalar == "float" ? "Floats" : "Ints";
+            bool matrix = shape.Length == 3;
+            int rows = shape[0] - '0';
+            int columns = matrix ? shape[2] - '0' : 1;
+            for (int col = 0; col < columns; col++)
             {
-                var numthreads = codes[i - 1].Split(new char[] { ',', ' ', '(', ')', ';' }, StringSplitOptions.RemoveEmptyEntries);
-                kp.threadX = int.Parse(numthreads[1]);
-                kp.threadY = int.Parse(numthreads[2]);
-                kp.threadZ = int.Parse(numthreads[3]);
-
-                string combine = "";
-                for (int j = i + 2; j < codes.Count; j++)
+                for (int row = 0; row < rows; row++)
                 {
-                    if (codes[j].StartsWith("}"))
-                        break;
-                    combine += codes[j];
+                    string v = matrix ? $"value[{col}][{row}]" : $"value[{row}]";
+                    values.Add(scalar == "uint" ? $"unchecked((int){v})" : scalar == "bool" ? $"{v} ? 1 : 0" : v);
                 }
-
-                //里面有字段访问就算  注释的代码也算 简单计算
-                foreach (var bn in buffNames)
-                {
-                    if (combine.Contains(bn))
-                        kp.buffs.Add(bn);
-                }
-                foreach (var bn in textureNames)
-                {
-                    if (combine.Contains(bn))
-                        kp.textures.Add(bn);
-                }
-                return;
+                // HLSL 常量缓冲区的矩阵列从 16 字节边界开始。
+                if (col + 1 < columns)
+                    for (int pad = rows; pad < 4; pad++) values.Add("0");
             }
         }
-    }
-    class KernelParse
-    {
-        public string kernel;
-        public int threadX;
-        public int threadY;
-        public int threadZ;
-        public HashSet<string> buffs = new();
-        public HashSet<string> textures = new();
+        code.AppendLine($"    {type} _{name};");
+        code.AppendLine($"    public {type} {name}");
+        code.AppendLine("    {");
+        code.AppendLine($"        get => _{name};");
+        code.AppendLine("        set");
+        code.AppendLine("        {");
+        code.AppendLine($"            _{name} = value;");
+        code.AppendLine($"            Shader.Set{api}(\"{name}\", {string.Join(", ", values)});");
+        code.AppendLine("        }");
+        code.AppendLine("    }");
+        code.AppendLine();
     }
 
     [MenuItem("Tools/生成pb", false, int.MaxValue - 10)]

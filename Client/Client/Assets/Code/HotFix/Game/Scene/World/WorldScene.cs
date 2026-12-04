@@ -45,7 +45,7 @@ class WorldScene : Scene
         gridCulling = new();
         gridCulling.wall_args = wall_render.ArgsBuffer;
         gridCulling.wall_Visible = wall_render.VisibleBuffer;
-        gridCulling.wall_datas = wall_render.GetOrCreateBuffer<float2>(ShaderProperties.vertex.PT_wall_datas);
+        gridCulling.wall_datas = wall_render.GetOrCreateBuffer<float2>(ShaderProperties.Shader_Graphs_Hex2Lit.PT_wall_datas);
 
         List<GameObject> lst = new();
         for (int i = 0; i < GPUConstDefine.Tree_TypeCount; i++)
@@ -57,7 +57,7 @@ class WorldScene : Scene
         tree_render = new GPUInstanceRender(lst, viewEnable: true, maxInstance: ((Hex.Hex_GridCount * 3 - 1) / 32 + 1) * 32 * 9);
         gridCulling.tree_args = tree_render.ArgsBuffer;
         gridCulling.tree_Visible = tree_render.VisibleBuffer;
-        gridCulling.tree_datas = tree_render.GetOrCreateBuffer<float2>(ShaderProperties.vertex.PT_tree_datas);
+        gridCulling.tree_datas = tree_render.GetOrCreateBuffer<float2>(ShaderProperties.Shader_Graphs_TreeLit.PT_tree_datas);
         this.AddChild(tree_render);
 
         gridCulling.maxBatchInstance = tree_render.MaxInstance;

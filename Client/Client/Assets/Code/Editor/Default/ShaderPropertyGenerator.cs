@@ -1,12 +1,14 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 /// <summary>
-/// 扫描项目中所有 Shader 与 HLSL/CGINC 文件，生成包含缓存 PropertyID 的常量类。
+/// 从 Assets/Res 和启用的构建场景收集 Shader，并按 Shader 合并项目内引用的 HLSL/CGINC 声明。
 /// - Shader 与 HLSL 统一输出到 ShaderProperties.cs，类名 ShaderProperties
 /// 统一规则：
 ///   - 属性（Property / HLSL 全局变量） 前缀 PT_
@@ -22,8 +24,13 @@ public static class ShaderPropertyGenerator
     private const string PropPrefix = "PT_";
     private const string KeywordPrefix = "KW_";
 
-    /// <summary>HLSL 是否只处理 Assets/ 下的。</summary>
-    private const bool OnlyProjectHlsl = true;
+    private const string ResourceRoot = "Assets/Res";
+    private static readonly Regex IncludeRegex = new Regex(
+        @"^[ \t]*#[ \t]*include(?:_with_pragmas)?[ \t]*[""<](?<path>[^"">\r\n]+)["">]",
+        RegexOptions.Multiline);
+    private static readonly Regex FunctionSourceRegex = new Regex(
+        @"""m_FunctionSource""\s*:\s*""(?<guid>[0-9a-fA-F]{32})""");
+    private static readonly Regex SourceComments = new Regex(@"/\*[\s\S]*?\*/|//[^\r\n]*");
 
     // HLSL 全局变量声明匹配
     private static readonly Regex HlslGlobalRegex = new Regex(
@@ -32,71 +39,71 @@ public static class ShaderPropertyGenerator
 
     // #pragma multi_compile / shader_feature 解析
     private static readonly Regex PragmaKeywordRegex = new Regex(
-        @"#\s*pragma\s+(?:multi_compile|shader_feature)(?:_local)?(?:_fragment|_vertex)?\s+(?<keywords>[^\r\n]+)",
-        RegexOptions.Compiled);
+        @"^[ \t]*#[ \t]*pragma[ \t]+(?:multi_compile|shader_feature)(?:_local)?(?:_fragment|_vertex|_hull|_domain|_geometry|_raytracing)?[ \t]+(?<keywords>[^\r\n]+)",
+        RegexOptions.Compiled | RegexOptions.Multiline);
 
     [MenuItem(MenuPath)]
     public static void Generate()
     {
         var sb = CreateHeader(TopClassName);
 
+        var shaders = CollectResourceShaders();
         var usedClasses = new HashSet<string>();
         int classCount = 0;
         int fieldCount = 0;
 
-        // ================================================================
-        //  1. 扫描所有 Shader
-        // ================================================================
-        var shaderGuids = AssetDatabase.FindAssets("t:Shader");
-        var shaders = new List<Shader>();
-        foreach (var guid in shaderGuids)
-        {
-            var path = AssetDatabase.GUIDToAssetPath(guid);
-            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
-            if (shader != null) shaders.Add(shader);
-        }
-        shaders.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
-
         foreach (var shader in shaders)
         {
-            if (string.IsNullOrEmpty(shader.name)) continue;
-            if (shader.name.StartsWith("Hidden/")) continue;
-
             string shaderPath = AssetDatabase.GetAssetPath(shader);
-            if (string.IsNullOrEmpty(shaderPath)) continue;
-
             // ---- Properties（过滤 HideInInspector） ----
             var properties = new List<(string type, string rawName)>();
+            var hiddenNames = new HashSet<string>();
             int propCount = shader.GetPropertyCount();
             for (int i = 0; i < propCount; i++)
             {
                 string propName = shader.GetPropertyName(i);
                 if (string.IsNullOrEmpty(propName)) continue;
-                if (IsHiddenProperty(shader, i)) continue;
+                if ((shader.GetPropertyFlags(i) & ShaderPropertyFlags.HideInInspector) != 0)
+                {
+                    hiddenNames.Add(propName);
+                    continue;
+                }
                 properties.Add((shader.GetPropertyType(i).ToString(), propName));
             }
 
             // ---- Keywords（keywordSpace 优先，pragma 兜底） ----
             var keywords = GetShaderLocalKeywords(shader, shaderPath);
 
+            foreach (var include in CollectIncludes(shaderPath))
+            {
+                string content = File.ReadAllText(include);
+                foreach (var property in ParseHlslGlobals(content))
+                    if (!hiddenNames.Contains(property.name)) properties.Add(property);
+                keywords.AddRange(ParseHlslKeywords(content));
+            }
             if (properties.Count == 0 && keywords.Count == 0) continue;
 
             string className = SanitizeClassName(shader.name);
             if (string.IsNullOrEmpty(className)) continue;
-            if (!usedClasses.Add(className)) continue;
+            if (!usedClasses.Add(className))
+            {
+                string guid = AssetDatabase.AssetPathToGUID(shaderPath);
+                className += "_" + guid;
+                if (!usedClasses.Add(className))
+                    throw new InvalidDataException($"Shader 类名冲突: {shader.name} ({shaderPath})");
+            }
 
-            sb.AppendLine($"    /// <summary>Shader: {shader.name}</summary>");
+            sb.AppendLine($"    /// <summary>Shader: {shader.name} ({shaderPath})</summary>");
             sb.AppendLine($"    public static class {className}");
             sb.AppendLine("    {");
 
-            var seenFieldNames = new HashSet<string>();
+            var fieldNames = new Dictionary<string, string>();
 
             // ---- Properties：PT_xxx ----
             foreach (var (type, rawName) in properties)
             {
-                string fieldName = MakeFieldName(PropPrefix, rawName);
-                if (string.IsNullOrEmpty(fieldName)) continue;
-                if (!seenFieldNames.Add(fieldName)) continue;
+                string fieldName = MakeFieldName(PropPrefix, rawName, fieldNames);
+                if (fieldName == null) continue;
 
                 sb.AppendLine($"        /// <summary>{type}  ({rawName})</summary>");
                 sb.AppendLine($"        public static readonly int {fieldName} = Shader.PropertyToID(\"{rawName}\");");
@@ -106,9 +113,8 @@ public static class ShaderPropertyGenerator
             // ---- Keywords：KW_xxx ----
             foreach (var kw in keywords)
             {
-                string fieldName = MakeFieldName(KeywordPrefix, kw);
-                if (string.IsNullOrEmpty(fieldName)) continue;
-                if (!seenFieldNames.Add(fieldName)) continue;
+                string fieldName = MakeFieldName(KeywordPrefix, kw, fieldNames);
+                if (fieldName == null) continue;
 
                 sb.AppendLine($"        /// <summary>Keyword  ({kw})</summary>");
                 sb.AppendLine($"        public const string {fieldName} = \"{kw}\";");
@@ -121,79 +127,6 @@ public static class ShaderPropertyGenerator
             classCount++;
         }
 
-        // ================================================================
-        //  2. 扫描 HLSL/CGINC 文件
-        // ================================================================
-        var hlslGuids = AssetDatabase.FindAssets("t:ShaderInclude");
-        var hlslPaths = new List<string>();
-        foreach (var guid in hlslGuids)
-        {
-            var path = AssetDatabase.GUIDToAssetPath(guid);
-            if (string.IsNullOrEmpty(path)) continue;
-            if (!path.EndsWith(".hlsl") && !path.EndsWith(".cginc")) continue;
-            if (OnlyProjectHlsl && !path.StartsWith("Assets/")) continue;
-            hlslPaths.Add(path);
-        }
-        hlslPaths.Sort(string.CompareOrdinal);
-
-        foreach (var hlslPath in hlslPaths)
-        {
-            string content;
-            try { content = File.ReadAllText(Path.GetFullPath(hlslPath)); }
-            catch { continue; }
-
-            // ---- HLSL 全局变量 ----
-            var globals = ParseHlslGlobals(content);
-
-            // ---- HLSL Keywords ----
-            var hlslKeywords = ParseHlslKeywords(content);
-
-            if (globals.Count == 0 && hlslKeywords.Count == 0) continue;
-
-            string fileName = Path.GetFileNameWithoutExtension(hlslPath);
-            string className = SanitizeClassName(fileName);
-            if (string.IsNullOrEmpty(className)) continue;
-            if (!usedClasses.Add(className)) continue;
-
-            sb.AppendLine($"    /// <summary>HLSL: {hlslPath}</summary>");
-            sb.AppendLine($"    public static class {className}");
-            sb.AppendLine("    {");
-
-            var seenFieldNames = new HashSet<string>();
-
-            // ---- HLSL 全局变量：PT_xxx ----
-            foreach (var (type, rawName) in globals)
-            {
-                string fieldName = MakeFieldName(PropPrefix, rawName);
-                if (string.IsNullOrEmpty(fieldName)) continue;
-                if (!seenFieldNames.Add(fieldName)) continue;
-
-                sb.AppendLine($"        /// <summary>{type}  ({rawName})</summary>");
-                sb.AppendLine($"        public static readonly int {fieldName} = Shader.PropertyToID(\"{rawName}\");");
-                fieldCount++;
-            }
-
-            // ---- HLSL Keywords：KW_xxx ----
-            foreach (var kw in hlslKeywords)
-            {
-                string fieldName = MakeFieldName(KeywordPrefix, kw);
-                if (string.IsNullOrEmpty(fieldName)) continue;
-                if (!seenFieldNames.Add(fieldName)) continue;
-
-                sb.AppendLine($"        /// <summary>Keyword  ({kw})</summary>");
-                sb.AppendLine($"        public const string {fieldName} = \"{kw}\";");
-                fieldCount++;
-            }
-
-            sb.AppendLine("    }");
-            sb.AppendLine();
-
-            classCount++;
-        }
-
-        // ================================================================
-        //  收尾并写入
-        // ================================================================
         sb.AppendLine("}");
 
         WriteFile(OutputPath, sb.ToString());
@@ -206,40 +139,155 @@ public static class ShaderPropertyGenerator
     //                          辅助方法
     // ================================================================
 
+    private static List<Shader> CollectResourceShaders()
+    {
+        if (!AssetDatabase.IsValidFolder(ResourceRoot))
+            throw new DirectoryNotFoundException(ResourceRoot);
+
+        var roots = new List<string>();
+        foreach (string guid in AssetDatabase.FindAssets("", new[] { ResourceRoot }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            if (!AssetDatabase.IsValidFolder(path)) roots.Add(path);
+        }
+        foreach (var scene in EditorBuildSettings.scenes)
+            if (scene.enabled && !string.IsNullOrEmpty(scene.path)) roots.Add(scene.path);
+
+        var shaders = new HashSet<Shader>();
+        foreach (string path in AssetDatabase.GetDependencies(roots.ToArray(), true))
+        {
+            var type = AssetDatabase.GetMainAssetTypeAtPath(path);
+            if (type == typeof(Shader))
+                shaders.Add(AssetDatabase.LoadAssetAtPath<Shader>(path));
+            else if (type == typeof(Material))
+                shaders.Add(AssetDatabase.LoadAssetAtPath<Material>(path)?.shader);
+            else if (type == typeof(GameObject))
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab) CollectRendererShaders(prefab, shaders);
+            }
+            else if (type == typeof(SceneAsset))
+                CollectSceneShaders(path, shaders);
+            // A serialized asset or imported model can contain materials as sub-assets.
+            if (path.EndsWith(".asset", System.StringComparison.OrdinalIgnoreCase) ||
+                (type == typeof(GameObject) && AssetImporter.GetAtPath(path) is ModelImporter))
+                foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                    if (asset is Material material) shaders.Add(material.shader);
+        }
+
+        shaders.Remove(null);
+        var ordered = new List<Shader>(shaders);
+        ordered.Sort((a, b) =>
+        {
+            int byName = string.CompareOrdinal(a.name, b.name);
+            return byName != 0 ? byName : string.CompareOrdinal(AssetDatabase.GetAssetPath(a), AssetDatabase.GetAssetPath(b));
+        });
+        return ordered;
+    }
+
+    private static void CollectRendererShaders(GameObject root, HashSet<Shader> shaders)
+    {
+        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            foreach (var material in renderer.sharedMaterials)
+                if (material) shaders.Add(material.shader);
+    }
+
+    private static void CollectSceneShaders(string path, HashSet<Shader> shaders)
+    {
+        var scene = EditorSceneManager.OpenPreviewScene(path);
+        try
+        {
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                CollectRendererShaders(root, shaders);
+                foreach (var component in root.GetComponentsInChildren<Component>(true))
+                {
+                    if (!component || component is Transform) continue;
+#if UGUI
+                    if (component is UnityEngine.UI.Graphic graphic && graphic.material)
+                        shaders.Add(graphic.material.shader);
+#endif
+                    // 读取组件自身的引用，避免沿 Shader 继续收集渲染管线的内部依赖。
+                    using var serialized = new SerializedObject(component);
+                    using var property = serialized.GetIterator();
+                    var visited = new HashSet<long>();
+                    bool enterChildren = true;
+                    while (property.Next(enterChildren))
+                    {
+                        enterChildren = property.propertyType == SerializedPropertyType.Generic ||
+                            (property.propertyType == SerializedPropertyType.ManagedReference && visited.Add(property.managedReferenceId));
+                        if (property.propertyType != SerializedPropertyType.ObjectReference) continue;
+                        var referenced = property.objectReferenceValue;
+                        if (referenced is Material material) shaders.Add(material.shader);
+                        else if (referenced is Shader shader) shaders.Add(shader);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            EditorSceneManager.ClosePreviewScene(scene);
+        }
+    }
+
+    private static SortedSet<string> CollectIncludes(string shaderPath)
+    {
+        var includes = new SortedSet<string>(System.StringComparer.Ordinal);
+        var visited = new HashSet<string>();
+        void Visit(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", System.StringComparison.Ordinal) || !visited.Add(path))
+                return;
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext == ".hlsl" || ext == ".cginc")
+                includes.Add(path);
+            else if (ext != ".shader" && ext != ".shadergraph" && ext != ".shadersubgraph")
+                return;
+
+            string source = File.ReadAllText(path);
+            if (ext == ".shadergraph" || ext == ".shadersubgraph")
+            {
+                foreach (string dependency in AssetDatabase.GetDependencies(path, false))
+                    if (Path.GetExtension(dependency) == ".shadersubgraph") Visit(dependency);
+                foreach (Match match in FunctionSourceRegex.Matches(source))
+                    Visit(AssetDatabase.GUIDToAssetPath(match.Groups["guid"].Value));
+                return;
+            }
+
+            source = SourceComments.Replace(source, " ");
+            foreach (Match match in IncludeRegex.Matches(source))
+            {
+                string include = match.Groups["path"].Value;
+                if (include.StartsWith("Packages/")) continue;
+                if (!include.StartsWith("Assets/")) include = Path.Combine(Path.GetDirectoryName(path), include);
+                include = FileUtil.GetProjectRelativePath(Path.GetFullPath(include).Replace('\\', '/'));
+                if (File.Exists(include)) Visit(include);
+            }
+        }
+        Visit(shaderPath);
+        return includes;
+    }
+
     /// <summary>
     /// 生成带前缀的字段名。去掉原始名称开头的下划线，避免 PT__Color。
     /// 例：_Color -> PT_Color；_EMISSION -> KW_EMISSION。
     /// </summary>
-    private static string MakeFieldName(string prefix, string rawName)
+    private static string MakeFieldName(string prefix, string rawName, Dictionary<string, string> fieldNames)
     {
         if (string.IsNullOrEmpty(rawName)) return null;
 
         string trimmed = rawName.TrimStart('_');
         if (string.IsNullOrEmpty(trimmed)) trimmed = rawName;
 
-        string result = prefix + trimmed;
-
-        if (char.IsDigit(result[0])) result = "_" + result;
-        return result;
-    }
-
-    /// <summary>
-    /// 判断属性是否带有 [HideInInspector]。
-    /// Shader Graph 自动生成的内部属性都会带这个特性，用户 Blackboard 上 Exposed 的不会。
-    /// </summary>
-    private static bool IsHiddenProperty(Shader shader, int index)
-    {
-        try
+        string baseName = prefix + trimmed;
+        string fieldName = baseName;
+        for (int suffix = 2; fieldNames.TryGetValue(fieldName, out var previous); suffix++)
         {
-            var attrs = shader.GetPropertyAttributes(index);
-            if (attrs == null) return false;
-            foreach (var a in attrs)
-            {
-                if (a == "HideInInspector") return true;
-            }
+            if (previous == rawName) return null;
+            fieldName = baseName + "_" + suffix;
         }
-        catch { /* 老版本 Unity 或 API 不可用时不过滤 */ }
-        return false;
+        fieldNames.Add(fieldName, rawName);
+        return fieldName;
     }
 
     private static StringBuilder CreateHeader(string topClassName)
@@ -303,18 +351,7 @@ public static class ShaderPropertyGenerator
 
                 if (!string.IsNullOrEmpty(source))
                 {
-                    foreach (Match m in PragmaKeywordRegex.Matches(source))
-                    {
-                        var tokens = m.Groups["keywords"].Value
-                            .Split(new[] { ' ', '\t', '\r' }, System.StringSplitOptions.RemoveEmptyEntries);
-
-                        foreach (var token in tokens)
-                        {
-                            if (token == "_") continue;
-                            if (token.Length == 0) continue;
-                            result.Add(token);
-                        }
-                    }
+                    result.UnionWith(ParseHlslKeywords(source));
                 }
             }
         }
@@ -331,15 +368,14 @@ public static class ShaderPropertyGenerator
 
         if (string.IsNullOrEmpty(content)) return new List<string>();
 
-        foreach (Match m in PragmaKeywordRegex.Matches(content))
+        foreach (Match m in PragmaKeywordRegex.Matches(SourceComments.Replace(content, " ")))
         {
             var tokens = m.Groups["keywords"].Value
                 .Split(new[] { ' ', '\t', '\r' }, System.StringSplitOptions.RemoveEmptyEntries);
 
             foreach (var token in tokens)
             {
-                if (token == "_") continue;
-                if (token.Length == 0) continue;
+                if (token.Trim('_').Length == 0 || !Regex.IsMatch(token, @"^[A-Za-z_][A-Za-z0-9_]*$")) continue;
                 result.Add(token);
             }
         }
