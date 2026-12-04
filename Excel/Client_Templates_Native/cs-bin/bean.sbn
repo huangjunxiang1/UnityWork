@@ -1,4 +1,4 @@
-﻿using Luban;
+using Luban;
 {{
     parent_def_type = __bean.parent_def_type
     export_fields = __bean.export_fields
@@ -31,7 +31,7 @@ func is_excluded_math_type
     end
     tname = $0.type_name
     dname = declaring_type_name $0
-    excluded = ['float2', 'float3', 'float4', 'int2', 'int3', 'int4', 'vector2', 'vector3', 'vector4', 'Unity.Mathematics.float2', 'Unity.Mathematics.float3', 'Unity.Mathematics.float4', 'Unity.Mathematics.int2', 'Unity.Mathematics.int3', 'Unity.Mathematics.int4']
+    excluded = ['float2', 'float3', 'float4', 'int2', 'int3', 'int4', 'Unity.Mathematics.float2', 'Unity.Mathematics.float3', 'Unity.Mathematics.float4', 'Unity.Mathematics.int2', 'Unity.Mathematics.int3', 'Unity.Mathematics.int4', 'bool2', 'bool3', 'bool4', 'double2', 'double3', 'double4', 'quaternion', 'Unity.Mathematics.bool2', 'Unity.Mathematics.bool3', 'Unity.Mathematics.bool4', 'Unity.Mathematics.double2', 'Unity.Mathematics.double3', 'Unity.Mathematics.double4', 'Unity.Mathematics.quaternion']
     ret (array.contains excluded tname) || (array.contains excluded dname)
 end
 
@@ -73,7 +73,7 @@ func should_dispose_elem
     if is_excluded_math_type $0
         ret false
     end
-    if is_primitive_or_basic_type $0
+    if $0.def_enum != null || is_primitive_or_basic_type $0
         ret false
     end
     ret true

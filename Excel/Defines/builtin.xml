@@ -53,4 +53,68 @@
       <option name="constructor" value="LubanConvert.Convert"/>
     </mapper>
   </bean>
+    <bean name="bool2" valueType="1" sep=",">
+        <var name="x" type="bool"/>
+        <var name="y" type="bool"/>
+        <mapper target="client,clientNative" codeTarget="cs-bin,cs-simple-json,cs-newtonsoft-json">
+            <option name="type" value="Unity.Mathematics.bool2"/>
+            <option name="constructor" value="LubanConvert.Convert"/>
+        </mapper>
+    </bean>
+    <bean name="bool3" valueType="1" sep=",">
+        <var name="x" type="bool"/>
+        <var name="y" type="bool"/>
+        <var name="z" type="bool"/>
+        <mapper target="client,clientNative" codeTarget="cs-bin,cs-simple-json,cs-newtonsoft-json">
+            <option name="type" value="Unity.Mathematics.bool3"/>
+            <option name="constructor" value="LubanConvert.Convert"/>
+        </mapper>
+    </bean>
+    <bean name="bool4" valueType="1" sep=",">
+        <var name="x" type="bool"/>
+        <var name="y" type="bool"/>
+        <var name="z" type="bool"/>
+        <var name="w" type="bool"/>
+        <mapper target="client,clientNative" codeTarget="cs-bin,cs-simple-json,cs-newtonsoft-json">
+            <option name="type" value="Unity.Mathematics.bool4"/>
+            <option name="constructor" value="LubanConvert.Convert"/>
+        </mapper>
+    </bean>
+    <bean name="double2" valueType="1" sep=",">
+        <var name="x" type="double"/>
+        <var name="y" type="double"/>
+        <mapper target="client,clientNative" codeTarget="cs-bin,cs-simple-json,cs-newtonsoft-json">
+            <option name="type" value="Unity.Mathematics.double2"/>
+            <option name="constructor" value="LubanConvert.Convert"/>
+        </mapper>
+    </bean>
+    <bean name="double3" valueType="1" sep=",">
+        <var name="x" type="double"/>
+        <var name="y" type="double"/>
+        <var name="z" type="double"/>
+        <mapper target="client,clientNative" codeTarget="cs-bin,cs-simple-json,cs-newtonsoft-json">
+            <option name="type" value="Unity.Mathematics.double3"/>
+            <option name="constructor" value="LubanConvert.Convert"/>
+        </mapper>
+    </bean>
+    <bean name="double4" valueType="1" sep=",">
+        <var name="x" type="double"/>
+        <var name="y" type="double"/>
+        <var name="z" type="double"/>
+        <var name="w" type="double"/>
+        <mapper target="client,clientNative" codeTarget="cs-bin,cs-simple-json,cs-newtonsoft-json">
+            <option name="type" value="Unity.Mathematics.double4"/>
+            <option name="constructor" value="LubanConvert.Convert"/>
+        </mapper>
+    </bean>
+    <bean name="quaternion" valueType="1" sep=",">
+        <var name="x" type="float"/>
+        <var name="y" type="float"/>
+        <var name="z" type="float"/>
+        <var name="w" type="float"/>
+        <mapper target="client,clientNative" codeTarget="cs-bin,cs-simple-json,cs-newtonsoft-json">
+            <option name="type" value="Unity.Mathematics.quaternion"/>
+            <option name="constructor" value="LubanConvert.Convert"/>
+        </mapper>
+    </bean>
 </module>

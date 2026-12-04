@@ -19,7 +19,7 @@ static class Other
     {
         if (!Application.isPlaying) return;
 
-        TabL.Init(new cfg.Tables(s => new Luban.ByteBuf(File.ReadAllBytes($"{Application.dataPath}/Res/Config/raw/Tabs/bin/{s}.bytes"))));
+        TabL.Init(new cfg.Tables(s => new Luban.ByteBuf(File.ReadAllBytes($"{Application.dataPath}/Res/Config/raw/Tabs/Bytes/{s}.bytes"))));
         TabM.Init(new Native.Tables(s => new Luban.ByteBuf(File.ReadAllBytes($"{Application.dataPath}/Res/Config/raw/Tabs/Native/{s}.bytes"))));
 
         {

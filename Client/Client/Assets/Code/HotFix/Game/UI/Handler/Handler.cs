@@ -22,7 +22,7 @@ static class Handler
         //font.fontAsset = await Game.Loader.LoadAsync<TMPro.TMP_FontAsset>("UI_UIFont");
         //FontManager.RegisterFont(font);
 
-        TabL.Init(new cfg.Tables(s => new Luban.ByteBuf(Pkg.LoadRaw($"raw_bin_{s}"))));
+        TabL.Init(new cfg.Tables(s => new Luban.ByteBuf(Pkg.LoadRaw($"raw_Bytes_{s}"))));
         TabM.Init(new Native.Tables(s => new Luban.ByteBuf(Pkg.LoadRaw($"raw_Native_{s}"))));
     }
 

@@ -160,6 +160,20 @@ public static class AssetsID
         {
             /// <summary>raw_AStarData_Game</summary>
             public const string AStarData_Game = "raw_AStarData_Game";
+            /// <summary>raw_Bytes_tbbycode</summary>
+            public const string Bytes_tbbycode = "raw_Bytes_tbbycode";
+            /// <summary>raw_Bytes_tbempty</summary>
+            public const string Bytes_tbempty = "raw_Bytes_tbempty";
+            /// <summary>raw_Bytes_tblookup</summary>
+            public const string Bytes_tblookup = "raw_Bytes_tblookup";
+            /// <summary>raw_Bytes_tbregiontier</summary>
+            public const string Bytes_tbregiontier = "raw_Bytes_tbregiontier";
+            /// <summary>raw_Bytes_tbtest</summary>
+            public const string Bytes_tbtest = "raw_Bytes_tbtest";
+            /// <summary>raw_Bytes_tbtest2</summary>
+            public const string Bytes_tbtest2 = "raw_Bytes_tbtest2";
+            /// <summary>raw_Bytes_tbtest3</summary>
+            public const string Bytes_tbtest3 = "raw_Bytes_tbtest3";
             /// <summary>raw_Code_code</summary>
             public const string Code_code = "raw_Code_code";
             /// <summary>raw_ComPkg_ComPkg_fui</summary>
@@ -168,18 +182,20 @@ public static class AssetsID
             public const string Lan_Chinese = "raw_Lan_Chinese";
             /// <summary>raw_Lan_English</summary>
             public const string Lan_English = "raw_Lan_English";
+            /// <summary>raw_Native_tbbycode</summary>
+            public const string Native_tbbycode = "raw_Native_tbbycode";
+            /// <summary>raw_Native_tbempty</summary>
+            public const string Native_tbempty = "raw_Native_tbempty";
+            /// <summary>raw_Native_tblookup</summary>
+            public const string Native_tblookup = "raw_Native_tblookup";
+            /// <summary>raw_Native_tbregiontier</summary>
+            public const string Native_tbregiontier = "raw_Native_tbregiontier";
             /// <summary>raw_Native_tbtest</summary>
             public const string Native_tbtest = "raw_Native_tbtest";
             /// <summary>raw_Native_tbtest2</summary>
             public const string Native_tbtest2 = "raw_Native_tbtest2";
             /// <summary>raw_Native_tbtest3</summary>
             public const string Native_tbtest3 = "raw_Native_tbtest3";
-            /// <summary>raw_bin_tbtest</summary>
-            public const string bin_tbtest = "raw_bin_tbtest";
-            /// <summary>raw_bin_tbtest2</summary>
-            public const string bin_tbtest2 = "raw_bin_tbtest2";
-            /// <summary>raw_bin_tbtest3</summary>
-            public const string bin_tbtest3 = "raw_bin_tbtest3";
         }
 
     }
