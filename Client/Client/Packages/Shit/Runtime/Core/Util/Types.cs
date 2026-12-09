@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Core;
+using UnityEngine.Assemblies;
 
 public class Types
 {
@@ -18,7 +19,7 @@ public class Types
         List<Assembly> assemblies = new();
 
         string name = typeof(Types).Assembly.GetName().Name;
-        foreach (var item in AppDomain.CurrentDomain.GetAssemblies())
+        foreach (var item in CurrentAssemblies.GetLoadedAssemblies())
         {
             var n = item.GetName().Name;
             if (n.Contains("Editor") || n.Contains("Test") || n == "Assembly-CSharp")

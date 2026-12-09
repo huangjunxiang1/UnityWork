@@ -5,42 +5,18 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEditor;
-using UnityEditor.Compilation;
-using UnityEditor.PackageManager;
 using UnityEngine;
 using YooAsset;
 using YooAsset.Editor;
 
-[Serializable]
-public class BuilderArgs : RPCArgs
-{
-    public string PackageName = "";
-    public string vs = "";
-    public string upmethod = "ssh";
-    public string url = "";
-    public string user = "";
-    public string pass = "";
-    public string sshKey = "";
-    public string path = "";
-    public int uploadConcurrency = 4;
 
-    [System.Runtime.Serialization.DataMember] internal string compilationCheckpoint;
-}
-
-[Serializable]
-public sealed class BuilderQueryResult
-{
-    public string vs;
-}
-
-[Serializable]
-public sealed class Builder_raw : BuilderArgs
+public class Build_raw
 {
     [RPCQuery]
     static BuilderQueryResult query(Builder_raw args) => Builder_Tools.query(args);
 
     [RPC(1)]
-    static Task GitOrSvnPull(Builder_raw args) => Builder_Tools.GitOrSvnPull(args);
+    static Task GitOrSvnPull(Builder_raw args) => Builder_Tools.GitOrSvnPull();
 
     [RPC(3)]
     static void Build_Bundle(Builder_raw args) => Builder_Tools.Build_Bundle_raw(args);
@@ -48,14 +24,13 @@ public sealed class Builder_raw : BuilderArgs
     [RPC(4)]
     static IAsyncEnumerable<string> Up_Bundles(Builder_raw args) => Builder_Tools.Up_Bundles(args);
 }
-[Serializable]
-public sealed class Builder_res : BuilderArgs
+public class Builde_res
 {
     [RPCQuery]
     static BuilderQueryResult query(Builder_res args) => Builder_Tools.query(args);
 
     [RPC(1)]
-    static Task GitOrSvnPull(Builder_res args) => Builder_Tools.GitOrSvnPull(args);
+    static Task GitOrSvnPull(Builder_res args) => Builder_Tools.GitOrSvnPull();
 
     [RPC(3)]
     static void Build_Bundle(Builder_res args) => Builder_Tools.Build_Bundle_res(args);
@@ -69,7 +44,7 @@ static class Builder_Tools
     {
         string packageName = args.PackageName;
         if (string.IsNullOrWhiteSpace(packageName))
-            throw new ArgumentException("缺少 PackageName，请在 RPC 参数中填写资源包名。");
+            throw new ArgumentException("缺少 PackageName，请在任务参数中填写资源包名。");
         string marker = YooAssetConfiguration.GetPackageVersionFileName(packageName);
         foreach (var dir in BuildVersions(packageName))
         {
@@ -85,73 +60,7 @@ static class Builder_Tools
     // ============================================================
     // Git Pull（自动检测仓库和分支）
     // ============================================================
-    const string CompilationFailure = "Builder_Tools.CompilationFailure";
-
-    public static async Task GitOrSvnPull(BuilderArgs args)
-    {
-        if (PowerShellBuildWorker.IsRunning)
-        {
-            AssetDatabase.DisallowAutoRefresh();
-            try
-            {
-                await UpdateWorkingCopy();
-                PowerShellBuildWorker.RefreshScriptsAfterReturn();
-            }
-            finally { AssetDatabase.AllowAutoRefresh(); }
-            return;
-        }
-
-        // A restored window invocation already reached this marker after the repository update.
-        if (Guid.TryParseExact(args.compilationCheckpoint, "N", out _))
-        {
-            string failure = SessionState.GetString(CompilationFailure + "." + args.compilationCheckpoint, "");
-            if (!string.IsNullOrEmpty(failure)) throw new InvalidOperationException(failure);
-            UnityEngine.Debug.Log("源码已更新，程序集重载后继续构建。");
-            return;
-        }
-        args.compilationCheckpoint = null;
-        await UpdateWorkingCopy();
-
-        var errors = new List<string>();
-        string token = Guid.NewGuid().ToString("N");
-        string failureKey = CompilationFailure + "." + token;
-        bool finished = false;
-        bool compiledAssembly = false;
-        void OnAssemblyCompiled(string assembly, CompilerMessage[] messages)
-        {
-            compiledAssembly = true;
-            errors.AddRange(messages.Where(message => message.type == CompilerMessageType.Error).Select(message => message.message));
-            if (errors.Count > 0)
-                SessionState.SetString(failureKey, "脚本编译失败\n" + string.Join("\n", errors));
-        }
-        void OnCompilationFinished(object context)
-        {
-            finished = true;
-        }
-        CompilationPipeline.assemblyCompilationFinished += OnAssemblyCompiled;
-        CompilationPipeline.compilationFinished += OnCompilationFinished;
-        try
-        {
-            args.compilationCheckpoint = token;
-            AssetDatabase.Refresh();
-            if (!finished && !EditorApplication.isCompiling) CompilationPipeline.RequestScriptCompilation();
-            var deadline = DateTime.UtcNow.AddMinutes(10);
-            while (!finished && DateTime.UtcNow < deadline) await Task.Delay(100);
-            if (errors.Count > 0) throw new InvalidOperationException("脚本编译失败\n" + string.Join("\n", errors));
-            if (!finished) throw new TimeoutException("等待脚本编译超时");
-            while (compiledAssembly && DateTime.UtcNow < deadline) await Task.Delay(100);
-            if (compiledAssembly) throw new TimeoutException("等待程序集重载超时");
-        }
-        finally
-        {
-            CompilationPipeline.assemblyCompilationFinished -= OnAssemblyCompiled;
-            CompilationPipeline.compilationFinished -= OnCompilationFinished;
-            SessionState.EraseString(failureKey);
-            args.compilationCheckpoint = null;
-        }
-    }
-
-    static async Task UpdateWorkingCopy()
+    public static async Task GitOrSvnPull()
     {
         // 从当前 Unity 项目目录向上查找 .git .svn 目录
         string currentDir = Application.dataPath;
@@ -259,7 +168,9 @@ static class Builder_Tools
         var useAssetDependencyDB = BundleBuilderSetting.GetPackageUseAssetDependencyDB(PackageName, PipelineName);
 
         RawFileBuildParameters buildParameters = new RawFileBuildParameters();
-        buildParameters.BuildOutputRoot = BundleBuilderHelper.GetDefaultBuildOutputRoot();
+        // 不同表可能有相同的字节，使用相对路径区分包，同时保持各构建机的哈希一致。
+        buildParameters.IncludePathInHash = true;
+        buildParameters.BuildOutputRoot = Path.GetRelativePath(Directory.GetCurrentDirectory(), BundleBuilderHelper.GetDefaultBuildOutputRoot()).Replace('\\', '/');
         buildParameters.BundledFileRoot = BundleBuilderHelper.GetStreamingAssetsRoot();
         buildParameters.BuildPipeline = PipelineName.ToString();
         buildParameters.BuildBundleType = (int)EBundleType.RawBundle;

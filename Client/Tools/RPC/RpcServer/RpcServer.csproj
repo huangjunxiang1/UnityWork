@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/RpcConsoleFormatter.cs" Link="RpcConsoleFormatter.cs" />
+    <Compile Include="../Shared/RpcProtocol.cs" Link="RpcProtocol.cs" />
+  </ItemGroup>
+</Project>

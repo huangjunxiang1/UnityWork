@@ -26,6 +26,7 @@ using static UnityEditor.Progress;
 using NPOI.SS.Formula.Functions;
 using YooAsset.Editor;
 using YooAsset;
+using UnityEditor.Toolbars;
 
 
 public class Tool
@@ -879,7 +880,9 @@ public class Tool
         ProcessHelper.Execute(Application.dataPath + "/../../../PB/pb_cs.bat");
     }
 
-
+    [MainToolbarElement("全部事项生成", defaultDockPosition = MainToolbarDockPosition.Right)]
+    private static MainToolbarElement CreateButton() =>
+     new MainToolbarButton(new MainToolbarContent("全部事项生成", "全部事项生成"), GenAll);
     [MenuItem("Tools/全部事项生成")]
     static void GenAll()
     {
