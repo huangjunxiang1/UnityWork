@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$CodeDir
+    [string]$CodeDir,
+    [Parameter(Mandatory = $true)]
+    [string]$SchemaFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,7 +10,7 @@ if (-not (Test-Path -LiteralPath $CodeDir -PathType Container)) {
     throw "CodeDir not found: $CodeDir"
 }
 
-[xml]$schema = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../Defines/builtin.xml') -Raw
+[xml]$schema = Get-Content -LiteralPath $SchemaFile -Raw
 $readers = @{ float = 'ReadFloat'; int = 'ReadInt'; bool = 'ReadBool'; double = 'ReadDouble' }
 $mapped = @{}
 $constructors = @{}

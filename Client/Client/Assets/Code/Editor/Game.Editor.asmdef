@@ -26,9 +26,6 @@
     "overrideReferences": true,
     "precompiledReferences": [
         "Mono.Cecil.dll",
-        "NPOI.Core.dll",
-        "NPOI.OOXML.dll",
-        "NPOI.OpenXml4Net.dll",
         "Renci.SshNet.dll"
     ],
     "autoReferenced": true,

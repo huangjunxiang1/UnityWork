@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="PublishDir">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -15,14 +15,10 @@
 
   <ItemGroup>
     <Compile Include="..\..\..\Client\Assets\Code\Editor\Default\ConverTabs\CombineLanguage.cs" Link="CombineLanguage\CombineLanguage.cs" />
-    <Compile Include="..\..\..\Client\Assets\Code\Editor\Default\ConverTabs\ExcelHelper.cs" Link="Refrence\ExcelHelper.cs" />
+    <Compile Include="..\..\..\Client\Assets\Code\Editor\Default\ConverTabs\LanguageCsv.cs" Link="Refrence\LanguageCsv.cs" />
     <Compile Include="..\..\..\Client\Assets\Code\Editor\Default\ConverTabs\LubanTabToLanguage.cs" Link="LubanTabToLanguage\LubanTabToLanguage.cs" />
     <Compile Include="..\..\..\Client\Packages\Shit\Runtime\Core\Util\SSetting.cs" Link="Refrence\SSetting.cs" />
     <Compile Include="..\..\..\Client\Packages\Shit\Runtime\Game\Serialized\DBuffer.cs" Link="Refrence\DBuffer.cs" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="NPOI" Version="2.7.5" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,4 +26,8 @@
     <Folder Include="LubanTabToLanguage\" />
   </ItemGroup>
 
+  <!-- VS folder publishing passes profile properties to MSBuild without importing the profile's targets. -->
+  <PropertyGroup Condition="'$(BuildingInsideVisualStudio)' == 'true' and '$(ExcelToDBMultiPlatform)' == 'true' and '$(PublishProfile)' == ''">
+    <PublishProfile>FolderProfile</PublishProfile>
+  </PropertyGroup>
 </Project>

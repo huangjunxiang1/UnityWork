@@ -19,11 +19,8 @@ using Debug = UnityEngine.Debug;
 
 using Mono.Cecil;
 using Mono.Cecil.Cil;
-using NPOI.SS.UserModel;
-using NPOI.XSSF.UserModel;
 using UnityEngine.TextCore.Text;
 using static UnityEditor.Progress;
-using NPOI.SS.Formula.Functions;
 using YooAsset.Editor;
 using YooAsset;
 using UnityEditor.Toolbars;
@@ -1034,42 +1031,8 @@ public class Tool
             }
         }
 
-        FileInfo fi = new FileInfo($"{Application.dataPath}/../../../Excel/l10n/genFromCode.xlsx");
-
-        IWorkbook workbook;
-        using (var fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-        {
-            workbook = new XSSFWorkbook(fs);
-            ISheet sheet = workbook.GetSheetAt(0);
-            HashSet<string> keys = new();
-            for (int row = 3; row <= sheet.LastRowNum; row++)
-            {
-                var rowInst = sheet.GetRow(row);
-                if (rowInst != null) //null is when the row only contains empty cells
-                {
-                    var key = rowInst.GetCell(1)?.ToString();
-                    if (key != null && ret.TryGetValue(key, out var method))
-                        (rowInst.GetCell(2) ?? rowInst.CreateCell(2)).SetCellValue(method);
-                    else
-                        (rowInst.GetCell(2) ?? rowInst.CreateCell(2)).SetCellValue("");
-                    ret.Remove(key);
-                }
-            }
-            int len = sheet.LastRowNum;
-            foreach (var item in ret)
-            {
-                int index = ++len;
-                var rowInst = sheet.CreateRow(index);
-                (rowInst.GetCell(1) ?? rowInst.CreateCell(1)).SetCellValue(item.Key);
-                (rowInst.GetCell(2) ?? rowInst.CreateCell(2)).SetCellValue(item.Value);
-            }
-        }
-
-
-        using (FileStream fs2 = new FileStream(fi.FullName, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
-        {
-            workbook.Write(fs2); // 保存到文件
-        }
+        string csvPath = Path.Combine(Application.dataPath, "../../../Excel/l10n/genFromCode.csv");
+        LanguageCsv.UpdateCodeLocations(csvPath, ret);
 
         EditorUtility.DisplayDialog("完成", "完成导出", "OK", "取消");
     }

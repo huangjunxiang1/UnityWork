@@ -1,6 +1,4 @@
-﻿using NPOI.SS.UserModel;
-using NPOI.XSSF.UserModel;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Xml.Linq;
@@ -10,69 +8,42 @@ class LubanTabToLanguage
     public static void Excute(string excelPath, string assetsPath)
     {
         Console.WriteLine("--->Language");
-        List<string> mains = ExcelHelper.GetFiles(excelPath, SearchOption.TopDirectoryOnly);
-
-        // Excel 数据: excelMap[lan][key] = val
-        Dictionary<string, Dictionary<string, string>> excelMap = new();
-        // txt 数据: txtMap[lan][key] = val（写入时排在 excelMap 后面）
-        Dictionary<string, Dictionary<string, string>> txtMap = new();
-        // 只要 Excel 或 txt 任一处存在该语言，就加入导出列表
-        HashSet<string> allLanguages = new();
-
-        // 1. 读取 Excel 数据
-        for (int fileIndex = 0; fileIndex < mains.Count; fileIndex++)
+        var tableMap = new Dictionary<string, Dictionary<string, string>>();
+        var txtMap = new Dictionary<string, Dictionary<string, string>>();
+        var allLanguages = new HashSet<string>();
+        var files = Directory.GetFiles(excelPath, "*.csv");
+        Array.Sort(files, StringComparer.Ordinal);
+        foreach (string path in files)
         {
-            var fi = new FileInfo(mains[fileIndex]);
-            using var fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            IWorkbook workbook = new XSSFWorkbook(fs);
-
-            for (int sheetIndex = 0; sheetIndex < workbook.NumberOfSheets; sheetIndex++)
+            if (Path.GetFileName(path).StartsWith("~", StringComparison.Ordinal)) continue;
+            var rows = LanguageCsv.Read(path);
+            var header = rows.Count == 0 ? Array.Empty<string>() : rows[0];
+            int keyColumn = Array.IndexOf(header, "key");
+            if (keyColumn < 0)
+                throw new InvalidDataException($"{path} 表头缺少 key");
+            bool lubanHeader = header[0] == "##";
+            for (int col = 0; col < header.Length; col++)
             {
-                var sheet = workbook.GetSheetAt(sheetIndex);
-                if (sheet == null) continue;
-
-                // 第 0 行是语言表头（C 列起为 Chinese、English 等）[cite: 1]
-                var headerRow = sheet.GetRow(0);
-                if (headerRow == null) continue;
-
-                // 数据从第 3 行（Excel 第 4 行）开始；B 列（index=1）为 key[cite: 1]
-                for (int rowIndex = 3; rowIndex <= sheet.LastRowNum; rowIndex++)
+                string language = header[col].Trim();
+                if (col == keyColumn || language.Length == 0 || language == LanguageCsv.CodeLocation ||
+                    (lubanHeader && col == 0)) continue;
+                if (!tableMap.TryGetValue(language, out var entries))
+                    tableMap.Add(language, entries = new Dictionary<string, string>());
+                allLanguages.Add(language);
+                for (int i = 1; i < rows.Count; i++)
                 {
-                    var row = sheet.GetRow(rowIndex);
-                    if (row == null) continue;
-
-                    var firstCell = row.GetCell(0)?.ToString()?.Trim();
-                    if (!string.IsNullOrEmpty(firstCell) && firstCell.StartsWith("##"))
-                        continue;
-
-                    var k = row.GetCell(1)?.ToString()?.Trim();
-                    if (string.IsNullOrEmpty(k)) continue;
-
-                    for (int cell = 2; cell < headerRow.LastCellNum; cell++)
-                    {
-                        var lan = headerRow.GetCell(cell)?.ToString()?.Trim();
-                        if (string.IsNullOrEmpty(lan))
-                            continue;
-
-                        allLanguages.Add(lan);
-
-                        if (!excelMap.TryGetValue(lan, out var kv))
-                            excelMap[lan] = kv = new Dictionary<string, string>();
-
-                        var v = row.GetCell(cell)?.ToString() ?? string.Empty;
-                        if (kv.ContainsKey(k))
-                        {
-                            Console.WriteLine($"k={k} 已经包含");
-                            Console.ReadLine();
-                            return;
-                        }
-                        kv.Add(k, v);
-                    }
+                    var row = rows[i];
+                    if (lubanHeader && row[0].StartsWith("##", StringComparison.Ordinal)) continue;
+                    if (row.Length <= keyColumn || row[keyColumn].Length == 0) continue;
+                    string key = row[keyColumn];
+                    if (entries.ContainsKey(key))
+                        throw new InvalidDataException($"{path} 第 {i + 1} 条记录的 key 重复: {key} ({language})");
+                    entries.Add(key, col < row.Length ? row[col] : "");
                 }
             }
         }
 
-        // 2. 在 excelPath 下搜索所有 *_{lan}.txt 文件，提取 lan 并解析 XML 中的 <string name="...">...</string>[cite: 2]
+        // UI 文本继续写入语言包的第二段。
         foreach (string txtPath in GetAllLanguageTxtFiles(excelPath))
         {
             string lanName = ExtractLanFromFileName(txtPath);
@@ -109,11 +80,11 @@ class LubanTabToLanguage
             Directory.CreateDirectory(assetsPath);
         }
 
-        // 3. 写入 buffer：先写 eCount + Excel 数据，再写 tCount + txt 数据
+        // 保持二进制格式：先写表格条目，再写 UI 文本条目。
         DBuffer buffer = new DBuffer(100000);
         foreach (string lanName in allLanguages)
         {
-            excelMap.TryGetValue(lanName, out var eKv);
+            tableMap.TryGetValue(lanName, out var eKv);
             txtMap.TryGetValue(lanName, out var tKv);
 
             int eCount = eKv?.Count ?? 0;
