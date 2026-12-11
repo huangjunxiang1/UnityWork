@@ -4,17 +4,35 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
-sealed record Parameter(string Name, JsonValueKind Kind, string Text, bool Enabled)
+sealed record ParameterRange(double Min, double Max, bool Integer);
+sealed record Parameter(string Name, JsonValueKind Kind, string Text, bool Enabled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dictionary<string, string>? EnumValues = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ParameterRange? Range = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool BackendOnly = false)
 {
-    public static Parameter From(string name, JsonNode? value) => new(name,
-        value?.GetValueKind() ?? JsonValueKind.Null,
-        value?.GetValueKind() == JsonValueKind.String ? (string)value! : value?.ToJsonString() ?? "null", true);
+    public static Parameter From(string name, JsonNode? value, Dictionary<string, string>? choices = null)
+    {
+        var kind = value?.GetValueKind() ?? JsonValueKind.Null;
+        var text = kind == JsonValueKind.String ? (string)value! : value?.ToJsonString() ?? "null";
+        if (choices is { Count: > 0 })
+        {
+            var member = choices.ContainsKey(text) ? text : choices.FirstOrDefault(pair => pair.Value == text).Key;
+            if (member != null) return new(name, JsonValueKind.String, member, true, choices);
+        }
+        return new(name, kind, text, true);
+    }
     public bool Matches(Parameter field) => Name == field.Name && (Kind == field.Kind ||
         (Kind is JsonValueKind.True or JsonValueKind.False) && (field.Kind is JsonValueKind.True or JsonValueKind.False));
     public JsonNode? Value() => Kind == JsonValueKind.String ? JsonValue.Create(Text) : JsonNode.Parse(Text);
 
     public void ValidateText(string value)
     {
+        if (Range is {} range && (!double.TryParse(value, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number) ||
+            number < range.Min || number > range.Max || (range.Integer && number != Math.Truncate(number))))
+            throw new ApiError(400, $"字段 {Name} 须在 {range.Min} 到 {range.Max} 之间。");
+        if (EnumValues != null && !EnumValues.ContainsKey(value))
+            throw new ApiError(400, $"字段 {Name} 的值必须是 {string.Join("、", EnumValues.Keys)}。");
         if (Kind is JsonValueKind.String or JsonValueKind.Null) return;
         try
         {
@@ -33,10 +51,20 @@ abstract class Row
 sealed class Group : Row { public List<BuildTask> Tasks { get; set; } = []; }
 sealed class BuildTask : Row
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? BackendRevision { get; set; }
     public string ArgumentType { get; set; } = "";
     public List<Parameter> Fields { get; set; } = [];
     public string Methods { get; set; } = "";
     public List<Connection> Servers { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? SingleProjectId { get; set; }
+
+    public IEnumerable<(Connection Server, Project Project)> ActiveProjects() =>
+        from server in Servers from project in server.Projects
+        where SingleProjectId == null || project.Id == SingleProjectId
+        select (server, project);
+
     // The workspace gives each job request its own deserialized task.
     public void ApplyRunFields(Parameter[] changes)
     {
@@ -48,6 +76,7 @@ sealed class BuildTask : Row
             var index = Fields.FindIndex(f => f.Matches(change));
             if (index < 0) throw new ApiError(400, $"临时参数 {change.Name} 与当前任务类型不匹配。");
             var field = Fields[index];
+            if (field.BackendOnly) throw new ApiError(403, "无权临时覆盖后台参数。");
             if (change.Enabled) field.ValidateText(change.Text);
             Fields[index] = field with { Text = change.Text, Enabled = change.Enabled };
         }
@@ -59,9 +88,10 @@ sealed class BuildTask : Row
         var result = new JsonObject();
         foreach (var taskField in Fields)
         {
-            var service = taskField.Enabled ? null : Array.Find(services, s => s.Name == taskField.Name);
+            var service = Array.Find(services, s => s.Name == taskField.Name && s.Enabled);
             var field = service == null ? taskField : taskField with { Text = service.Value!, Enabled = true };
             if (!field.Enabled) continue;
+            if (field.EnumValues != null || field.Range != null) field.ValidateText(field.Text);
             try { result[field.Name] = field.Value(); }
             catch (JsonException) when (service != null && field.Kind == JsonValueKind.Null) { result[field.Name] = field.Text; }
             catch (JsonException) { throw new ApiError(400, $"{project.Name} 的参数 {field.Name} 的值不是有效的 JSON。"); }
@@ -85,7 +115,6 @@ sealed class Project : Row
 sealed class Settings
 {
     public int Version { get; init; } = 3;
-    public string? WebUrl { get; init; }
     public string? RpcTrustedKey { get; init; }
     public List<Group> Groups { get; set; } = [];
 }
@@ -210,6 +239,16 @@ sealed class Workspace(string path)
                     throw new ApiError(403, "删除工程组需要拥有其全部任务组的可见权限。");
                 merged = MergeVisible(previous, edit.Groups, user.SeesGroup);
             }
+            Validate(merged);
+            foreach (var group in merged)
+            {
+                var before = previous.Find(g => g.Id == group.Id);
+                foreach (var task in group.Tasks)
+                {
+                    var old = before?.Tasks.Find(t => t.Id == task.Id);
+                    if (!ReferenceEquals(task, old)) services.StoreFields(group.Id, task, old);
+                }
+            }
             config.Groups = merged;
         }, edit.Revision ?? "", () =>
         {
@@ -221,7 +260,6 @@ sealed class Workspace(string path)
                 {
                     var nextTask = nextGroup?.Tasks.Find(t => t.Id == task.Id);
                     if (nextTask == null) services.Remove(group.Id, task.Id);
-                    else if (!ReferenceEquals(task, nextTask)) services.AcceptTargetChanges(group.Id, task, nextTask);
                 }
             }
         });
@@ -233,7 +271,39 @@ sealed class Workspace(string path)
         lock (gate)
         {
             using var writer = LockFile();
-            foreach (var group in Read().Config.Groups) services.Migrate(group);
+            var config = Read().Config;
+            bool changed = false;
+            foreach (var group in config.Groups)
+            {
+                services.Migrate(group);
+                foreach (var task in group.Tasks)
+                {
+                    if (task.BackendRevision.HasValue)
+                    {
+                        changed |= services.MigrateSnapshot(group.Id, task);
+                        continue;
+                    }
+                    var stored = services.Read(group.Id, task);
+                    if (!task.Fields.Any(f => f.BackendOnly) && stored.Parameters.Length == 0) continue;
+                    var approved = stored.Parameters.Length == 0 ? null : task.Servers.SelectMany(s => s.Projects
+                        .Where(p => stored.Targets.Contains(ServiceSettings.Target(task, s, p, stored.Parameters, legacy: true)))
+                        .Select(p => (Server: s, Project: p))).ToArray();
+                    task.Fields = task.Fields.Select(f => {
+                        var p = stored.Parameters.FirstOrDefault(x => x.Name == f.Name);
+                        if (p == null) return f;
+                        return f with { BackendOnly = true, Text = f.Enabled ? f.Text : p.Value!, Enabled = true };
+                    }).ToList();
+                    var enabled = task.Fields.Where(f => f.BackendOnly && f.Enabled)
+                        .Select(f => new ServiceParameter(Guid.Empty, f.Name, f.Text, f.Kind)).ToArray();
+                    var routeTask = new BuildTask { ArgumentType = task.ArgumentType,
+                        Fields = task.Fields.Select(f => f.BackendOnly ? f with { Enabled = false } : f).ToList() };
+                    var targets = approved?.Select(x => ServiceSettings.Target(routeTask, x.Server, x.Project, enabled)).ToArray();
+                    services.StoreFields(group.Id, task, null, targets);
+                    changed = true;
+                }
+            }
+            if (changed) Write(JsonSerializer.SerializeToUtf8Bytes(config, Json));
+            services.CleanUnusedSnapshots(config.Groups);
         }
     }
 
@@ -242,16 +312,6 @@ sealed class Workspace(string path)
         foreach (var group in Read().Config.Groups.Where(g => user.Sees(g.Id, id)))
             if (group.Tasks.Find(t => t.Id == id) is {} task) return (group.Id, task);
         throw new ApiError(404, "任务不存在。");
-    }
-
-    public ServiceEdit SaveServices(Guid taskId, AccountInfo user, GroupServices services, ServiceEdit edit)
-    {
-        lock (gate)
-        {
-            using var writer = LockFile();
-            var (group, task) = FindTask(taskId, user);
-            return services.Save(group, task, edit);
-        }
     }
 
     public static void Validate(List<Group> groups)
@@ -277,6 +337,8 @@ sealed class Workspace(string path)
                         throw new ApiError(400, "同一任务的服务器地址必须有效且唯一。");
                     foreach (var p in s.Projects) Check(p);
                 }
+                if (t.SingleProjectId.HasValue && !t.ActiveProjects().Any())
+                    throw new ApiError(400, $"任务 {t.Name} 选定的单任务工程不存在。");
             }
         }
     }

@@ -16,8 +16,8 @@ class Program
             string excelPath = Environment.GetEnvironmentVariable(nameof(excelPath));
             string assetsPath = Environment.GetEnvironmentVariable(nameof(assetsPath));
 #if DEBUG
-            excelPath = Environment.CurrentDirectory + "/../../../../../../Excel/l10n";
-            assetsPath = Environment.CurrentDirectory + "/../../../../../../Client/Client/Assets/Res(Config/raw/Tabs/Lan";
+            excelPath ??= Path.GetFullPath("../../../../../../../Excel/l10n", AppContext.BaseDirectory);
+            assetsPath ??= Path.GetFullPath("../../../../../../../Client/Client/Assets/Res/Config/raw/Tabs/Lan", AppContext.BaseDirectory);
 #endif
             LubanTabToLanguage.Excute(excelPath, assetsPath);
         }
@@ -26,7 +26,7 @@ class Program
             string excelPath = Environment.GetEnvironmentVariable(nameof(excelPath));
             string assetsPath = Environment.GetEnvironmentVariable(nameof(assetsPath));
 #if DEBUG
-            excelPath = Environment.CurrentDirectory + "/../../../../../../Excel/l10n";
+            excelPath ??= Path.GetFullPath("../../../../../../../Excel/l10n", AppContext.BaseDirectory);
 #endif
             CombineLanguage.Excute(excelPath);
         }

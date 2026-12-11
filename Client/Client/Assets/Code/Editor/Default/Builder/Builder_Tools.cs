@@ -10,50 +10,37 @@ using YooAsset;
 using YooAsset.Editor;
 
 
-public class Build_raw
+public sealed class Builder : BuilderArgs
 {
     [RPCQuery]
-    static BuilderQueryResult query(Builder_raw args) => Builder_Tools.query(args);
+    static BuilderQueryResult query(Builder args) => Builder_Tools.query(args, args.PackageName.ToString());
 
     [RPC(1)]
-    static Task GitOrSvnPull(Builder_raw args) => Builder_Tools.GitOrSvnPull();
+    static Task GitOrSvnPull(Builder args) => Builder_Tools.GitOrSvnPull();
 
     [RPC(3)]
-    static void Build_Bundle(Builder_raw args) => Builder_Tools.Build_Bundle_raw(args);
+    static void Build_Bundle(Builder args) => Builder_Tools.Build_Bundle(args, args.PackageName);
 
     [RPC(4)]
-    static IAsyncEnumerable<string> Up_Bundles(Builder_raw args) => Builder_Tools.Up_Bundles(args);
+    static IAsyncEnumerable<string> Up_Bundles(Builder args) => Builder_Tools.Up_Bundles(args, args.PackageName.ToString());
 }
-public class Builde_res
-{
-    [RPCQuery]
-    static BuilderQueryResult query(Builder_res args) => Builder_Tools.query(args);
 
-    [RPC(1)]
-    static Task GitOrSvnPull(Builder_res args) => Builder_Tools.GitOrSvnPull();
-
-    [RPC(3)]
-    static void Build_Bundle(Builder_res args) => Builder_Tools.Build_Bundle_res(args);
-
-    [RPC(4)]
-    static IAsyncEnumerable<string> Up_Bundles(Builder_res args) => Builder_Tools.Up_Bundles(args);
-}
 static class Builder_Tools
 {
-    public static BuilderQueryResult query(BuilderArgs args)
+
+    public static BuilderQueryResult query(BuilderArgs args, string packageName) =>
+        new BuilderQueryResult { vs = PublishedVersions(packageName).FirstOrDefault() ?? "" };
+
+    static IEnumerable<string> PublishedVersions(string packageName)
     {
-        string packageName = args.PackageName;
-        if (string.IsNullOrWhiteSpace(packageName))
-            throw new ArgumentException("缺少 PackageName，请在任务参数中填写资源包名。");
         string marker = YooAssetConfiguration.GetPackageVersionFileName(packageName);
         foreach (var dir in BuildVersions(packageName))
         {
             string file = Path.Combine(dir, marker);
             if (!File.Exists(file)) continue;
             string version = File.ReadAllText(file).Trim();
-            if (version == Path.GetFileName(dir)) return new BuilderQueryResult { vs = version };
+            if (version == Path.GetFileName(dir)) yield return version;
         }
-        return new BuilderQueryResult { vs = "" };
     }
 
 
@@ -157,10 +144,19 @@ static class Builder_Tools
     // ============================================================
     // 构建资源包
     // ============================================================
-    public static string Build_Bundle_raw(BuilderArgs args)
+    public static void Build_Bundle(BuilderArgs args, ResourcePackageName package)
     {
-        var PackageName = args.PackageName;
-        var vs = args.vs;
+        string packageName = package.ToString();
+        string version = ResolveVersion(args.vs, GetNextBuildVersion(packageName));
+        if (package == ResourcePackageName.Raw)
+            BuildRaw(packageName, version);
+        else
+            BuildRes(packageName, version);
+        args.vs = version;
+    }
+
+    static void BuildRaw(string PackageName, string version)
+    {
         var PipelineName = BundleBuilderSetting.GetPackageBuildPipeline(PackageName);
         
         var fileNameStyle = BundleBuilderSetting.GetPackageFileNameStyle(PackageName, PipelineName);
@@ -176,7 +172,7 @@ static class Builder_Tools
         buildParameters.BuildBundleType = (int)EBundleType.RawBundle;
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
         buildParameters.PackageName = PackageName;
-        buildParameters.PackageVersion = args.vs = ResolveVersion(vs, GetNextBuildVersion(PackageName));
+        buildParameters.PackageVersion = version;
         buildParameters.VerifyBuildingResult = true;
         buildParameters.FileNameStyle = fileNameStyle;
         buildParameters.ClearBuildCacheFiles = clearBuildCache;
@@ -191,9 +187,8 @@ static class Builder_Tools
             throw new Exception($"构建失败 [{buildResult.ErrorInfo}]");
 
         RemoveBuildReports(buildParameters.PackageName, buildParameters.PackageVersion);
-        return buildParameters.PackageVersion;
     }
-    public static string Build_Bundle_res(BuilderArgs args)
+    static void BuildRes(string PackageName, string version)
     { 
         string[] guids = AssetDatabase.FindAssets("t:TMP_FontAsset");
         foreach (string guid in guids)
@@ -204,8 +199,6 @@ static class Builder_Tools
                 asset.ClearFontAssetData(true);
         }
         AssetDatabase.Refresh();
-        var PackageName = args.PackageName;
-        var vs = args.vs;
         var PipelineName = BundleBuilderSetting.GetPackageBuildPipeline(PackageName);
 
         var fileNameStyle = BundleBuilderSetting.GetPackageFileNameStyle(PackageName, PipelineName);
@@ -220,7 +213,7 @@ static class Builder_Tools
         buildParameters.BuildBundleType = (int)EBundleType.AssetBundle;
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
         buildParameters.PackageName = PackageName;
-        buildParameters.PackageVersion = args.vs = ResolveVersion(vs, GetNextBuildVersion(PackageName));
+        buildParameters.PackageVersion = version;
         buildParameters.EnableSharePackRule = true;
         buildParameters.VerifyBuildingResult = true;
         buildParameters.FileNameStyle = fileNameStyle;
@@ -238,7 +231,6 @@ static class Builder_Tools
             throw new Exception($"构建失败 [{buildResult.ErrorInfo}]");
 
         RemoveBuildReports(buildParameters.PackageName, buildParameters.PackageVersion);
-        return buildParameters.PackageVersion;
     }
     static IBundleEncryptor CreateBundleEncryptorInstance(string PackageName)
     {
@@ -283,21 +275,24 @@ static class Builder_Tools
     // ============================================================
     // 上传资源包
     // ============================================================
-    public static async IAsyncEnumerable<string> Up_Bundles(BuilderArgs args)
+    public static async IAsyncEnumerable<string> Up_Bundles(BuilderArgs args, string packageName)
     {
-        string packageDir = GetPackageOutputDirectory(args.PackageName);
-        if (!Directory.Exists(packageDir)) throw new DirectoryNotFoundException($"包目录不存在: {packageDir}");
-        string version = args.vs;
-        if (string.IsNullOrEmpty(version))
-            version = Directory.GetDirectories(packageDir).Select(Path.GetFileName)
-                .Where(name => Version.TryParse(name, out _)).OrderByDescending(name => new Version(name)).FirstOrDefault();
-        if (version == null) throw new InvalidOperationException($"未找到版本目录: {packageDir}");
-        string versionDir = Path.Combine(packageDir, ResolveVersion(version, null));
+        string version = string.IsNullOrEmpty(args.vs)
+            ? PublishedVersions(packageName).FirstOrDefault() ?? throw new InvalidOperationException($"未找到 {packageName} 的构建版本。")
+            : ResolveVersion(args.vs, null);
+        string versionDir = Path.Combine(GetPackageOutputDirectory(packageName), version);
+        if (!PublishedVersions(packageName).Contains(version))
+            throw new InvalidOperationException($"{packageName} 的版本 {version} 尚未构建完成。");
         int lanes = args.uploadConcurrency;
         if (lanes < 1 || lanes > 16) throw new ArgumentOutOfRangeException(nameof(args.uploadConcurrency), "并发数必须为 1 到 16");
+        string directory = (args.path ?? "").TrimEnd('/');
+        directory += "/" + packageName;
+        if (packageName != nameof(ResourcePackageName.Raw))
+            directory += "/" + EditorUserBuildSettings.activeBuildTarget;
+        if (string.IsNullOrEmpty(args.path)) directory = directory.TrimStart('/');
         var connect = BundleUpload.ConnectionFactory(args.upmethod, args.url,
             args.user, args.pass, args.sshKey,
-            args.path, lanes);
+            directory, lanes);
         await foreach (var message in BundleUpload.Run(versionDir, lanes, connect))
             yield return message;
         yield return $"版本={version}";

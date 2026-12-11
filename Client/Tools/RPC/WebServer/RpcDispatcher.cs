@@ -38,17 +38,36 @@ sealed class RpcDispatcher : IDisposable
         }
     }
 
+    async Task<RpcChallenge> GetChallenge(Uri endpoint, CancellationToken token)
+    {
+        var challenge = await client.GetFromJsonAsync<RpcChallenge>(new Uri(endpoint, "rpc/challenge"), token);
+        if (challenge?.Nonce is not { Length: 64 } nonce || !nonce.All(char.IsAsciiHexDigit))
+            throw new InvalidDataException("目标不是 Unity RPC 服务器。");
+        return challenge;
+    }
+
+    public async Task<bool> IsOnline(Uri endpoint, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try { await GetChallenge(endpoint, timeout.Token); return true; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+        catch (Exception e) when (e is HttpRequestException or IOException or JsonException or InvalidDataException
+            or InvalidOperationException or NotSupportedException) { return false; }
+    }
+
     public async Task Run(Uri endpoint, Invocation command, Func<Update, Task> apply, CancellationToken token)
     {
         try
         {
             using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
             handshake.CancelAfter(TimeSpan.FromSeconds(12));
-            var challenge = await client.GetFromJsonAsync<RpcChallenge>(new Uri(endpoint, "rpc/challenge"), handshake.Token);
-            if (challenge?.Nonce is not { Length: 64 } nonce || !nonce.All(char.IsAsciiHexDigit))
-                throw new InvalidDataException("目标不是 Unity RPC 服务器。");
+            var challenge = await GetChallenge(endpoint, handshake.Token);
+            var nonce = challenge.Nonce;
             if (command.SecretFields?.Length > 0 && !challenge.MasksServiceParameters)
                 throw new IOException("请先更新目标物理机的 RPC 服务以使用隐式参数。");
+            if (command.Operation == "projects" && !challenge.DiscoversProjects)
+                throw new IOException("请先更新目标物理机的 RPC 服务以扫描 Unity 工程。");
             var redaction = new RpcRedaction(command);
             var payload = JsonSerializer.Serialize(command, JsonSerializerOptions.Web);
             byte[] signature;

@@ -25,31 +25,59 @@ public class RPCQueryAttribute : Attribute { }
 public static class UnityRPCWorker
 {
     static string invitation;
+    static string registration;
+    static System.Diagnostics.Process owner;
     static bool busy;
+    static string refreshedPipe;
     static double nextPoll;
 
     [InitializeOnLoadMethod]
     static void RegisterOpenProject()
     {
-        if (Application.isBatchMode) return;
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        if (Application.isBatchMode)
+        {
+            if (AssetDatabase.IsAssetImportWorkerProcess() ||
+                !int.TryParse(Environment.GetEnvironmentVariable("UNITY_RPC_OWNER_PID"), out int pid)) return;
+            try { owner = System.Diagnostics.Process.GetProcessById(pid); }
+            catch (ArgumentException) { EditorApplication.Exit(0); return; }
+            if (owner.HasExited || owner.StartTime > process.StartTime) { EditorApplication.Exit(0); return; }
+        }
         var directory = Path.Combine(Application.dataPath, "../Library/RpcHost");
         Directory.CreateDirectory(directory);
-        using var process = System.Diagnostics.Process.GetCurrentProcess();
-        string registration = Path.Combine(directory, $"editor-{process.Id}.ready");
+        string prefix = Application.isBatchMode ? "background" : "editor";
+        registration = Path.Combine(directory, $"{prefix}-{process.Id}.ready");
         File.WriteAllText(registration, "");
         invitation = registration + ".pipe";
-        EditorApplication.quitting += () => File.Delete(registration);
+        EditorApplication.quitting += () =>
+        {
+            File.Delete(registration);
+            if (owner != null) File.Delete(registration + ".stop");
+        };
         EditorApplication.update += Poll;
     }
 
     static void Poll()
     {
-        if (busy || EditorApplication.timeSinceStartup < nextPoll) return;
+        if (EditorApplication.timeSinceStartup < nextPoll) return;
         nextPoll = EditorApplication.timeSinceStartup + 0.25;
+        if (owner != null && (owner.HasExited || (!busy && File.Exists(registration + ".stop"))))
+        {
+            EditorApplication.Exit(0);
+            return;
+        }
+        if (busy || EditorApplication.isCompiling || EditorApplication.isUpdating) return;
         if (!File.Exists(invitation)) return;
         try
         {
             string pipeName = File.ReadAllText(invitation);
+            // Batch editors have no window-focus refresh. Let imports and any script reload finish before querying.
+            if (owner != null && refreshedPipe != pipeName)
+            {
+                refreshedPipe = pipeName;
+                AssetDatabase.Refresh();
+                return;
+            }
             File.Delete(invitation);
             Serve(pipeName);
         }
@@ -71,7 +99,9 @@ public static class UnityRPCWorker
             using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             await pipe.ConnectAsync(30000);
             using var reader = new StreamReader(pipe, new UTF8Encoding(false));
-            using var writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
+            // Every reply is flushed immediately. Disposing the writer after peer EOF
+            // would flush the disconnected pipe again on Windows.
+            var writer = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
             string line;
             while ((line = await reader.ReadLineAsync()) != null)
             {
@@ -98,7 +128,7 @@ public static class UnityRPCWorker
         finally
         {
             busy = false;
-            if (Application.isBatchMode) EditorApplication.Exit(exitCode);
+            if (Application.isBatchMode && (owner == null || exitCode != 0)) EditorApplication.Exit(exitCode);
         }
     }
 
@@ -133,16 +163,31 @@ public static class UnityRPCWorker
         }
     }
 
-    static JObject ArgumentDefaults(Type type)
+    static object DescribeArgumentType(Type type)
     {
         var instance = Activator.CreateInstance(type, true);
         var defaults = new JObject();
+        var enumValues = new JObject();
+        var ranges = new JObject();
+        var backendOnly = new List<string>();
         foreach (var field in ArgumentFields(type))
         {
             var value = field.GetValue(instance);
             defaults[field.Name] = value == null ? JValue.CreateNull() : JToken.FromObject(value);
+            var fieldType = field.FieldType;
+            if (field.IsDefined(typeof(RPCBackendOnlyAttribute))) backendOnly.Add(field.Name);
+            if (field.GetCustomAttribute<RangeAttribute>() is { } range)
+                ranges[field.Name] = JObject.FromObject(new { min = range.min, max = range.max,
+                    integer = fieldType != typeof(float) && fieldType != typeof(double) && fieldType != typeof(decimal) });
+            if (fieldType.IsEnum && !fieldType.IsDefined(typeof(FlagsAttribute), false))
+            {
+                var choices = new JObject();
+                foreach (var name in Enum.GetNames(fieldType))
+                    choices[name] = Enum.Format(fieldType, Enum.Parse(fieldType, name), "D");
+                enumValues[field.Name] = choices;
+            }
         }
-        return defaults;
+        return new { id = TypeId(type), name = type.Name, defaults, enumValues, ranges, backendOnly };
     }
 
     static RPCArgs ReadArguments(Type type, JObject fields)
@@ -192,7 +237,7 @@ public static class UnityRPCWorker
     {
         string op = (string)command["op"];
         if (op == "types")
-            return ArgumentTypes().Select(t => new { id = TypeId(t), name = t.Name, defaults = ArgumentDefaults(t) }).ToArray();
+            return ArgumentTypes().Select(DescribeArgumentType).ToArray();
         var type = ResolveType((string)command["type"]);
         if (op == "query")
         {

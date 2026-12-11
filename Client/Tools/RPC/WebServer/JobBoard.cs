@@ -34,15 +34,35 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
     readonly HashSet<Guid> typeQueries = [];
     readonly Queue<LogLine> logs = new();
     static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web);
-    public byte[] Activity(AccountInfo user)
+    public byte[] Activity(AccountInfo user, Dictionary<string, bool> machines)
     {
         lock (gate) return JsonSerializer.SerializeToUtf8Bytes(new {
-            jobs = jobs.Where(j => user.Sees(j.Group, j.Task)), logs = logs.Where(l => user.Sees(l.Group, l.Task))
+            jobs = jobs.Where(j => user.Sees(j.Group, j.Task)), logs = logs.Where(l => user.Sees(l.Group, l.Task)), machines
         }, Wire);
     }
 
     // The caller holds gate while checking and reserving a project.
     bool IsBusy(Guid project) => typeQueries.Contains(project) || jobs.Any(j => j.Project == project && !j.Done);
+
+    public async Task<JsonArray> DiscoverProjects(Group group, BuildTask task, Connection server, DiscoveryRequest request, AccountInfo user, string ip, CancellationToken token)
+    {
+        var endpoint = server.Address();
+        var command = new Invocation("projects", "", "", new() { ["refresh"] = request.Refresh, ["includeFullPaths"] = request.IncludeFullPaths }, []);
+        Audit(group.Id, task.Id, $"{group.Name} / {task.Name} / {server.Name}", endpoint, user, ip, "扫描 Unity 工程", command);
+        JsonArray? paths = null;
+        try
+        {
+            await dispatcher.Run(endpoint, command, update => {
+                if (update.Kind == "error") throw new IOException(update.Text);
+                if (request.IncludeFullPaths && update.Kind == "projects")
+                    throw new IOException("请更新这台物理机的 RPC 服务，以获取完整工程路径。");
+                if (update.Kind == (request.IncludeFullPaths ? "projectChoices" : "projects")) paths = update.Value as JsonArray;
+                return Task.CompletedTask;
+            }, token);
+        }
+        catch (IOException e) { throw new ApiError(502, e.Message); }
+        return paths ?? throw new ApiError(502, "构建机未返回工程列表。");
+    }
 
     public async Task<RemoteArgumentType[]> QueryTypes(Group group, BuildTask task, Project project, Uri endpoint, AccountInfo user, string ip, CancellationToken token)
     {
@@ -77,20 +97,22 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         var refresh = input.Operation == "refresh";
         var valid = input.Operation switch
         {
-            "refresh" => input.Project == null && input.Method == null,
+            "refresh" => (input.Project == null || input.Project == task.SingleProjectId) && input.Method == null,
             "run" => input.Project != null || input.Method == null,
             "query" or "describe" => input.Project != null,
             _ => false
         };
         if (!valid)
             throw new ApiError(400, "请选择任务全部工程或一个工程。");
-        if (input.Fields is { Length: > 0 }) task.ApplyRunFields(input.Fields);
         var settings = services.Read(pair.Group.Id, task);
-        var parameters = input.Operation == "describe" ? [] : settings.Parameters.Where(p => task.Fields.Any(f => f.Name == p.Name && !f.Enabled)).ToArray();
+        settings.RestoreSchema(task);
+        if (input.Fields is { Length: > 0 }) task.ApplyRunFields(input.Fields);
+        var parameters = input.Operation == "describe" ? [] : settings.Parameters.Where(p => p.Enabled).ToArray();
         var secrets = parameters.Select(p => p.Name).ToArray();
-        var plan = task.Servers.SelectMany(s => s.Projects
-            .Where(p => (input.Project == null || input.Project == p.Id) && (!refresh || !string.IsNullOrWhiteSpace(p.Path))).Select(p =>
+        var plan = task.ActiveProjects()
+            .Where(x => (input.Project == null || input.Project == x.Project.Id) && (!refresh || !string.IsNullOrWhiteSpace(x.Project.Path))).Select(x =>
         {
+            var (s, p) = x;
             var cmd = new Invocation(refresh ? "query" : input.Operation, p.Path, task.ArgumentType, new(), [], secrets);
             string? error = null;
             Uri? endpoint = null;
@@ -98,7 +120,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
             {
                 endpoint = s.Address();
                 if (string.IsNullOrWhiteSpace(p.Path)) throw new ApiError(400, $"{p.Name} 缺少工程路径。");
-                if (parameters.Length > 0 && !settings.Targets.Contains(ServiceSettings.Target(task, s, p, settings.Parameters)))
+                if (parameters.Length > 0 && !settings.Targets.Contains(ServiceSettings.Target(task, s, p, parameters)))
                     throw new ApiError(409, "物理机、工程、参数类型或上传地址已变更，请有配置权限的账号核对后重新保存此任务的隐式参数。");
                 var fields = task.Arguments(p, parameters);
                 var selection = string.IsNullOrWhiteSpace(p.Methods) ? task.Methods : p.Methods;
@@ -108,7 +130,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
             catch (ApiError ex) when (refresh) { error = ex.Message; }
             catch (Exception ex) when (refresh && ex is UriFormatException or ArgumentException) { error = $"{s.Name} 的物理机地址无效。"; }
             return (Connection: s.Id, Project: p, Command: cmd, Endpoint: endpoint, Error: error);
-        })).ToArray();
+        }).ToArray();
         if (plan.Length == 0) throw new ApiError(400, refresh ? "没有已填写路径的工程可刷新。" : "没有可执行工程。");
         var batch = Guid.NewGuid();
         lock (gate)
@@ -151,8 +173,8 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
             foreach (var (key, value) in obj.ToArray())
             {
                 var normalized = key.Replace("_", "").Replace("-", "");
-                if ((ReferenceEquals(obj, fields) && hidden.Contains(key)) ||
-                    CredentialSuffixes.Any(suffix => normalized.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)))
+                if (ReferenceEquals(obj, fields) && hidden.Contains(key)) obj.Remove(key);
+                else if (CredentialSuffixes.Any(suffix => normalized.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)))
                     obj[key] = "••••";
                 else Mask(value);
             }

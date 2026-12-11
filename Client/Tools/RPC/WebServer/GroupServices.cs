@@ -2,21 +2,31 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 
-sealed record ServiceParameter(Guid Id, string Name, string? Value, JsonValueKind? Kind = null);
-sealed record ServiceEdit(Guid Revision, ServiceParameter[] Parameters, string ArgumentType);
-sealed record ServiceSettings(Guid Revision, ServiceParameter[] Parameters, string[] Targets, string ArgumentType = "")
+sealed record ServiceParameter(Guid Id, string Name, string? Value, JsonValueKind? Kind = null, bool Enabled = true);
+sealed record BackendField(int Position, Parameter Definition);
+sealed record ServiceSettings(Guid Revision, ServiceParameter[] Parameters, string[] Targets, string ArgumentType = "",
+    BackendField[]? Schema = null)
 {
-    public ServiceEdit ForEditor() => new(Revision, Parameters, ArgumentType);
+    public void RestoreSchema(BuildTask task)
+    {
+        if (Schema == null || Schema.Length == 0) return;
+        var names = Schema.Select(f => f.Definition.Name).ToHashSet(StringComparer.Ordinal);
+        task.Fields.RemoveAll(f => names.Contains(f.Name));
+        foreach (var field in Schema.OrderBy(f => f.Position))
+            task.Fields.Insert(Math.Clamp(field.Position, 0, task.Fields.Count), field.Definition);
+    }
 
-    public static string Target(BuildTask task, Connection connection, Project project, ServiceParameter[] parameters)
+    public static string Target(BuildTask task, Connection connection, Project project, ServiceParameter[] parameters, bool legacy = false)
     {
         string? Route(string name)
         {
             var field = task.Fields.Find(f => f.Name == name);
             if (field?.Enabled == true) return "field:" + field.Text;
-            return field != null && parameters.Any(p => p.Name == name) ? "service:" + field.Kind : null;
+            var stored = Array.Find(parameters, p => p.Name == name);
+            return stored == null ? null : "service:" + (stored.Kind ?? field?.Kind);
         }
-        var route = new[] { connection.Address().AbsoluteUri, project.Path, task.ArgumentType, Route("url"), Route("upmethod") };
+        var route = new List<string?> { connection.Address().AbsoluteUri, project.Path, task.ArgumentType, Route("url"), Route("upmethod") };
+        if (!legacy) route.Add(Route("path"));
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(route)));
     }
 }
@@ -42,15 +52,19 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
 
     public ServiceSettings Read(Guid group, BuildTask task)
     {
-        var data = ReadFile(FileName(group, task.Id), Protector(group, task.Id));
-        if (data.ArgumentType != task.ArgumentType || string.IsNullOrEmpty(task.ArgumentType))
+        var path = task.BackendRevision is {} revision ? Snapshot(group, task.Id, revision) : FileName(group, task.Id);
+        var data = ReadFile(path, Protector(group, task.Id));
+        if (task.BackendRevision.HasValue && task.BackendRevision != data.Revision)
+            throw new InvalidDataException("任务后台参数文件缺失或版本不符。");
+        if (data.ArgumentType != task.ArgumentType || (!task.BackendRevision.HasValue && string.IsNullOrEmpty(task.ArgumentType)))
             return new(data.Revision, [], [], task.ArgumentType);
+        if (task.BackendRevision.HasValue) return data;
         return data with { Parameters = data.Parameters.Where(p => p.Kind is {} kind &&
             task.Fields.Any(f => f.Matches(new Parameter(p.Name, kind, "", false)))).ToArray() };
     }
 
     static string[] Targets(BuildTask task, ServiceParameter[] parameters) =>
-        task.Servers.SelectMany(c => c.Projects.Select(p => ServiceSettings.Target(task, c, p, parameters))).Distinct().Order().ToArray();
+        task.ActiveProjects().Select(x => ServiceSettings.Target(task, x.Server, x.Project, parameters)).Distinct().Order().ToArray();
 
     public void Migrate(Group group)
     {
@@ -63,53 +77,91 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
             var parameters = old.Parameters.Where(p => task.Fields.Exists(f => f.Name == p.Name))
                 .Select(p => p with { Kind = task.Fields.First(f => f.Name == p.Name).Kind }).ToArray();
             if (parameters.Length == 0) continue;
-            var approved = Targets(task, parameters).Intersect(old.Targets).ToArray();
+            var approved = task.Servers.SelectMany(s => s.Projects.Select(p =>
+                ServiceSettings.Target(task, s, p, parameters, legacy: true))).Intersect(old.Targets).ToArray();
             Write(group.Id, task.Id, new(Guid.NewGuid(), parameters, approved, task.ArgumentType));
         }
         File.Move(legacy, legacy + ".legacy", true);
     }
 
-    public void AcceptTargetChanges(Guid group, BuildTask previous, BuildTask current)
-    {
-        var data = Read(group, current);
-        if (data.Parameters.Length == 0) return;
-        if (previous.ArgumentType != current.ArgumentType) return;
-        var before = Targets(previous, data.Parameters);
-        var after = Targets(current, data.Parameters);
-        if (before.SequenceEqual(after)) return;
-        var accepted = data.Targets.Intersect(after).Union(after.Except(before)).Order().ToArray();
-        Write(group, current.Id, data with { Revision = Guid.NewGuid(), Targets = accepted });
-    }
+    string Snapshot(Guid group, Guid task, Guid revision) =>
+        Path.Combine(directory, $"task-{group:N}-{task:N}-{revision:N}.dat");
 
-    // Called while holding the workspace write lock, including across web processes.
-    public ServiceEdit Save(Guid group, BuildTask task, ServiceEdit edit)
+    public bool MigrateSnapshot(Guid group, BuildTask task)
     {
-        var old = Read(group, task);
-        if (string.IsNullOrWhiteSpace(task.ArgumentType) || edit.ArgumentType != task.ArgumentType)
-            throw new ApiError(409, "任务的参数类型已更改，请重新打开隐式参数。");
-        if (old.Revision != edit.Revision) throw new ApiError(409, "隐式参数已更改，请重新读取。");
-        if (edit.Parameters == null) throw new ApiError(400, "缺少参数列表。");
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        var ids = new HashSet<Guid>();
-        var parameters = edit.Parameters.Select(p =>
+        var data = Read(group, task);
+        if (data.Schema != null) return false;
+        // Older snapshots contain the values. Their field definitions were in config.json.
+        foreach (var p in data.Parameters)
         {
-            var name = p.Name?.Trim();
-            if (string.IsNullOrEmpty(name) || !names.Add(name) || name.Any(char.IsControl) || p.Id == Guid.Empty || !ids.Add(p.Id))
-                throw new ApiError(400, "参数名和标识必须非空且唯一。");
-            var field = task.Fields.Find(f => f.Name == name) ?? throw new ApiError(400, $"当前任务的参数类型没有字段 {name}。");
-            var value = p.Value;
-            if (value == null) throw new ApiError(400, "请填写参数值。");
-            field.ValidateText(value);
-            return p with { Name = name, Value = value, Kind = field.Kind };
-        }).ToArray();
-        var data = new ServiceSettings(Guid.NewGuid(), parameters, Targets(task, parameters), task.ArgumentType);
-        Write(group, task.Id, data);
-        return data.ForEditor();
+            if (task.Fields.All(f => f.Name != p.Name))
+                task.Fields.Add(new(p.Name, p.Kind ?? JsonValueKind.String, "", false, BackendOnly: true));
+        }
+        var names = data.Parameters.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        var schema = task.Fields.Select((f, i) => new BackendField(i, f))
+            .Where(f => f.Definition.BackendOnly || names.Contains(f.Definition.Name))
+            .Select(f => f with { Definition = f.Definition with { Text = "", Enabled = false, BackendOnly = true } }).ToArray();
+        var revision = Guid.NewGuid();
+        Write(group, task.Id, data with { Revision = revision, Schema = schema }, Snapshot(group, task.Id, revision));
+        task.BackendRevision = revision;
+        task.Fields.RemoveAll(f => f.BackendOnly || names.Contains(f.Name));
+        return true;
     }
 
-    void Write(Guid group, Guid task, ServiceSettings data)
+    public void LoadFields(Guid group, BuildTask task, bool canEdit)
     {
-        var path = FileName(group, task);
+        if (!canEdit) task.Fields.RemoveAll(f => f.BackendOnly);
+        else if (task.BackendRevision.HasValue)
+        {
+            var stored = Read(group, task);
+            stored.RestoreSchema(task);
+            var values = stored.Parameters.ToDictionary(p => p.Name);
+            task.Fields = task.Fields.Select(f => f.BackendOnly && values.TryGetValue(f.Name, out var p)
+                ? f with { Text = p.Value!, Enabled = p.Enabled } : f).ToList();
+        }
+        task.BackendRevision = null;
+    }
+
+    // Publish the encrypted snapshot before the atomic workspace write references it.
+    public void StoreFields(Guid group, BuildTask task, BuildTask? previous, string[]? migratedTargets = null)
+    {
+        var old = previous == null ? Empty : Read(group, previous);
+        task.BackendRevision = null;
+        var values = new List<ServiceParameter>();
+        var schema = new List<BackendField>();
+        for (int i = 0; i < task.Fields.Count; i++)
+        {
+            var field = task.Fields[i];
+            if (previous?.ArgumentType == task.ArgumentType && old.Parameters.Any(p => p.Name == field.Name))
+                field = field with { BackendOnly = true };
+            if (field.Enabled) field.ValidateText(field.Text);
+            if (!field.BackendOnly) continue;
+            var entry = Array.Find(old.Parameters, p => p.Name == field.Name);
+            values.Add(new(entry?.Id ?? Guid.NewGuid(), field.Name, field.Text, field.Kind, field.Enabled));
+            var definition = field with { Text = "", Enabled = false };
+            task.Fields[i] = definition;
+            schema.Add(new(i, definition));
+        }
+        task.Fields.RemoveAll(f => f.BackendOnly);
+        if (values.Count == 0 && previous?.BackendRevision == null) return;
+        var parameters = values.ToArray();
+        var targets = Targets(task, parameters.Where(p => p.Enabled).ToArray());
+        if (migratedTargets != null) targets = targets.Intersect(migratedTargets).ToArray();
+        if (previous?.BackendRevision != null && old.ArgumentType == task.ArgumentType &&
+            old.Parameters.SequenceEqual(parameters) && JsonSerializer.Serialize(old.Schema) == JsonSerializer.Serialize(schema) &&
+            Targets(previous, parameters.Where(p => p.Enabled).ToArray()).SequenceEqual(targets))
+        {
+            task.BackendRevision = previous.BackendRevision;
+            return;
+        }
+        var revision = Guid.NewGuid();
+        Write(group, task.Id, new(revision, parameters, targets, task.ArgumentType, schema.ToArray()), Snapshot(group, task.Id, revision));
+        task.BackendRevision = revision;
+    }
+
+    void Write(Guid group, Guid task, ServiceSettings data, string? destination = null)
+    {
+        var path = destination ?? FileName(group, task);
         var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -123,4 +175,17 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
     }
 
     public void Remove(Guid group, Guid task) => File.Delete(FileName(group, task));
+
+    public void CleanUnusedSnapshots(IEnumerable<Group> groups)
+    {
+        var active = groups.SelectMany(g => g.Tasks.Where(t => t.BackendRevision.HasValue)
+            .Select(t => Snapshot(g.Id, t.Id, t.BackendRevision!.Value))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in Directory.EnumerateFiles(directory, "task-*-*-*.dat"))
+        {
+            var ids = Path.GetFileNameWithoutExtension(file).Split('-');
+            if (ids.Length == 4 && ids.Skip(1).All(id => Guid.TryParseExact(id, "N", out _)) &&
+                !active.Contains(file) && File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddHours(-1))
+                File.Delete(file);
+        }
+    }
 }

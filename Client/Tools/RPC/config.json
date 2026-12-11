@@ -1,18 +1,22 @@
 {
   "version": 3,
-  "webUrl": "http://192.168.50.198:8088/",
   "rpcTrustedKey": null,
   "groups": [
     {
       "tasks": [
         {
-          "argumentType": "Builder_raw, Game.Editor",
+          "backendRevision": "b3f3af6b-724a-4526-a324-5354f5efdb84",
+          "argumentType": "Builder, Game.Editor",
           "fields": [
             {
               "name": "PackageName",
               "kind": "String",
               "text": "Raw",
-              "enabled": true
+              "enabled": true,
+              "enumValues": {
+                "Raw": "0",
+                "Res": "1"
+              }
             },
             {
               "name": "vs",
@@ -23,32 +27,18 @@
             {
               "name": "upmethod",
               "kind": "String",
-              "text": "",
-              "enabled": false
+              "text": "ssh",
+              "enabled": true,
+              "enumValues": {
+                "ssh": "0",
+                "ftp": "1"
+              }
             },
             {
               "name": "url",
               "kind": "String",
               "text": "",
-              "enabled": false
-            },
-            {
-              "name": "user",
-              "kind": "String",
-              "text": "",
-              "enabled": false
-            },
-            {
-              "name": "pass",
-              "kind": "String",
-              "text": "",
-              "enabled": false
-            },
-            {
-              "name": "sshKey",
-              "kind": "String",
-              "text": "",
-              "enabled": false
+              "enabled": true
             },
             {
               "name": "path",
@@ -59,8 +49,13 @@
             {
               "name": "uploadConcurrency",
               "kind": "Number",
-              "text": "4",
-              "enabled": true
+              "text": "15",
+              "enabled": true,
+              "range": {
+                "min": 1,
+                "max": 16,
+                "integer": true
+              }
             }
           ],
           "methods": "",
@@ -74,57 +69,46 @@
                   "path": "../../Client",
                   "methods": null,
                   "id": "2e504890-cd2b-4790-9e19-00557fd6bd2d",
-                  "name": "安卓"
-                },
-                {
-                  "path": "",
-                  "methods": "",
-                  "id": "ce76b71d-631e-44ac-ad11-b53e4d09bb9b",
                   "name": "PC"
                 }
               ],
               "id": "c49101c8-aa09-45b5-9880-081b8093aa5b",
-              "name": "window"
-            },
-            {
-              "host": "127.0.0.1",
-              "port": 8889,
-              "scheme": "http",
-              "projects": [
-                {
-                  "path": "",
-                  "methods": "",
-                  "id": "5a4c035a-cc02-4f1b-bdf9-e2a5ae7c1e69",
-                  "name": "iphone"
-                }
-              ],
-              "id": "226df79f-e9da-4037-929f-cc8d67a63753",
-              "name": "苹果"
+              "name": "win"
             }
           ],
+          "singleProjectId": "2e504890-cd2b-4790-9e19-00557fd6bd2d",
           "id": "e0cb9aa1-7c33-425b-891d-94ffbe02860e",
-          "name": "配置资源"
+          "name": "测试配置"
         },
         {
-          "argumentType": "Builder_res, Game.Editor",
+          "backendRevision": "a7526bae-9d9f-4190-ac08-4561f5fdb2b7",
+          "argumentType": "Builder, Game.Editor",
           "fields": [
             {
               "name": "PackageName",
               "kind": "String",
               "text": "Res",
-              "enabled": true
+              "enabled": true,
+              "enumValues": {
+                "Raw": "0",
+                "Res": "1"
+              }
             },
             {
               "name": "vs",
               "kind": "String",
               "text": "",
-              "enabled": true
+              "enabled": false
             },
             {
               "name": "upmethod",
               "kind": "String",
               "text": "ssh",
-              "enabled": true
+              "enabled": true,
+              "enumValues": {
+                "ssh": "0",
+                "ftp": "1"
+              }
             },
             {
               "name": "url",
@@ -133,34 +117,21 @@
               "enabled": true
             },
             {
-              "name": "user",
-              "kind": "String",
-              "text": "Raw",
-              "enabled": true
-            },
-            {
-              "name": "pass",
-              "kind": "String",
-              "text": "11111111",
-              "enabled": true
-            },
-            {
-              "name": "sshKey",
-              "kind": "String",
-              "text": "",
-              "enabled": true
-            },
-            {
               "name": "path",
               "kind": "String",
               "text": "",
-              "enabled": true
+              "enabled": false
             },
             {
               "name": "uploadConcurrency",
               "kind": "Number",
               "text": "4",
-              "enabled": true
+              "enabled": true,
+              "range": {
+                "min": 1,
+                "max": 16,
+                "integer": true
+              }
             }
           ],
           "methods": "",
@@ -172,21 +143,42 @@
               "projects": [
                 {
                   "path": "../../Client",
+                  "methods": "",
+                  "id": "0f9b86c4-2c95-4a83-91ef-9a752c9ff825",
+                  "name": "PC"
+                },
+                {
+                  "path": "../../Client",
                   "methods": null,
                   "id": "8a2f6cb2-cc47-458e-8337-7a005ffc1630",
-                  "name": "CN"
+                  "name": "安卓"
                 }
               ],
               "id": "636e4274-e3ec-4ab8-8a12-07c5b8f7cfe9",
-              "name": "本机"
+              "name": "win"
+            },
+            {
+              "host": "127.0.0.1",
+              "port": 8889,
+              "scheme": "http",
+              "projects": [
+                {
+                  "path": "",
+                  "methods": "",
+                  "id": "e09caffc-7d29-48e6-bcd3-b204fb7e7b8d",
+                  "name": "苹果"
+                }
+              ],
+              "id": "00e96d4e-c861-4711-91db-d6a88c00f470",
+              "name": "osx"
             }
           ],
           "id": "34fba4b1-389b-44d4-90bb-01c958869ba8",
-          "name": "美术资源"
+          "name": "测试资源"
         }
       ],
       "id": "5b697948-5c11-4cb7-8deb-9d7eb26e0c27",
-      "name": "CN"
+      "name": "我的项目名"
     }
   ]
 }

@@ -10,17 +10,20 @@ using Renci.SshNet.Common;
 
 internal static class BundleUpload
 {
-    internal static Func<Remote> ConnectionFactory(string method, string url, string user, string password,
+    internal static Func<Remote> ConnectionFactory(UploadMethod method, string url, string user, string password,
         string key, string path, int lanes)
     {
         if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("缺少上传服务器地址 url");
-        if (method == "ftp")
+        if (method == UploadMethod.ftp)
         {
             if (!Uri.TryCreate(url.TrimEnd('/') + "/", UriKind.Absolute, out var root) || root.Scheme != Uri.UriSchemeFtp)
                 throw new ArgumentException("FTP 地址需要以 ftp:// 开头");
-            return () => new Ftp(root, new NetworkCredential(user, password), lanes);
+            var directory = (path.StartsWith("/") ? "/" : "") +
+                string.Join("/", path.TrimStart('/').Split('/').Select(Uri.EscapeDataString)) + "/";
+            var destination = new Uri(root, directory);
+            return () => new Ftp(destination, new NetworkCredential(user, password), lanes);
         }
-        if (method != "ssh") throw new ArgumentException("上传方式必须为 ftp 或 ssh");
+        if (method != UploadMethod.ssh) throw new ArgumentException("上传方式必须为 ftp 或 ssh");
         if (!Uri.TryCreate("sftp://" + url, UriKind.Absolute, out var host) || host.AbsolutePath != "/")
             throw new ArgumentException("SSH 地址格式应为 host 或 host:port，目录请填写在 path 中");
         return () => new Sftp(host.IdnHost, host.Port < 0 ? 22 : host.Port, user, password, key, path);

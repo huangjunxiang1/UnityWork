@@ -1,24 +1,22 @@
 ﻿using System;
 
+public enum ResourcePackageName { Raw, Res }
+public enum UploadMethod { ssh, ftp }
+
 [Serializable]
 public abstract class BuilderArgs : RPCArgs
 {
-    public string PackageName = "";
+    public ResourcePackageName PackageName = ResourcePackageName.Raw;
     public string vs = "";
-    public string upmethod = "ssh";
+    public UploadMethod upmethod = UploadMethod.ssh;
     public string url = "";
-    public string user = "";
-    public string pass = "";
-    public string sshKey = "";
+    [RPCBackendOnly] public string user = "";
+    [RPCBackendOnly] public string pass = "";
+    [RPCBackendOnly] public string sshKey = "";
     public string path = "";
-    public int uploadConcurrency = 4;
+    [UnityEngine.Range(1, 16)] public int uploadConcurrency = 4;
 }
 
-[Serializable]
-public sealed class Builder_raw : BuilderArgs { }
-
-[Serializable]
-public sealed class Builder_res : BuilderArgs { }
 
 [Serializable]
 public sealed class BuilderQueryResult

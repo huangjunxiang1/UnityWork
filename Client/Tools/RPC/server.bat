@@ -2,7 +2,11 @@
 setlocal
 set "UNITY_RPC_PORT=8888"
 title Unity RPC - Server
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0server.ps1" %*
+if exist "%~dp0bin\server\RpcServer.dll" (
+    dotnet "%~dp0bin\server\RpcServer.dll" --config "%~dp0config.json" --port "%UNITY_RPC_PORT%" %*
+) else (
+    dotnet run --no-launch-profile --project "%~dp0RpcServer\RpcServer.csproj" -c Release -- --config "%~dp0config.json" --port "%UNITY_RPC_PORT%" %*
+)
 set "rpcExit=%errorlevel%"
-powershell.exe -NoProfile -Command "if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) { [void](Read-Host 'Service stopped. Press Enter to close') }"
+pause
 exit /b %rpcExit%

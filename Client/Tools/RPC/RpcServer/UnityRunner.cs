@@ -15,10 +15,21 @@ sealed class UnityRunner(string projectBaseDirectory)
             (request.Operation != "types" && string.IsNullOrWhiteSpace(request.ArgumentType)) ||
             string.IsNullOrWhiteSpace(request.ProjectPath)) throw new InvalidDataException("请选择有效的操作、参数类型和工程。");
         var root = Path.GetFullPath(request.ProjectPath, projectBaseDirectory);
-        if (!Directory.Exists(Path.Combine(root, "Assets")) || !File.Exists(Path.Combine(root, "ProjectSettings", "ProjectVersion.txt")))
+        if (!UnityProjectCatalog.IsProject(root))
             throw new InvalidDataException($"找不到 Unity 工程：{root}");
         var dir = Directory.CreateDirectory(Path.Combine(root, "Library", "RpcHost")).FullName;
         using var projectLock = Lock(dir);
+        bool keepWarm = request.Operation != "run";
+        if (!keepWarm)
+        {
+            // Build steps can change code and switch platforms. Release the query editor first.
+            using var background = RegisteredEditor(dir, "background", out var marker);
+            if (background != null)
+            {
+                File.WriteAllText(marker + ".stop", "");
+                await background.WaitForExitAsync(token).WaitAsync(TimeSpan.FromMinutes(1), token);
+            }
+        }
         string[] selected = [];
         async Task Invoke(Call call, int index)
         {
@@ -61,9 +72,12 @@ sealed class UnityRunner(string projectBaseDirectory)
             var name = "unity-build-" + Guid.NewGuid().ToString("N");
             using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            var invitation = OpenEditorInvitation(dir);
+            using var editor = RegisteredEditor(dir, "editor", out var marker) ??
+                (keepWarm ? RegisteredEditor(dir, "background", out marker) : null);
+            var invitation = marker == null ? null : marker + ".pipe";
             Process? process = null;
             string? log = null;
+            bool retained = false;
             try
             {
                 using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -82,15 +96,20 @@ sealed class UnityRunner(string projectBaseDirectory)
                     foreach (var arg in new[] { "-batchmode", "-projectPath", root, "-logFile", log, "-executeMethod", "UnityRPCWorker.Start" })
                         start.ArgumentList.Add(arg);
                     start.Environment["POWERSHELL_BUILD_PIPE"] = name;
+                    if (keepWarm) start.Environment["UNITY_RPC_OWNER_PID"] = Environment.ProcessId.ToString();
                     process = Process.Start(start) ?? throw new IOException("无法启动 Unity。");
-                    var exited = process.WaitForExitAsync(startup.Token);
+                }
+                try
+                {
+                    var exited = (process ?? editor!).WaitForExitAsync(startup.Token);
                     if (await Task.WhenAny(connected, exited) == exited && !connected.IsCompletedSuccessfully)
                     {
                         startup.Token.ThrowIfCancellationRequested();
-                        throw new IOException($"Unity 启动失败，日志 {log}");
+                        throw new IOException(log == null ? "Unity 编辑器已退出，请重新查询。" : $"Unity 启动失败，日志 {log}");
                     }
+                    await connected;
                 }
-                await connected;
+                finally { startup.Cancel(); }
                 using (var reader = new StreamReader(pipe, Encoding.UTF8, false, 4096, true))
                 using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true) { AutoFlush = true })
                 {
@@ -117,8 +136,12 @@ sealed class UnityRunner(string projectBaseDirectory)
                 pipe.Dispose();
                 if (process != null)
                 {
-                    await process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromMinutes(1), token);
-                    if (process.ExitCode != 0) throw new IOException($"Unity 退出码 {process.ExitCode}，日志 {log}");
+                    retained = keepWarm && File.Exists(Path.Combine(dir, $"background-{process.Id}.ready")) && !process.HasExited;
+                    if (!retained)
+                    {
+                        await process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromMinutes(1), token);
+                        if (process.ExitCode != 0) throw new IOException($"Unity 退出码 {process.ExitCode}，日志 {log}");
+                    }
                 }
             }
             finally
@@ -127,7 +150,7 @@ sealed class UnityRunner(string projectBaseDirectory)
                 if (invitation != null && File.Exists(invitation)) File.Delete(invitation);
                 if (process != null)
                 {
-                    try { if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }
+                    try { if (!retained && !process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }
                     finally { process.Dispose(); }
                 }
             }
@@ -139,19 +162,26 @@ sealed class UnityRunner(string projectBaseDirectory)
         try { return new FileStream(Path.Combine(dir, "worker.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException e) { throw new IOException("该工程正在执行另一个任务。", e); }
     }
-    static string? OpenEditorInvitation(string dir)
+    static Process? RegisteredEditor(string dir, string prefix, out string? marker)
     {
-        foreach (var file in Directory.EnumerateFiles(dir, "editor-*.ready"))
+        marker = null;
+        foreach (var file in Directory.EnumerateFiles(dir, prefix + "-*.ready"))
         {
-            if (!int.TryParse(Path.GetFileNameWithoutExtension(file).AsSpan(7), out var pid)) continue;
+            if (!int.TryParse(Path.GetFileNameWithoutExtension(file).AsSpan(prefix.Length + 1), out var pid)) continue;
+            Process? editor = null;
             try
             {
-                using var editor = Process.GetProcessById(pid);
+                editor = Process.GetProcessById(pid);
                 if (editor.ProcessName.Equals("Unity", StringComparison.OrdinalIgnoreCase) &&
-                    editor.StartTime.ToUniversalTime() <= File.GetLastWriteTimeUtc(file)) return file + ".pipe";
+                    editor.StartTime.ToUniversalTime() <= File.GetLastWriteTimeUtc(file))
+                {
+                    marker = file;
+                    return editor;
+                }
             }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
+            editor?.Dispose();
         }
         return null;
     }

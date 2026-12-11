@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 sealed record Invocation(string Operation, string ProjectPath, string ArgumentType, JsonObject Fields, string[] Methods, string[]? SecretFields = null);
 sealed record Update(string Kind, string? Text = null, string[]? Methods = null, JsonNode? Value = null, int Index = 0, int Total = 0, string? Level = null);
 sealed record SignedCall(string Challenge, string Payload, string Signature);
-sealed record RpcChallenge(string Nonce, bool MasksServiceParameters = false);
+sealed record RpcChallenge(string Nonce, bool MasksServiceParameters = false, bool DiscoversProjects = false);
 
 sealed class RpcRedaction(Invocation command)
 {
@@ -26,7 +26,7 @@ sealed class RpcRedaction(Invocation command)
         {
             var result = new JsonObject();
             foreach (var pair in obj)
-                result[Mask(pair.Key)] = names.Contains(pair.Key) ? JsonValue.Create("••••") : Clean(pair.Value);
+                if (!names.Contains(pair.Key)) result[Mask(pair.Key)] = Clean(pair.Value);
             return result;
         }
         if (node is JsonArray array) return new JsonArray(array.Select(Clean).ToArray());

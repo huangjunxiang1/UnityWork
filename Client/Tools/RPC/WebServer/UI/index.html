@@ -20,9 +20,9 @@
     <div class="task-layout"><div class="task-rail"><div id="taskTabs" role="tablist" aria-label="任务组" aria-orientation="vertical"></div>
     <button type="button" id="addTask" class="mini" title="添加任务" aria-label="添加任务" hidden>＋</button></div>
     <div id="tasks" role="tabpanel" tabindex="0" aria-label="任务详情"></div></div>
-    <aside><div class="section-head log-head"><h2><i class="signal"></i>执行日志</h2>
+    <aside id="logPanel" aria-label="执行日志"><div class="section-head log-head"><h2><button id="logFullscreen" type="button" title="全屏显示执行日志" aria-controls="logPanel" aria-pressed="false"><i class="signal"></i>执行日志</button></h2>
     <div class="filters"><select id="groupFilter" aria-label="日志工程组"></select><select id="level" aria-label="日志级别"><option value="">全部级别</option><option value="error">错误</option><option value="success">成功</option><option value="info">信息</option></select></div><button id="clear" class="quiet">清空</button></div>
-    <div id="logs" role="log"></div></aside></section></div>
+    <div id="logs" role="log"></div></aside><dialog id="logDialog" aria-label="全屏执行日志"></dialog></section></div>
   <section id="accountsPage" hidden>
     <div class="section-head"><h1>账号管理</h1><button id="addAccount" class="primary">＋ 添加账号</button></div>
     <div class="account-table"><table><thead><tr><th scope="col">账号</th><th scope="col">操作权限</th><th scope="col">可见工程组和任务组</th><th scope="col">操作</th></tr></thead><tbody id="accountList"></tbody></table></div>
@@ -30,11 +30,4 @@
 </main>
 <p id="toast" hidden role="status"></p>
 <dialog id="dialog"><form id="modalForm"><h2 id="modalTitle"></h2><div id="modalBody"></div><p id="modalError" class="error" role="alert"></p><div class="modalActions"><button type="button" id="cancel">取消</button><button class="primary" id="confirm">确定</button></div></form></dialog>
-<template id="serviceTemplate"><form id="serviceForm" autocomplete="off">
-  <div class="parameter-bar service-bar"><button type="button" id="serviceParams" class="fold" aria-expanded="false" aria-controls="serviceBody">▸ 隐式参数</button>
-    <div class="parameter-tools" hidden><button type="reset" class="mini" hidden>撤销修改</button>
-      <div class="service-actions"><button type="button" id="copyService" class="mini">复制参数</button><button type="button" id="pasteService" class="mini">粘贴参数</button><button type="submit" id="saveService" class="mini primary">保存参数</button></div></div></div>
-  <div id="serviceBody" hidden><fieldset><legend>隐式参数</legend><div id="serviceEntries" class="params"></div></fieldset>
-    <p class="hint" role="status"></p><p id="serviceError" class="error" role="alert"></p></div>
-</form></template>
 </body></html>

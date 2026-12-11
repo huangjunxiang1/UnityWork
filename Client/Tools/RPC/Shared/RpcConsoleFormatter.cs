@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Connections;
@@ -40,6 +41,39 @@ sealed class RpcConsoleFormatter() : ConsoleFormatter("rpc")
         (error is AggregateException { InnerExceptions.Count: > 0 } aggregate ? aggregate.InnerExceptions.All(IsAddressInUse) :
             error.InnerException is {} inner && IsAddressInUse(inner));
 
+    public static void WriteStartupAddress(string service, string listen)
+    {
+        var address = new UriBuilder(listen);
+        string[] hosts = [address.Host];
+        if (address.Host is "0.0.0.0" or "::" or "[::]" or "*" or "+")
+        {
+            try
+            {
+                hosts = NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                    .Select(a => a.Address)
+                    .Where(ip => ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip))
+                    .Select(ip => ip.ToString()).Distinct().Order(StringComparer.Ordinal).ToArray();
+            }
+            catch (NetworkInformationException) { hosts = []; }
+            if (hosts.Length == 0) hosts = [Dns.GetHostName()];
+        }
+        var lan = hosts.Where(ip => ip.StartsWith("192.168.", StringComparison.Ordinal)).ToArray();
+        foreach (var host in lan.Length > 0 ? lan : hosts)
+        {
+            address.Host = host;
+            Console.Write($"{service}地址：");
+            if (Console.IsOutputRedirected) Console.WriteLine(address.Uri.AbsoluteUri);
+            else
+            {
+                var previous = Console.ForegroundColor;
+                try { Console.ForegroundColor = ConsoleColor.Cyan; Console.WriteLine(address.Uri.AbsoluteUri); }
+                finally { Console.ForegroundColor = previous; }
+            }
+        }
+    }
+
     static bool PortIsListening(int port)
     {
         try { return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(e => e.Port == port); }
@@ -50,7 +84,13 @@ sealed class RpcConsoleFormatter() : ConsoleFormatter("rpc")
     {
         try
         {
-            var cli = new ConfigurationBuilder().AddCommandLine(args).Build();
+            var switches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["-Port"] = "port",
+                ["-Config"] = "config",
+                ["-ListenAddress"] = "host"
+            };
+            var cli = new ConfigurationBuilder().AddCommandLine(args, switches).Build();
             var configPath = RpcProtocol.ResolveConfigPath(cli["config"]);
             var listen = cli["listen"];
             if (listen == null)

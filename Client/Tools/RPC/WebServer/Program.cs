@@ -1,4 +1,3 @@
-using System.Net;
 using Microsoft.AspNetCore.DataProtection;
 using System.Reflection;
 using System.Text.Json;
@@ -24,6 +23,10 @@ async Task StartService(string path, string listen)
     }
     accounts.Initialize();
     var builder = WebApplication.CreateBuilder(args);
+    builder.Services.AddSingleton(store);
+    builder.Services.AddSingleton(_ => new RpcDispatcher(path));
+    builder.Services.AddSingleton<MachineHeartbeat>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<MachineHeartbeat>());
     RpcConsoleFormatter.Configure(builder.Logging);
     builder.WebHost.UseUrls(listen);
     builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 4 * 1024 * 1024);
@@ -50,7 +53,8 @@ async Task StartService(string path, string listen)
         ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
     });
     var access = new Access(accounts);
-    using var dispatcher = new RpcDispatcher(path);
+    var dispatcher = app.Services.GetRequiredService<RpcDispatcher>();
+    var heartbeat = app.Services.GetRequiredService<MachineHeartbeat>();
     var jobs = new JobBoard(store, services, dispatcher, app.Logger, app.Lifetime.ApplicationStopping);
     app.Use(async (ctx, next) =>
     {
@@ -127,14 +131,6 @@ async Task StartService(string path, string listen)
         accounts.SetGroupMembers(Actor(c), id, form.Previous, form.Selected);
         return Results.NoContent();
     });
-    var serviceRoutes = app.MapGroup("/api/tasks/{id:guid}/parameters");
-    serviceRoutes.AddEndpointFilter(Require(u => u.CanEdit));
-    serviceRoutes.MapGet("", (HttpContext c, Guid id) =>
-    {
-        var (group, task) = store.FindTask(id, Actor(c).Info);
-        return services.Read(group, task).ForEditor();
-    });
-    serviceRoutes.MapPut("", (HttpContext c, Guid id, ServiceEdit edit) => store.SaveServices(id, Actor(c).Info, services, edit));
     app.MapGet("/api/workspace", (HttpContext c) =>
     {
         var (cfg, revision) = store.Read();
@@ -142,33 +138,45 @@ async Task StartService(string path, string listen)
         var groups = cfg.Groups.Where(user.SeesGroup).Select(g => new Group {
             Id = g.Id, Name = g.Name, Tasks = g.Tasks.Where(t => user.Sees(g.Id, t.Id)).ToList()
         }).ToArray();
-        var serviceFields = groups.Where(_ => user.CanEdit).SelectMany(g => g.Tasks.Select(t => (Task: t, Data: services.Read(g.Id, t))))
-            .ToDictionary(x => x.Task.Id, x => new { x.Task.ArgumentType, fields = x.Data.Parameters.Select(p => new { p.Name, p.Kind }) });
-        return new { groups, revision, serviceFields };
+        foreach (var g in groups)
+            foreach (var t in g.Tasks)
+                services.LoadFields(g.Id, t, user.CanEdit);
+        return new { groups, revision };
     });
+    app.MapPost("/api/servers/{id:guid}/projects", async (HttpContext c, Guid id, DiscoveryRequest request, CancellationToken token) =>
+    {
+        var (cfg, revision) = store.Read();
+        if (revision != request.Revision) throw new ApiError(409, "配置已修改，请刷新页面后再选择工程。");
+        var user = Actor(c).Info;
+        var source = (from g in cfg.Groups from t in g.Tasks where user.Sees(g.Id, t.Id)
+                      from s in t.Servers where s.Id == id select (Group: g, Task: t, Server: s)).FirstOrDefault();
+        if (source.Server == null) throw new ApiError(404, "物理机不存在。");
+        return await jobs.DiscoverProjects(source.Group, source.Task, source.Server, request, user, ClientIp(c), token);
+    }).AddEndpointFilter(Require(u => u.CanEdit));
     app.MapPost("/api/projects/{id:guid}/types", async (HttpContext c, Guid id, TypeRequest request, CancellationToken token) =>
     {
         var (cfg, revision) = store.Read();
         if (revision != request.Revision) throw new ApiError(409, "配置已修改，请刷新后再查询。");
         var user = Actor(c).Info;
         var source = (from g in cfg.Groups from t in g.Tasks where user.Sees(g.Id, t.Id)
-                      from s in t.Servers from p in s.Projects where p.Id == id
-                      select (Group: g, Task: t, Server: s, Project: p)).FirstOrDefault();
+                      from target in t.ActiveProjects() where target.Project.Id == id
+                      select (Group: g, Task: t, target.Server, target.Project)).FirstOrDefault();
         if (source.Project == null) throw new ApiError(404, "工程不存在。");
         if (string.IsNullOrWhiteSpace(source.Project.Path)) throw new ApiError(400, "请先填写构建机上的工程路径。");
 
         var types = await jobs.QueryTypes(source.Group, source.Task, source.Project, source.Server.Address(), user, ClientIp(c), token);
-        return types.Select(t => new { t.Id, t.Name, fields = t.Defaults.Select(f => Parameter.From(f.Key, f.Value)) });
+        return types.Select(t => new { t.Id, t.Name, fields = t.Defaults.Select(f =>
+            Parameter.From(f.Key, f.Value, t.EnumValues?.GetValueOrDefault(f.Key)) with {
+                Range = t.Ranges?.GetValueOrDefault(f.Key), BackendOnly = t.BackendOnly?.Contains(f.Key) == true }) });
     }).AddEndpointFilter(Require(u => u.CanEdit));
     app.MapPut("/api/workspace", (HttpContext c, Edit edit) => new { revision = accounts.SaveWorkspace(Actor(c), store, edit, services) }).AddEndpointFilter(Require(u => u.CanEdit));
-    app.MapGet("/api/activity", (HttpContext c) => Results.Bytes(jobs.Activity(Actor(c).Info), "application/json"));
-    app.MapPost("/api/jobs", (HttpContext c, ActionRequest request) => new { batch = jobs.Start(request, Actor(c).Info, ClientIp(c)) }).AddEndpointFilter(Require(u => u.CanRun));
-    app.Lifetime.ApplicationStarted.Register(() =>
+    app.MapGet("/api/activity", (HttpContext c) =>
     {
-        var address = new UriBuilder(listen);
-        if (address.Host is "0.0.0.0" or "::" or "[::]" or "*" or "+") address.Host = Dns.GetHostName();
-        app.Logger.LogInformation("RPC 网页服务已启动，工作台地址 {Address}", address.Uri.AbsoluteUri);
+        var user = Actor(c).Info;
+        return Results.Bytes(jobs.Activity(user, heartbeat.VisibleTo(user)), "application/json");
     });
+    app.MapPost("/api/jobs", (HttpContext c, ActionRequest request) => new { batch = jobs.Start(request, Actor(c).Info, ClientIp(c)) }).AddEndpointFilter(Require(u => u.CanRun));
+    app.Lifetime.ApplicationStarted.Register(() => RpcConsoleFormatter.WriteStartupAddress("Web 工作台", listen));
     await app.RunAsync();
 }
 
@@ -185,4 +193,7 @@ sealed record ChangeRole(AccountRole? Role, Guid[]? GroupIds, Guid[]? TaskIds, G
 sealed record GroupMembers(Guid[] Previous, Guid[] Selected);
 sealed record ChangePassword(string Password);
 sealed record TypeRequest(string Revision);
-sealed record RemoteArgumentType(string Id, string Name, System.Text.Json.Nodes.JsonObject Defaults);
+sealed record DiscoveryRequest(string Revision, bool Refresh, bool IncludeFullPaths = false);
+sealed record RemoteArgumentType(string Id, string Name, System.Text.Json.Nodes.JsonObject Defaults,
+    Dictionary<string, Dictionary<string, string>>? EnumValues = null,
+    Dictionary<string, ParameterRange>? Ranges = null, string[]? BackendOnly = null);
