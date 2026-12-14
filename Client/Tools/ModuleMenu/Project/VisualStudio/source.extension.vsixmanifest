@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata>
+    <Identity Id="UnityWork.GamePlayModuleMenu" Version="1.6.0" Language="zh-CN" Publisher="UnityWork" />
+    <DisplayName>UnityWork · Module</DisplayName>
+    <Description xml:space="preserve">在选定文件夹下创建或补全模组，在解决方案资源管理器中显示 runtime/main、runtime/hotfix、editor、test 及 assets 下的 res、raw、Resources。</Description>
+  </Metadata>
+  <Installation>
+    <InstallationTarget Id="Microsoft.VisualStudio.Community" Version="[17.14,19.0)"><ProductArchitecture>amd64</ProductArchitecture></InstallationTarget>
+  </Installation>
+  <Dependencies/>
+  <Prerequisites>
+    <Prerequisite Id="Microsoft.VisualStudio.Component.CoreEditor" Version="[17.14,19.0)" DisplayName="Visual Studio editor" />
+  </Prerequisites>
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.VsPackage" Path="UnityWork.ModuleMenu.pkgdef" />
+  </Assets>
+</PackageManifest>

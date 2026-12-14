@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Language",
+  "displayName": "多语言",
+  "description": "导出并加载语言包，切换游戏文本和 FairyGUI 的翻译。",
+  "dependencies": ["YooAsset"],
+  "collect": {"raw":[".bytes"]}
+}

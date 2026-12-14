@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "name": "ModuleTools",
+  "displayName": "模块与资源工具",
+  "description": "维护 IDE 工程树，检查模块目录和程序集归属，生成配置与着色器绑定。",
+  "dependencies": [
+    "YooAsset"
+  ]
+}

@@ -36,26 +36,6 @@
   <string name="zvziziwipivyt-n3_pivy-prompt">请输入房间名字sss</string>
   <!-- 原文：创建房间 -->
   <string name="zvziziwipivyt-n4_pivy">创建房间sss</string>
-  <!-- 原文：播放 -->
-  <string name="zvziziwin68q8-n4_omwm">播放sss</string>
-  <!-- 原文：kdsjkhk客家话共和国999 -->
-  <string name="zvziziwin68q8-n6_ws85">kdsjkhk客家话共和国999sss</string>
-  <!-- 原文：看电视剧 -->
-  <string name="zvziziwin68q8-n7_ws85">看电视剧sss</string>
-  <!-- 原文：播放 -->
-  <string name="zvziziwifcrmg-n4_omwm">播放sss</string>
-  <!-- 原文：随机地图 -->
-  <string name="zvziziwiowdhh-n4_omwm">随机地图sss</string>
-  <!-- 原文：播放 -->
-  <string name="zvziziwiowdhh-n5_ub09">播放sss</string>
-  <!-- 原文：job+burst寻路 -->
-  <string name="zvziziwiowdhh-n6_l0o3-0">job+burst寻路sss</string>
-  <!-- 原文：ComputeShader寻路 -->
-  <string name="zvziziwiowdhh-n6_l0o3-1">ComputeShader寻路sss</string>
-  <!-- 原文：随机地图 -->
-  <string name="zvziziwiyj39i-n4_omwm">随机地图sss</string>
-  <!-- 原文：播放 -->
-  <string name="zvziziwiyj39i-n5_ub09">播放sss</string>
   <!-- 原文：yes -->
   <string name="lt0uwmv0vxz50-n5_u8eg">yessss</string>
 </resources>

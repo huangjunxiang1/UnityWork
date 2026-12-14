@@ -46,7 +46,7 @@ Client/Client/ProjectSettings/VFXManager.asset
 Client/Client/Bundles
 Client/Client/HybridCLRData
 Client/Client/Assets/StreamingAssets
-Client/Client/Assets/Resources/AOT
+Client/Client/Assets/Game/GamePlay/Play/GameStart/assets/Resources/AOT/
 Client/Client/Client.slnx
 Client/Client/Assets/StreamingAssets.meta
 Client/Client/.vsconfig

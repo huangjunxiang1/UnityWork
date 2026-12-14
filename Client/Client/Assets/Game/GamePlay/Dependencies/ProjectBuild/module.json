@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "name": "ProjectBuild",
+  "displayName": "项目构建",
+  "description": "同步核心目录，提供项目代码和配置的一键生成入口。",
+  "dependencies": [
+    "YooAsset",
+    "Luban",
+    "ModuleTools",
+    "PB",
+    "FGUI",
+    "UGUI"
+  ]
+}

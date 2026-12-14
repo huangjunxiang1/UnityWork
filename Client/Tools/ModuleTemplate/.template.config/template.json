@@ -1,0 +1,16 @@
+{
+  "identity": "UnityWork.GamePlayModule",
+  "name": "UnityWork Module",
+  "shortName": "unity-module",
+  "author": "UnityWork",
+  "classifications": [
+    "Unity",
+    "Module"
+  ],
+  "tags": {
+    "language": "C#",
+    "type": "item"
+  },
+  "sourceName": "ModuleSeed",
+  "preferNameDirectory": true
+}

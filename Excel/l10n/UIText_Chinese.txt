@@ -28,20 +28,6 @@
   <string name="zvziziwipivyt-n2_pivy" mz="_ref">刷新列表2</string>
   <string name="zvziziwipivyt-n3_pivy-prompt" mz="_roomName">请输入房间名字</string>
   <string name="zvziziwipivyt-n4_pivy" mz="_create">创建房间</string>
-  <!-- ComPkg/UI/UIs/tmp/FUIFighting.xml -->
-  <string name="zvziziwin68q8-n4_omwm" mz="_play">播放</string>
-  <string name="zvziziwin68q8-n6_ws85" mz="n6">kdsjkhk客家话共和国999</string>
-  <string name="zvziziwin68q8-n7_ws85" mz="n7">看电视剧</string>
-  <!-- ComPkg/UI/UIs/tmp/FUIFighting2.xml -->
-  <string name="zvziziwifcrmg-n4_omwm" mz="_play">播放</string>
-  <!-- ComPkg/UI/UIs/tmp/FUIFighting3.xml -->
-  <string name="zvziziwiowdhh-n4_omwm" mz="_rangeRoad">随机地图</string>
-  <string name="zvziziwiowdhh-n5_ub09" mz="_play">播放</string>
-  <string name="zvziziwiowdhh-n6_l0o3-0" mz="_findStyle">job+burst寻路</string>
-  <string name="zvziziwiowdhh-n6_l0o3-1" mz="_findStyle">ComputeShader寻路</string>
-  <!-- ComPkg/UI/UIs/tmp/FUIFighting4.xml -->
-  <string name="zvziziwiyj39i-n4_omwm" mz="_rangeRoad">随机地图</string>
-  <string name="zvziziwiyj39i-n5_ub09" mz="_play">播放</string>
   <!-- Loader/Loading.xml -->
   <string name="lt0uwmv0vxz50-n5_u8eg" mz="_yes">yes</string>
 </resources>

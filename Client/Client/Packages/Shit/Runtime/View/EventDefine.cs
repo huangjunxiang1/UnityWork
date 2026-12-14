@@ -1,6 +1,7 @@
 ﻿
 namespace Event
 {
+    public class EC_GamePreview { }
     public class EC_GameStart { }
     public class EC_QuitGame { }
     public class EC_InScene

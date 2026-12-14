@@ -1,8 +1,8 @@
 ﻿key,代码位置,English
-确定,Handler[<EC_GameStart>b__0],yes
-取消,Handler[<EC_GameStart>b__0],no
+确定,Handler[<EC_GamePreview>b__0],yes
+取消,Handler[<EC_GamePreview>b__0],no
 数据版本号已过时,WorldData[Read],
-退出游戏,Handler[<EC_GameStart>b__0],
-是否退出游戏?,Handler[<EC_GameStart>b__0],
+退出游戏,Handler[<EC_GamePreview>b__0],
+是否退出游戏?,Handler[<EC_GamePreview>b__0],
 木头,FUIWorld[OnView],
 石头,FUIWorld[OnView],

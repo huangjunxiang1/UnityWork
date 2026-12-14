@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -17,14 +17,13 @@ class Program
             string assetsPath = Environment.GetEnvironmentVariable(nameof(assetsPath));
 #if DEBUG
             excelPath ??= Path.GetFullPath("../../../../../../../Excel/l10n", AppContext.BaseDirectory);
-            assetsPath ??= Path.GetFullPath("../../../../../../../Client/Client/Assets/Res/Config/raw/Tabs/Lan", AppContext.BaseDirectory);
+            assetsPath ??= Path.GetFullPath("../../../../../../../Client/Client/Assets/Game/Core/Language/assets/raw", AppContext.BaseDirectory);
 #endif
             LubanTabToLanguage.Excute(excelPath, assetsPath);
         }
         if (type == "CombineLanguage")
         {
             string excelPath = Environment.GetEnvironmentVariable(nameof(excelPath));
-            string assetsPath = Environment.GetEnvironmentVariable(nameof(assetsPath));
 #if DEBUG
             excelPath ??= Path.GetFullPath("../../../../../../../Excel/l10n", AppContext.BaseDirectory);
 #endif

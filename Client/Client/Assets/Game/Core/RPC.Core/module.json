@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 2,
+  "name": "RPC.Core",
+  "displayName": "RPC.Core",
+  "description": "提供 RPC 参数契约、命令发现和 Unity 编辑器工作进程。"
+}

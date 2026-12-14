@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "name": "UI.Core",
+  "displayName": "UI 基础",
+  "description": "为 FairyGUI 与 UGUI 提供公共控件绑定、输入检测和界面开发工具。",
+  "features": [
+    "检测指针是否命中 UI",
+    "绑定文本、切换控件、纹理和 3D 模型",
+    "生成 FairyGUI 和 UGUI 控件的代码绑定"
+  ],
+  "dependencies": ["YooAsset"]
+}
