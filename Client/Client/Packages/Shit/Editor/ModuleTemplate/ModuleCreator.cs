@@ -12,7 +12,8 @@ namespace Shit.Editor.Templates
         private const string HotFixTemplate = "runtime/hotfix/" + Seed + "Module.cs";
         private static readonly string[] TemplateFiles =
         {
-            "module.json", "runtime/main/Game.Main.asmref", "runtime/hotfix/Game.HotFix.asmref", HotFixTemplate,
+            "module.json", "runtime/main/Game.Main.asmref", "runtime/main/" + Seed + "Main.cs",
+            "runtime/hotfix/Game.HotFix.asmref", HotFixTemplate,
             "editor/Game.Editor.asmref", "test/Game.Test.asmref", "test/" + Seed + "Tests.cs",
             "assets/res/.gitkeep", "assets/raw/.gitkeep", "assets/Resources/.gitkeep"
         };
@@ -28,28 +29,67 @@ namespace Shit.Editor.Templates
                 throw new ArgumentException("模块名须以字母或下划线开头，可包含数字，并且可用作文件夹名称。");
 
             string parent = Path.GetFullPath(folder);
-            if (string.Equals(new DirectoryInfo(parent).Name, name, StringComparison.Ordinal) && !IsGroup(parent))
-                parent = Directory.GetParent(parent).FullName;
             string target = Path.Combine(parent, name);
+            if (Directory.Exists(target) || File.Exists(target))
+                throw new IOException("同名目录或文件已存在。请选中已有模块使用“补全模组”。");
+            WriteFiles(target, name, TemplateFiles, false);
+            return Path.Combine(target, HotFixTemplate.Replace(Seed, name.Replace(".", "_")));
+        }
+
+        internal static bool CanComplete(string folder) => FindModule(folder, out _) != null;
+
+        private static string FindModule(string folder, out string prefix)
+        {
+            prefix = "";
+            if (!Directory.Exists(folder)) return null;
+            for (var current = new DirectoryInfo(folder); current != null; current = current.Parent)
+            {
+                if (File.Exists(Path.Combine(current.FullName, "module.json")))
+                {
+                    string selected = prefix;
+                    if (IsGroup(current.FullName) || !TemplateFiles.Any(file => file.StartsWith(selected, StringComparison.Ordinal)))
+                        return null;
+                    return current.FullName;
+                }
+                prefix = current.Name + "/" + prefix;
+                string scope = "/" + prefix;
+                if (!TemplateFiles.Any(file => ("/" + file).Contains(scope))) return null;
+            }
+            return null;
+        }
+
+        internal static string Complete(string folder)
+        {
+            string target = FindModule(folder, out string prefix);
+            if (target == null)
+                throw new ArgumentException("请选择已有模块包或模板目录，如 runtime、runtime/main、editor、test 或 assets。");
+            var files = TemplateFiles.Where(file => file != "module.json" &&
+                file.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            WriteFiles(target, new DirectoryInfo(target).Name, files, true);
+            return target;
+        }
+
+        private static void WriteFiles(string target, string name, string[] files, bool complete)
+        {
             string className = name.Replace(".", "_");
-            if (Directory.Exists(target) && IsGroup(target))
-                throw new IOException("请选择模块包，或在模块组下创建子模块。");
+            string parent = Path.GetDirectoryName(target);
+            string templates = FindTemplates(complete ? target : parent);
             // Keep staging on the same volume. Unity ignores directories with a leading dot.
             string staging = Path.Combine(parent, ".module-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(staging);
             try
             {
-                foreach (string file in TemplateFiles)
+                foreach (string file in files)
                 {
                     string output = Path.Combine(staging, file.Replace(Seed, className));
                     Directory.CreateDirectory(Path.GetDirectoryName(output));
-                    File.WriteAllText(output, ReadTemplate(file).Replace(Seed, file == "module.json" ? name : className), new UTF8Encoding(false));
+                    File.WriteAllText(output, ReadTemplate(templates, file).Replace(Seed, file == "module.json" ? name : className), new UTF8Encoding(false));
                 }
-                if (!Directory.Exists(target))
+                if (!complete)
                     Directory.Move(staging, target);
                 else
                 {
-                    foreach (string file in TemplateFiles)
+                    foreach (string file in files)
                     {
                         string relative = file.Replace(Seed, className);
                         string destination = Path.Combine(target, relative);
@@ -69,7 +109,6 @@ namespace Shit.Editor.Templates
                 if (Directory.Exists(staging))
                     Directory.Delete(staging, true);
             }
-            return Path.Combine(target, HotFixTemplate.Replace(Seed, className));
         }
 
         internal static bool IsGroup(string folder)
@@ -78,11 +117,27 @@ namespace Shit.Editor.Templates
             return File.Exists(manifest) && Regex.IsMatch(File.ReadAllText(manifest), @"""type""\s*:\s*""group""");
         }
 
-        private static string ReadTemplate(string file)
+        private static string FindTemplates(string folder)
         {
+            for (var current = new DirectoryInfo(folder); current != null; current = current.Parent)
+            {
+                string candidate = Path.Combine(current.FullName, "Tools", "ModuleMenu", "ModuleTemplate");
+                if (Directory.Exists(candidate)) return candidate;
+            }
 #if UNITY_EDITOR
-            string tools = Path.Combine(UnityEngine.Application.dataPath, "../../Tools/ModuleTemplate");
-            return File.ReadAllText(Path.Combine(tools, file));
+            // Local Unity packages can live outside the project tree.
+            return Path.Combine(UnityEngine.Application.dataPath, "../../Tools/ModuleMenu/ModuleTemplate");
+#else
+            return null;
+#endif
+        }
+
+        private static string ReadTemplate(string templates, string file)
+        {
+            if (templates != null)
+                return File.ReadAllText(Path.Combine(templates, file));
+#if UNITY_EDITOR
+            throw new DirectoryNotFoundException("找不到 Tools/ModuleMenu/ModuleTemplate 模板目录。");
 #else
             var assembly = typeof(ModuleCreator).Assembly;
             using (var stream = assembly.GetManifestResourceStream("ModuleTemplate." + file))

@@ -1,59 +1,46 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 [AsyncMethodBuilder(typeof(STaskBuilder1<>))]
 public sealed class STask<T> : STask
 {
-    public STask() : base()
+    T result;
+    public STask() { }
+    public STask(object tag) : base(tag) { }
+    public STask(Task<T> warpTask)
     {
-
-    }
-    public STask(object tag) : base(tag)
-    {
-
-    }
-    public STask(Task<T> warpTask) : base(warpTask)
-    {
-        this.WarpTask = warpTask;
+        base.WarpTask = warpTask ?? throw new ArgumentNullException(nameof(warpTask));
+        Observe(warpTask);
     }
 
-    T _result;
-
-    public new Task<T> WarpTask { get; }
-
-    public new STask<T> GetAwaiter()
-    {
-        return this;
-    }
+    public new Task<T> WarpTask => (Task<T>)base.WarpTask;
+    public new STask<T> GetAwaiter() => this;
     public new T GetResult()
     {
-        return _result;
+        base.GetResult();
+        return result;
     }
 
-    /// <summary>
-    /// 回传结果
-    /// </summary>
-    /// <param name="result"></param>
-    public void TrySetResult(T result)
+    internal override object ResultObject => result;
+    public void TrySetResult(T value) => Finish(STaskStatus.Succeeded, publish: () => result = value);
+    public override void TrySetResult(object value)
     {
-        if (this.IsCompleted || this.Disposed) return;
-        this._result = result;
-        base.TrySetResult();
+        if (IsCompleted) return;
+        if (value == null) TrySetResult(default(T));
+        else if (value is T typed) TrySetResult(typed);
+        else SetException(new InvalidCastException($"Expected {typeof(T)}, received {value.GetType()}."));
     }
-    public override void TrySetResult(object result)
-    {
-        if (this.IsCompleted || this.Disposed) return;
-        if (result is T t)
-            this._result = t;
-        base.TrySetResult(result);
-    }
+
     public new STask<T> MakeAutoCancel(bool autoCancel = true)
     {
         base.MakeAutoCancel(autoCancel);
         return this;
+    }
+
+    async void Observe(Task<T> task)
+    {
+        try { TrySetResult(await task); }
+        catch (Exception ex) { SetException(ex); }
     }
 }

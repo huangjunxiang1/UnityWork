@@ -23,7 +23,7 @@ MonoBehaviour:
   preserveHotUpdateAssemblies: []
   externalHotUpdateAssembliyDirs: []
   linkPreserveLevel: 0
-  outputLinkFile: Game/GamePlay/Play/GameStart/runtime/HybridCLR/link.xml
-  outputAOTGenericReferenceFile: Game/GamePlay/Play/GameStart/runtime/HybridCLR/AOTGenericReferences.cs
+  outputLinkFile: Game/GamePlay/Infrastructure/GameStart/runtime/main/HybridCLR/link.xml
+  outputAOTGenericReferenceFile: Game/GamePlay/Infrastructure/GameStart/runtime/main/HybridCLR/AOTGenericReferences.cs
   maxGenericReferenceIteration: 10
   maxMethodBridgeGenericIteration: 10

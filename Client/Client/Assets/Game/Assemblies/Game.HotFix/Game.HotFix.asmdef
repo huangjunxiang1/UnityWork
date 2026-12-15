@@ -15,7 +15,6 @@
         "Unity.Collections",
         "Unity.Burst",
         "Game.Main",
-        "YooAsset",
         "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime",
         "Luban.Runtime"
@@ -34,6 +33,12 @@
     ],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.uielements",
+            "expression": "1.0.0",
+            "define": "TGUI"
+        }
+    ],
     "noEngineReferences": false
 }

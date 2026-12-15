@@ -1,13 +1,16 @@
 <idea-plugin>
   <id>unitywork.gameplay.module</id>
   <name>UnityWork Module</name>
-  <version>1.6.0</version>
+  <version>1.7.5</version>
   <vendor>UnityWork</vendor>
   <description>在选定文件夹下创建或补全模组，包含 runtime/main、runtime/hotfix、editor、test 及 assets 下的 res、raw、Resources。</description>
   <idea-version since-build="243"/>
   <depends>com.intellij.modules.rider</depends>
   <actions>
-    <action id="UnityWork.CreateGamePlayModule" class="unitywork.ModuleMenuAction" text="创建或补全模组…">
+    <action id="UnityWork.CreateGamePlayModule" class="unitywork.ModuleMenuAction" text="创建模组…">
+      <add-to-group group-id="SolutionExplorerPopupMenu" anchor="last"/>
+    </action>
+    <action id="UnityWork.CompleteModule" class="unitywork.ModuleMenuAction$Complete" text="补全模组">
       <add-to-group group-id="SolutionExplorerPopupMenu" anchor="last"/>
     </action>
   </actions>

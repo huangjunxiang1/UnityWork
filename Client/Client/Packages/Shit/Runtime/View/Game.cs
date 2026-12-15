@@ -1,10 +1,9 @@
-﻿using Core;
+using Core;
 using Event;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Sockets;
-using System.Threading.Tasks;
 using UnityEngine;
 
 [SkipSetChangeFlag]
@@ -62,8 +61,8 @@ public sealed class Game : SCore<Game>
         World.Initialize();
         Socket = new();
         Data = new();
+        Loader = new("Game");
         World.AddChild(UI = new());
-        Loader = new("Game", null);
 
         Event.RunEvent(new EC_ClientLanucher());
     }
@@ -73,8 +72,17 @@ public sealed class Game : SCore<Game>
         UnInitialize();
         var w = World;
         World = null;
-        w.Dispose();
+        transition = null;
+        try { w.Dispose(); }
+        finally
+        {
+            Scene = null;
+            Loader.Dispose();
+        }
     }
+
+    static object transition;
+    public static bool IsChangingScene => transition != null;
 
     public static async STask InScene<T>(params object[] os) where T : Scene, new()
     {
@@ -82,19 +90,53 @@ public sealed class Game : SCore<Game>
         if (string.IsNullOrEmpty(attr.AssetPath))
             throw new Exception($"Scene {typeof(T).FullName} SceneAttribute name is null or empty");
 
-        Scene?.Dispose();
-        Scene = null;
-        Game.UI.CloseUI();
-        await Game.Event.RunEventAsync(new EC_OutScene { });
+        if (transition != null)
+        {
+            Debug.LogWarning($"Scene change already in progress. Ignoring {typeof(T).Name}.");
+            return;
+        }
 
-        await Game.Loader.LoadSceneAsync(attr.AssetPath);
-        await Task.Delay(100);
+        var request = transition = new object();
+        T entering = null;
+        try
+        {
+            Scene?.Dispose();
+            Scene = null;
+            UI.CloseUI();
+            await Event.RunEventAsync(new EC_OutScene());
+            if (transition != request) return;
 
-        //不能提前初始化并注册Scene  否则 scene的timer之类的自动注册运行逻辑 会在没有执行onEnter的时候运行  会有问题
-        Scene = new T() { _paramObjects = os };
-        Game.World.AddChild(Scene);
-        Scene.OnEnter();
+            var loaded = await Loader.LoadSceneAsync(attr.AssetPath);
+            await Awaitable.NextFrameAsync();
+            if (transition != request) return;
+            if (!loaded.IsValid() || !loaded.isLoaded)
+                throw new InvalidOperationException($"Scene not ready: {attr.AssetPath}");
 
-        await Game.Event.RunEventAsync(new EC_InScene { });
+            entering = new T { _paramObjects = os };
+            Scene = entering;
+            World.AddChild(entering);
+            if (transition != request || entering.Disposed) return;
+            entering.OnEnter();
+            if (transition != request || entering.Disposed) return;
+            await entering.OnEnterAsync();
+            if (transition != request || entering.Disposed) return;
+
+            // Entry is complete. A failing event subscriber must not tear down the scene.
+            entering = null;
+            await Event.RunEventAsync(new EC_InScene());
+        }
+        finally
+        {
+            if (transition == request)
+            {
+                if (entering != null && ReferenceEquals(Scene, entering))
+                {
+                    Scene = null;
+                    try { if (!entering.Disposed) entering.Dispose(); }
+                    catch (Exception error) { Debug.LogException(error); }
+                }
+                if (transition == request) transition = null;
+            }
+        }
     }
 }

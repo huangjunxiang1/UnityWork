@@ -1,17 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
 using UnityEngine;
-using System.Reflection;
+#if TGUI
+using UnityEngine.UIElements;
+#endif
 
 #if FairyGUI
 using FairyGUI;
 #endif
 
-public enum UIModel
-{
-    UGUI,
-    FGUI,
-}
 public enum UIStatus
 {
     Loading,
@@ -19,8 +14,33 @@ public enum UIStatus
     Success,
 }
 [SkipSetChangeFlag]
-public class UIManager : Core.STree
+public class UIManager : UIContainer
 {
+#if FairyGUI
+    readonly SLoader resourceOwner;
+    void ReleaseTexture(Texture texture) => resourceOwner.Release(texture);
+    void ReleaseAudio(AudioClip clip) => resourceOwner.Release(clip);
+#endif
+
+    public override void Dispose()
+    {
+        if (Disposed) return;
+        try { base.Dispose(); }
+        finally
+        {
+#if TGUI
+            DisposeTGUI();
+#endif
+#if FairyGUI
+            FGUIRoot?.Dispose();
+            FGUIRoot_3d?.Dispose();
+            NTexture.CustomDestroyMethod -= ReleaseTexture;
+            NAudioClip.CustomDestroyMethod -= ReleaseAudio;
+#endif
+            if (UGUIRoot) UnityEngine.Object.Destroy(UGUIRoot.gameObject);
+        }
+    }
+
     public UIManager() : base()
     {
         if (Application.isPlaying)
@@ -34,8 +54,9 @@ public class UIManager : Core.STree
             UGUIRoot.position = Vector3.zero;
 
 #if FairyGUI
-            NTexture.CustomDestroyMethod += static t => Game.Loader.Release(t);
-            NAudioClip.CustomDestroyMethod += static t => Game.Loader.Release(t);
+            resourceOwner = Game.Loader;
+            NTexture.CustomDestroyMethod += ReleaseTexture;
+            NAudioClip.CustomDestroyMethod += ReleaseAudio;
 
             this.FGUIRoot_3d = new GComponent();
             GRoot.inst.AddChild(FGUIRoot_3d);
@@ -58,134 +79,84 @@ public class UIManager : Core.STree
     /// </summary>
     public RectTransform UGUIRoot { get; }
 
+    public bool IsPointerOverUI(Vector2 screenPosition)
+    {
+#if TGUI
+        var root = _document ? _document.rootVisualElement : null;
+        if (root?.panel != null)
+        {
+            var point = new Vector2(screenPosition.x, Screen.height - screenPosition.y);
+            var hit = root.panel.Pick(RuntimePanelUtils.ScreenToPanel(root.panel, point));
+            if (hit != null && root.Contains(hit)) return true;
+        }
+#endif
+        return SSetting.ViewSetting.isTouchUIAt?.Invoke(screenPosition) == true;
+    }
+
+#if TGUI
+    UIDocument _document;
+    PanelSettings _panelSettings;
+    public ThemeStyleSheet TGUITheme { get; set; }
+
+    public VisualElement TGUIRoot
+    {
+        get
+        {
+            if (Disposed) throw new System.ObjectDisposedException(nameof(UIManager));
+            if (_document) return _document.rootVisualElement;
+            _panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
+            _panelSettings.scaleMode = PanelScaleMode.ConstantPixelSize;
+            _panelSettings.sortingOrder = UIConfig.SortOrderRange;
+            if (TGUITheme) _panelSettings.themeStyleSheet = TGUITheme;
+            var host = new GameObject("TGUIRoot");
+            host.SetActive(false);
+            host.transform.SetParent(UGUIRoot, false);
+            _document = host.AddComponent<UIDocument>();
+            _document.panelSettings = _panelSettings;
+            host.SetActive(true);
+            var root = _document.rootVisualElement;
+            root.pickingMode = PickingMode.Ignore;
+            SetTGUIInput(SSetting.ViewSetting.InputEnabled);
+            return root;
+        }
+    }
+
+    internal void SetTGUIInput(bool enabled)
+    {
+        if (_document) _document.rootVisualElement?.SetEnabled(enabled);
+    }
+
+    void DisposeTGUI()
+    {
+        if (_document) Object.Destroy(_document.gameObject);
+        if (_panelSettings) Object.Destroy(_panelSettings);
+    }
+#endif
+
 #if FairyGUI
     public GComponent FGUIRoot_3d { get; private set; }
     public GComponent FGUIRoot { get; private set; }
 #endif
 
-    public T Open<T>(params object[] data) where T : UIBase, new()
+    protected override bool IsRootContainer => true;
+
+    protected override void OnUIOpened(UIBase ui)
     {
-        T ui = GetChild<T>();
-        if (ui != null)
+        var children = GetChildren();
+        for (int i = children.Count - 1; i >= 0; --i)
         {
-            if (ui.onCompleted != null && ui.onCompleted.IsCompleted)
-                ui.Show();
-            this.GetChildren().Remove(ui);
-            this.GetChildren().Add(ui);
-            return ui;
-        }
-
-        UIConfig cfg = typeof(T).GetCustomAttribute<UIConfig>() ?? UIConfig.Default;
-
-        ui = new() { isCrucialRoot = true };
-        this.AddChild(ui);
-        ui._paramObjects = data;
-        ui.LoadConfig(cfg, new STask<T>()).AddEvent(() =>
-        {
-            for (int i = this.GetChildren().Count - 1; i >= 0; i--)
+            if (children[i] is UIBase previous && previous != ui && !previous.Disposed &&
+                previous.isShow && previous.uiConfig?.HideIfOpenOtherUI == true)
             {
-                UIBase tmp = (UIBase)this.GetChildren()[i];
-                if (tmp == ui)
-                    continue;
-                if (tmp.uiConfig.HideIfOpenOtherUI && tmp.isShow)
-                {
-                    tmp.Hide();
-                    break;
-                }
+                previous.Hide();
+                break;
             }
-            ui.Show();
-            ui.onCompleted.TrySetResult(ui);
-        });
-
-        return ui;
-    }
-    public async STask<T> OpenAsync<T>(params object[] data) where T : UIBase, new()
-    {
-        T ui = GetChild<T>();
-        if (ui != null)
-        {
-            if (ui.onCompleted != null)
-            {
-                await ui.onCompleted;
-                ui.Show();
-            }
-            this.GetChildren().Remove(ui);
-            this.GetChildren().Add(ui);
-            return ui;
-        }
-        using (await STaskLocker.Lock(this))
-        {
-            UIConfig cfg = typeof(T).GetCustomAttribute<UIConfig>() ?? UIConfig.Default;
-
-            SSetting.ViewSetting.EnableUIInput(false);
-            ui = new() { isCrucialRoot = true };
-            this.AddChild(ui);
-            ui._paramObjects = data;
-            //在执行异步的过程中有可能会关闭这个UI
-            ui.onDispose.Add(() =>
-            {
-                if (ui.uiStates < UIStatus.Success)
-                    SSetting.ViewSetting.EnableUIInput(true);
-            });
-            await ui.LoadConfigAsync(cfg, new STask<T>());
-            if (ui.Disposed)
-                return ui;
-
-            for (int i = this.GetChildren().Count - 1; i >= 0; i--)
-            {
-                UIBase tmp = (UIBase)this.GetChildren()[i];
-                if (tmp == ui)
-                    continue;
-                if (tmp.uiConfig.HideIfOpenOtherUI && tmp.isShow)
-                {
-                    tmp.Hide();
-                    break;
-                }
-            }
-            ui.Show();
-            SSetting.ViewSetting.EnableUIInput(true);
-
-            ui.onCompleted.TrySetResult(ui);
-            return ui;
         }
     }
 
-    public T Open3D<T>(params object[] data) where T : UIBase, new()
-    {
-        UIConfig cfg = typeof(T).GetCustomAttribute<UIConfig>() ?? UIConfig.Default;
+    public T Open3D<T>(params object[] data) where T : UIBase, new() =>
+        Create<T>(data, asyncLoad: false, independent: true);
 
-        T ui = new();
-        this.AddChild(ui);
-        ui._paramObjects = data;
-        ui.LoadConfig(cfg, new STask<T>());
-        ui.onCompleted.TrySetResult(ui);
-
-        return ui;
-    }
-    public async STask<T> Open3DAsync<T>(params object[] data) where T : UIBase, new()
-    {
-        using (await STaskLocker.Lock(this))
-        {
-            UIConfig cfg = typeof(T).GetCustomAttribute<UIConfig>() ?? UIConfig.Default;
-
-            T ui = new();
-            this.AddChild(ui);
-            ui._paramObjects = data;
-            await ui.LoadConfigAsync(cfg, new STask<T>());
-            if (ui.Disposed)
-                return ui;
-
-            ui.onCompleted.TrySetResult(ui);
-            return ui;
-        }
-    }
-
-    public void CloseUI(Func<UIBase, bool> test = null)
-    {
-        foreach (var ui in this.ToChildren().FindAll(t => t is UIBase u && (test == null || test(u))))
-        {
-            if (ui.Disposed) continue;
-            ui.Dispose();
-        }
-    }
+    public STask<T> Open3DAsync<T>(params object[] data) where T : UIBase, new() =>
+        OpenAsyncCore<T>(data, independent: true);
 }

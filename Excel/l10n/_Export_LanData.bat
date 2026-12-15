@@ -3,7 +3,7 @@ setlocal DisableDelayedExpansion
 set "type=ExcelToLanguage"
 set "excelPath=%~dp0"
 set "client=%~dp0..\..\Client"
-set "assetsPath=%client%\Client\Assets\Game\Core\Language\assets\raw"
+set "assetsPath=%client%\Client\Assets\Game\Core\Localization\assets\raw"
 set "toolDir=%client%\Tools\ExcelToDB"
 
 dotnet publish "%toolDir%\ExcelToDB\ExcelToDB.csproj" -c Release --nologo

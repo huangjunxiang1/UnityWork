@@ -112,6 +112,8 @@ namespace Shit.Editor
                 {
                     DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
                 });
+                if (json["name"] is JToken name && name.Type != JTokenType.String && name.Type != JTokenType.Null)
+                    throw new InvalidDataException($"{path} 的 name 必须是字符串。");
                 Upgrade(json, path);
                 var serializer = JsonSerializer.Create(new JsonSerializerSettings
                 {
@@ -185,7 +187,7 @@ namespace Shit.Editor
     {
         public int SchemaVersion { get; set; }
         public string Type { get; set; } = "module";
-        public string Name { get; set; }
+        [JsonProperty("name")] public string Name { get; private set; }
         public string DisplayName { get; set; }
         public string Description { get; set; }
         public string[] Features { get; set; } = Array.Empty<string>();
@@ -223,10 +225,11 @@ namespace Shit.Editor
         internal void Validate(string path)
         {
             ManifestPath = path;
+            Name = string.IsNullOrWhiteSpace(Name) ? Path.GetFileName(Path.GetDirectoryName(path)) : Name.Trim();
             if (Type != "module" && Type != "group") throw new InvalidDataException($"{path} 的 type 应为 module 或 group。");
-            if (SchemaVersion != 2 || Name != Path.GetFileName(Path.GetDirectoryName(path)) ||
+            if (SchemaVersion != 2 || string.IsNullOrWhiteSpace(Name) ||
                 string.IsNullOrWhiteSpace(DisplayName) || string.IsNullOrWhiteSpace(Description))
-                throw new InvalidDataException($"{path} 需要 schemaVersion 2、与模块目录同名的 name、displayName 和 description。");
+                throw new InvalidDataException($"{path} 需要 schemaVersion 2、displayName 和 description。");
             if (Collect == null || Features == null || Dependencies == null ||
                 Features.Any(string.IsNullOrWhiteSpace) || Dependencies.Any(string.IsNullOrWhiteSpace))
                 throw new InvalidDataException($"{path} 的列表或说明包含空值。");

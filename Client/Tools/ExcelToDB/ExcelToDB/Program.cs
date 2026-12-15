@@ -17,7 +17,7 @@ class Program
             string assetsPath = Environment.GetEnvironmentVariable(nameof(assetsPath));
 #if DEBUG
             excelPath ??= Path.GetFullPath("../../../../../../../Excel/l10n", AppContext.BaseDirectory);
-            assetsPath ??= Path.GetFullPath("../../../../../../../Client/Client/Assets/Game/Core/Language/assets/raw", AppContext.BaseDirectory);
+            assetsPath ??= Path.GetFullPath("../../../../../../../Client/Client/Assets/Game/Core/Localization/assets/raw", AppContext.BaseDirectory);
 #endif
             LubanTabToLanguage.Excute(excelPath, assetsPath);
         }

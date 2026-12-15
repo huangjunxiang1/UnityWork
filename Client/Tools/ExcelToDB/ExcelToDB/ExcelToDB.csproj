@@ -17,9 +17,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\..\Client\Assets\Game\Core\Language\editor\CombineLanguage.cs" Link="CombineLanguage\CombineLanguage.cs" />
-    <Compile Include="..\..\..\Client\Assets\Game\Core\Language\editor\LanguageCsv.cs" Link="Refrence\LanguageCsv.cs" />
-    <Compile Include="..\..\..\Client\Assets\Game\Core\Language\editor\LubanTabToLanguage.cs" Link="LubanTabToLanguage\LubanTabToLanguage.cs" />
+    <Compile Include="..\..\..\Client\Assets\Game\Core\Localization\editor\CombineLanguage.cs" Link="CombineLanguage\CombineLanguage.cs" />
+    <Compile Include="..\..\..\Client\Assets\Game\Core\Localization\editor\LanguageCsv.cs" Link="Refrence\LanguageCsv.cs" />
+    <Compile Include="..\..\..\Client\Assets\Game\Core\Localization\editor\LubanTabToLanguage.cs" Link="LubanTabToLanguage\LubanTabToLanguage.cs" />
     <Compile Include="..\..\..\Client\Packages\Shit\Runtime\Core\Util\SSetting.cs" Link="Refrence\SSetting.cs" />
     <Compile Include="..\..\..\Client\Packages\Shit\Runtime\Game\Serialized\DBuffer.cs" Link="Refrence\DBuffer.cs" />
   </ItemGroup>

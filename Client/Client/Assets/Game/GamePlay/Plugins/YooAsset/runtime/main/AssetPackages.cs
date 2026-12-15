@@ -8,10 +8,9 @@ public enum ResourcePackageName { Raw = 0, Res = 1 }
 
 public static class AssetPackages
 {
-    public static ResourcePackage Get(ResourcePackageName name) =>
-        YooAssets.IsInitialized && YooAssets.TryGetPackage(name.ToString(), out var package) ? package : null;
-    public static ResourcePackage Raw => Get(ResourcePackageName.Raw);
-    public static ResourcePackage Res => Get(ResourcePackageName.Res);
+    public static string GetVersion(ResourcePackageName name) =>
+        YooAssets.IsInitialized && YooAssets.TryGetPackage(name.ToString(), out var package)
+            ? package.GetPackageVersion() : null;
 
     public static async Task Initialize(EPlayMode mode, string baseUrl, Action<string, float?> reportProgress = null)
     {
@@ -149,27 +148,96 @@ public static class AssetPackages
         return "unknown";
     }
 
-    public static byte[] LoadRaw(string location)
-    {
-        var package = Raw;
-        if (package == null || !package.IsLocationValid(location))
-            return null;
-        using var handle = package.LoadAssetSync<RawFileObject>(location);
-        return handle.GetAssetObject<RawFileObject>().GetBytes();
-    }
-    public static string LoadText(string location)
-    {
-        var package = Raw;
-        if (package == null || !package.IsLocationValid(location))
-            return null;
-        using var handle = package.LoadAssetSync<RawFileObject>(location);
-        return handle.GetAssetObject<RawFileObject>().GetText();
-    }
-
     class RemoteServices : IRemoteService
     {
         readonly string baseUrl;
         public RemoteServices(string baseUrl) => this.baseUrl = baseUrl;
         public IReadOnlyList<string> GetRemoteUrls(string fileName) => new[] { baseUrl + fileName };
+    }
+}
+
+internal sealed class YooResourceProvider : IResourceProvider
+{
+    private static ResourcePackage Get(ResourcePackageName name) =>
+        YooAssets.IsInitialized && YooAssets.TryGetPackage(name.ToString(), out var package) ? package : null;
+    private static ResourcePackage Raw => Get(ResourcePackageName.Raw);
+    private static ResourcePackage Res => Get(ResourcePackageName.Res);
+
+    public bool HasRaw(string address) => Raw?.PackageValid == true && Raw.IsLocationValid(address);
+    public bool HasAsset(string address) =>
+        Res?.PackageValid == true && Res.IsLocationValid(address);
+
+    public byte[] LoadRaw(string address)
+    {
+        var raw = Raw;
+        if (raw == null || !raw.PackageValid || !raw.IsLocationValid(address)) return null;
+        using var handle = raw.LoadAssetSync<RawFileObject>(address);
+        if (handle.Status != EOperationStatus.Succeeded)
+            throw new InvalidOperationException($"Cannot load raw asset {address}: {handle.Error}");
+        return handle.GetAssetObject<RawFileObject>().GetBytes();
+    }
+
+    public async Task<byte[]> LoadRawAsync(string address)
+    {
+        var raw = Raw;
+        if (raw == null || !raw.PackageValid || !raw.IsLocationValid(address)) return null;
+        using var handle = raw.LoadAssetAsync<RawFileObject>(address);
+        await handle;
+        if (handle.Status != EOperationStatus.Succeeded)
+            throw new InvalidOperationException($"Cannot load raw asset {address}: {handle.Error}");
+        return handle.GetAssetObject<RawFileObject>().GetBytes();
+    }
+
+    ResourcePackage RequireAsset(string address) => HasAsset(address) ? Res :
+        throw new InvalidOperationException($"Res asset unavailable: {address}");
+
+    public IResourceLease LoadAsset<T>(string address) where T : UnityEngine.Object
+    {
+        var handle = RequireAsset(address).LoadAssetSync<T>(address);
+        try { return new Lease(handle, address); }
+        catch { handle.Dispose(); throw; }
+    }
+
+    public async Task<IResourceLease> LoadAssetAsync<T>(string address) where T : UnityEngine.Object
+    {
+        var handle = RequireAsset(address).LoadAssetAsync<T>(address);
+        try
+        {
+            await handle;
+            return new Lease(handle, address);
+        }
+        catch { handle.Dispose(); throw; }
+    }
+
+    public UnityEngine.SceneManagement.Scene LoadScene(string address, UnityEngine.SceneManagement.LoadSceneMode mode)
+        => RequireAsset(address).LoadSceneSync(address, mode).SceneObject;
+
+    public async Task<UnityEngine.SceneManagement.Scene> LoadSceneAsync(string address, UnityEngine.SceneManagement.LoadSceneMode mode)
+    {
+        var handle = RequireAsset(address).LoadSceneAsync(address, mode);
+        await handle;
+        if (handle.Status != EOperationStatus.Succeeded)
+            throw new InvalidOperationException($"Cannot load scene {address}: {handle.Error}");
+        return handle.SceneObject;
+    }
+
+    private sealed class Lease : IResourceLease
+    {
+        private readonly AssetHandle handle;
+        public Lease(AssetHandle handle, string address)
+        {
+            if (handle.Status != EOperationStatus.Succeeded || !handle.AssetObject)
+                throw new InvalidOperationException($"Cannot load {address}: {handle.Error}");
+            this.handle = handle;
+        }
+        public UnityEngine.Object AssetObject => handle.AssetObject;
+        public GameObject InstantiateSync() => handle.InstantiateSync();
+        public async Task<GameObject> InstantiateAsync()
+        {
+            var operation = handle.InstantiateAsync();
+            await operation;
+            return operation.Result;
+        }
+        public void Dispose() => handle.Dispose();
     }
 }

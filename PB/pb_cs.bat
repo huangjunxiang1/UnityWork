@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-set "PB_MODULE=%~dp0..\Client\Client\Assets\Game\GamePlay\Plugins\PB"
+set "PB_MODULE=%~dp0..\Client\Client\Assets\Game\GamePlay\Plugins\Protobuf"
 set "MAIN_PROTO=%~dp0main"
 set "MAIN_OUTPUT=%PB_MODULE%\runtime\main\_Gen\pb.cs"
 set "HOT_PROTO=%~dp0hot"

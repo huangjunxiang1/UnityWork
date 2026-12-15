@@ -1,319 +1,327 @@
-﻿using FairyGUI;
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using UnityEngine.UI;
-using YooAsset;
+using Object = UnityEngine.Object;
+using UnityScene = UnityEngine.SceneManagement.Scene;
+
+public interface IResourceLease : IDisposable
+{
+    Object AssetObject { get; }
+    GameObject InstantiateSync();
+    Task<GameObject> InstantiateAsync();
+}
+
+public interface IResourceProvider
+{
+    bool HasAsset(string address);
+    bool HasRaw(string address);
+    byte[] LoadRaw(string address);
+    Task<byte[]> LoadRawAsync(string address);
+    IResourceLease LoadAsset<T>(string address) where T : Object;
+    Task<IResourceLease> LoadAssetAsync<T>(string address) where T : Object;
+    UnityScene LoadScene(string address, LoadSceneMode mode);
+    Task<UnityScene> LoadSceneAsync(string address, LoadSceneMode mode);
+}
 
 public enum ReleaseMode
 {
-    None,
-    Destroy,
-    PutToPool,
+    Destroy = 1,
+    PutToPool = 2,
 }
-public class SLoader
+
+public class SLoader : IDisposable
 {
-    class UrlRef : MonoBehaviour
+    sealed class UrlRef : MonoBehaviour
     {
         public ReleaseMode mode;
         public string fullPath;
+        [NonSerialized] public bool pooled;
+        [NonSerialized] public IResourceLease handle;
+        [NonSerialized] public SLoader loader;
+        bool wasEnabled;
 
-        [NonSerialized]
-        public bool isFromLoad;
-        [NonSerialized]
-        public AssetHandle handle;
-        [NonSerialized]
-        public SLoader loader;
-    }
-    static SLoader()
-    {
-        if (Application.isPlaying)
+        void OnEnable() => wasEnabled = true;
+        void OnDestroy() => ReleaseLease();
+
+        public void DestroyInstance()
         {
-            _poolRoot = new GameObject("PoolRoot");
-            GameObject.DontDestroyOnLoad(_poolRoot);
-            _poolRoot.SetActive(false);
+            var instance = gameObject;
+            instance.SetActive(false);
+            if (!instance) return;
+            if (!Application.isPlaying)
+            {
+                Object.DestroyImmediate(instance);
+                ReleaseLease();
+                return;
+            }
+
+            Object.Destroy(instance);
+            if (!wasEnabled) ReleaseAfterDestroy();
+        }
+
+        // Unity can skip OnDestroy for objects that were never active.
+        async void ReleaseAfterDestroy()
+        {
+            while (this && loader != null && !loader.isDisposed) await Task.Yield();
+            ReleaseLease();
+        }
+
+        void ReleaseLease()
+        {
+            var owner = loader;
+            var lease = handle;
+            loader = null;
+            handle = null;
+            // Dispose owns all remaining leases once loader shutdown begins.
+            if (owner == null || owner.isDisposed || !owner.handles.Remove(lease)) return;
+            try { lease.Dispose(); }
+            catch (Exception error) { Debug.LogException(error); }
         }
     }
-    class Item
+
+    sealed class Item
     {
         public string url;
-        public AssetHandle asset;
-        public int num;
+        public IResourceLease asset;
+        public int count;
     }
-    public SLoader(string name, ResourcePackage package)
+
+    static GameObject poolRoot;
+    readonly GameObject loaderRoot;
+    readonly IResourceProvider provider;
+    readonly HashSet<IResourceLease> handles = new();
+    readonly Dictionary<string, Queue<GameObject>> pool = new();
+    readonly Dictionary<string, Item> byUrl = new();
+    readonly Dictionary<Object, Item> byObject = new();
+
+    public static IResourceProvider DefaultProvider { get; private set; }
+    public static void Initialize(IResourceProvider provider) =>
+        DefaultProvider = provider ?? throw new ArgumentNullException(nameof(provider));
+
+    public bool isDisposed { get; private set; }
+
+    public SLoader(string name, IResourceProvider package = null)
     {
-        package ??= DefaultPackage;
-        this.package = package;
-        if (Application.isPlaying)
+        provider = package ?? DefaultProvider;
+        if (!Application.isPlaying) return;
+        if (!poolRoot)
         {
-            _loaderRoot = new GameObject(name);
-            _loaderRoot.transform.parent = _poolRoot.transform;
+            poolRoot = new GameObject("PoolRoot");
+            Object.DontDestroyOnLoad(poolRoot);
+            poolRoot.SetActive(false);
+        }
+        loaderRoot = new GameObject(name);
+        loaderRoot.transform.SetParent(poolRoot.transform, false);
+    }
+
+    void CheckAlive()
+    {
+        if (isDisposed) throw new ObjectDisposedException(nameof(SLoader));
+    }
+
+    IResourceProvider Provider
+    {
+        get
+        {
+            CheckAlive();
+            return provider ?? throw new InvalidOperationException("SLoader.Initialize must run before creating resource loaders.");
         }
     }
 
-    static GameObject _poolRoot;
-
-    HashSet<AssetHandle> _handles = new();
-    GameObject _loaderRoot;
-    Dictionary<string, Queue<GameObject>> _pool = new(50);
-    Dictionary<string, Item> _urlMap = new();
-    Dictionary<UnityEngine.Object, Item> _objMap = new();
-
-    public static ResourcePackage DefaultPackage;
-    public ResourcePackage package { get; private set; }
-    public bool isDisposed { get; private set; } = false;
-
-    public void SetPackage(ResourcePackage package)
-    {
-        this.package = package;
-    }
     public void Dispose()
     {
+        if (isDisposed) return;
         isDisposed = true;
-        foreach (var item in this._handles)
-            item.Dispose();
-        GameObject.Destroy(_loaderRoot);
+        foreach (var handle in handles)
+        {
+            try { handle.Dispose(); }
+            catch (Exception error) { Debug.LogException(error); }
+        }
+        handles.Clear();
+        pool.Clear();
+        byUrl.Clear();
+        byObject.Clear();
+        if (loaderRoot) Object.Destroy(loaderRoot);
+    }
+
+    public byte[] LoadRaw(string address) => Provider.LoadRaw(address);
+    public async Task<byte[]> LoadRawAsync(string address)
+    {
+        var bytes = await Provider.LoadRawAsync(address);
+        CheckAlive();
+        return bytes;
+    }
+    public bool HasAsset(string address) => Provider.HasAsset(address);
+    public bool HasRaw(string address) => Provider.HasRaw(address);
+
+    public UnityScene LoadScene(string url, LoadSceneMode mode = LoadSceneMode.Single) => Provider.LoadScene(url, mode);
+    public async Task<UnityScene> LoadSceneAsync(string url, LoadSceneMode mode = LoadSceneMode.Single)
+    {
+        var scene = await Provider.LoadSceneAsync(url, mode);
+        CheckAlive();
+        return scene;
+    }
+
+    GameObject Rent(string url, ReleaseMode mode)
+    {
+        CheckAlive();
+        if (!pool.TryGetValue(url, out var queue)) return null;
+        while (queue.Count > 0)
+        {
+            var instance = queue.Dequeue();
+            if (!instance) continue;
+            var info = instance.GetComponent<UrlRef>();
+            info.pooled = false;
+            info.mode = mode;
+            instance.transform.SetParent(null, false);
+            return instance;
+        }
+        return null;
+    }
+
+    GameObject Track(string url, ReleaseMode mode, GameObject instance, IResourceLease handle)
+    {
+        if (!instance) throw new InvalidOperationException($"Cannot instantiate {url}");
+        try
+        {
+            CheckAlive();
+            var info = instance.AddComponent<UrlRef>();
+            info.fullPath = url;
+            info.mode = mode;
+            info.handle = handle;
+            info.loader = this;
+            handles.Add(handle);
+            return instance;
+        }
+        catch
+        {
+            Object.Destroy(instance);
+            throw;
+        }
     }
 
     public GameObject LoadGameObject(string url, ReleaseMode releaseMode = ReleaseMode.PutToPool)
     {
-        GameObject g;
-        if (_pool.TryGetValue(url, out var pool) && pool.Count > 0)
-        {
-            g = pool.Dequeue();
-        }
-        else
-        {
-            var handle = package.LoadAssetSync<GameObject>(url);
-            _handles.Add(handle);
-            handle.WaitForAsyncComplete();
-            g = handle.InstantiateSync();
-            UrlRef r = g.AddComponent<UrlRef>();
-            r.fullPath = url;
-            r.isFromLoad = true;
-            r.handle = handle;
-            r.loader = this;
-        }
-        g.GetComponent<UrlRef>().mode = releaseMode;
-        return g;
-    }
-    public async STask<GameObject> LoadGameObjectAsync(string url, ReleaseMode releaseMode = ReleaseMode.PutToPool)
-    {
-        GameObject g;
-        if (_pool.TryGetValue(url, out var pool) && pool.Count > 0)
-        {
-            g = pool.Dequeue();
-        }
-        else
-        {
-            var handle = package.LoadAssetAsync<GameObject>(url);
-            _handles.Add(handle);
-            var instantiate = handle.InstantiateAsync();
-            await instantiate;
-            g = instantiate.Result;
-            UrlRef r = g.AddComponent<UrlRef>();
-            r.fullPath = url;
-            r.isFromLoad = true;
-            r.handle = handle;
-            r.loader = this;
-        }
-        g.GetComponent<UrlRef>().mode = releaseMode;
-        return g;
-    }
-    public UnityEngine.SceneManagement.Scene LoadScene(string url, LoadSceneMode mode = LoadSceneMode.Single)
-    {
-        return package.LoadSceneSync(url, mode).SceneObject;
-    }
-    public async STask<UnityEngine.SceneManagement.Scene> LoadSceneAsync(string url, LoadSceneMode mode = LoadSceneMode.Single)
-    {
-        var handle = package.LoadSceneAsync(url, mode);
-        await handle;
-        return handle.SceneObject;
-    }
-    public T Load<T>(string url) where T : UnityEngine.Object
-    {
-        if (_urlMap.TryGetValue(url, out var v2))
-        {
-            v2.asset.WaitForAsyncComplete();
-            v2.num++;
-            return v2.asset.AssetObject as T;
-        }
-
-        Type t = typeof(T);
-#if DebugEnable
-        if (t == typeof(GameObject))
-        {
-            Loger.Error("GameObject Cannot Use This Method");
-            return default;
-        }
-#endif
-        var handle = package.LoadAssetAsync(url);
-        _handles.Add(handle);
-        handle.WaitForAsyncComplete();
-        _urlMap[url] = _objMap[handle.AssetObject] = new() { url = url, asset = handle, num = 1 };
-        return handle.AssetObject as T;
-    }
-    public async STask<T> LoadAsync<T>(string url) where T : UnityEngine.Object
-    {
-        if (_urlMap.TryGetValue(url, out var v2))
-        {
-            v2.num++;
-            await v2.asset;
-            return v2.asset.AssetObject as T;
-        }
-
-        Type t = typeof(T);
-#if DebugEnable
-        if (t == typeof(GameObject))
-        {
-            Loger.Error("GameObject Cannot Use This Method");
-            return default;
-        }
-#endif
-        var handle = package.LoadAssetAsync(url);
-        _handles.Add(handle);
-        v2 = _urlMap[url] = new() { url = url, asset = handle, num = 1 };
-        await handle;
-        _objMap[handle.AssetObject] = v2;
-        return handle.AssetObject as T;
+        var cached = Rent(url, releaseMode);
+        if (cached) return cached;
+        var handle = Provider.LoadAsset<GameObject>(url);
+        try { return Track(url, releaseMode, handle.InstantiateSync(), handle); }
+        catch { handle.Dispose(); throw; }
     }
 
-    Dictionary<object, string> objToUrl = new();
-    public async STask SetTexture(RawImage img, string url)
+    public async Task<GameObject> LoadGameObjectAsync(string url, ReleaseMode releaseMode = ReleaseMode.PutToPool)
     {
-        objToUrl.TryGetValue(img, out var old);
-        if (old == url)
-            return;
-        if (string.IsNullOrEmpty(url))
+        var cached = Rent(url, releaseMode);
+        if (cached) return cached;
+        var handle = await Provider.LoadAssetAsync<GameObject>(url);
+        try
         {
-            objToUrl.Remove(img);
-            Release(img.texture);
-            img.texture = null;
-            return;
+            CheckAlive();
+            return Track(url, releaseMode, await handle.InstantiateAsync(), handle);
         }
-        objToUrl[img] = url;
-        var tex = await LoadAsync<Texture>(url);
-        if (!img)
-        {
-            objToUrl.Remove(img);
-            Release(tex);
-            return;
-        }
-        objToUrl.TryGetValue(img, out var now);
-        if (now != url)
-        {
-            Release(tex);
-            return;
-        }
-        if (old != null && img.texture)
-            Release(img.texture);
-        img.texture = tex;
+        catch { handle.Dispose(); throw; }
     }
-#if FairyGUI
-    public async STask SetTexture(GLoader loader, string url)
+
+    static T Require<T>(string url, Object asset) where T : Object
     {
-        loader.data = url;
-        if (string.IsNullOrEmpty(url))
-        {
-            loader.texture = NTexture.Empty;
-            return;
-        }
-        var tex = await LoadAsync<Texture>(url);
-        if (loader.isDisposed)
-        {
-            Release(tex);
-            return;
-        }
-        if ((string)loader.data != url)
-        {
-            Release(tex);
-            return;
-        }
-        var nt = new NTexture(tex);
-        nt.destroyMethod = DestroyMethod.Custom;
-        nt.onRelease += v => v.Dispose();
-        loader.texture = nt;
+        if (!asset || asset is not T value || asset is GameObject)
+            throw new InvalidOperationException($"Invalid resource {url} for {typeof(T).Name}. Use LoadGameObject for prefabs.");
+        return value;
     }
-#endif
 
-    public void Release(UnityEngine.Object obj, bool check = true)
+    bool TryRetain<T>(string url, out T value) where T : Object
     {
-        if (!obj)
-        {
-            Loger.Error("Asset is null");
-            return;
-        }
-        if (obj is GameObject g)
-        {
-            var list = ObjectPool.Get<List<UrlRef>>();
-            g.GetComponentsInChildren(list);
-            for (int i = list.Count - 1; i >= 0; i--)
-                ReleaseGameObject(list[i]);
-            list.Clear();
-            ObjectPool.Return(list);
+        CheckAlive();
+        if (typeof(T) == typeof(GameObject)) throw new InvalidOperationException("Use LoadGameObject for prefabs.");
+        value = null;
+        if (!byUrl.TryGetValue(url, out var item)) return false;
+        value = Require<T>(url, item.asset.AssetObject);
+        item.count++;
+        return true;
+    }
 
-            //debug模式检查一次Release的是不是加载对象
-            if (g && !g.GetComponent<UrlRef>())
+    T Commit<T>(string url, IResourceLease handle) where T : Object
+    {
+        try
+        {
+            // Another load may have completed while this request was pending.
+            if (TryRetain<T>(url, out var cached)) return cached;
+            var asset = Require<T>(url, handle.AssetObject);
+            if (byObject.TryGetValue(asset, out var existing))
             {
-                if (check)
-                    Loger.Error($"不是从资源加载的对象 obj={obj}");
-                GameObject.DestroyImmediate(obj);
+                existing.count++;
+                return asset;
             }
+            var item = new Item { url = url, asset = handle, count = 1 };
+            byObject.Add(asset, item);
+            byUrl.Add(url, item);
+            handles.Add(handle);
+            handle = null;
+            return asset;
         }
-        else
-        {
-            if (_objMap.TryGetValue(obj, out var v2))
-            {
-                v2.num--;
-                if (v2.num == 0)
-                {
-                    v2.asset.Dispose();
-                    _objMap.Remove(obj);
-                    _urlMap.Remove(v2.url);
-                    _handles.Remove(v2.asset);
-                }
-            }
-        }
+        finally { handle?.Dispose(); }
     }
-    void ReleaseGameObject(UrlRef r)
+
+    public T Load<T>(string url) where T : Object =>
+        TryRetain<T>(url, out var cached) ? cached : Commit<T>(url, Provider.LoadAsset<T>(url));
+
+    public async Task<T> LoadAsync<T>(string url) where T : Object =>
+        TryRetain<T>(url, out var cached) ? cached : Commit<T>(url, await Provider.LoadAssetAsync<T>(url));
+
+    public void Release(Object obj)
     {
-        if (r.loader != this)
+        if (!obj || isDisposed) return;
+        if (obj is GameObject instance)
         {
-            Loger.Error($"{r.gameObject.name} target loader is not this");
+            if (!instance.TryGetComponent<UrlRef>(out var root) || root.loader != this)
+            {
+                Loger.Error($"Cannot release an instance not owned by this loader: {instance.name}");
+                return;
+            }
+            if (root.pooled) return;
+            var refs = instance.GetComponentsInChildren<UrlRef>(true);
+            for (int i = refs.Length - 1; i >= 0; i--)
+            {
+                var info = refs[i];
+                if (info && info.loader != null) info.loader.Return(info);
+            }
             return;
         }
-        switch (r.mode)
+        if (!byObject.TryGetValue(obj, out var item) || --item.count != 0) return;
+        byObject.Remove(obj);
+        byUrl.Remove(item.url);
+        handles.Remove(item.asset);
+        item.asset.Dispose();
+    }
+
+    internal static void ReleaseOrDestroy(GameObject instance)
+    {
+        if (!instance) return;
+        if (instance.TryGetComponent<UrlRef>(out var info) && info.loader != null && !info.loader.isDisposed)
+            info.loader.Release(instance);
+        else
         {
-            case ReleaseMode.None:
-            case ReleaseMode.Destroy:
-                if (r.isFromLoad)
-                {
-                    r.handle.Dispose();
-                    _handles.Remove(r.handle);
-                }
-                GameObject.DestroyImmediate(r.gameObject);
-                break;
-            case ReleaseMode.PutToPool:
-                if (!r.isFromLoad)
-                {
-                    GameObject.Destroy(r.gameObject);
-                    return;
-                }
-
-                if (string.IsNullOrEmpty(r.fullPath))
-                {
-                    Loger.Error("url is empty");
-                    return;
-                }
-
-                if (!_pool.TryGetValue(r.fullPath, out var lst))
-                    _pool[r.fullPath] = lst = new();
-                lst.Enqueue(r.gameObject);
-                r.gameObject.transform.SetParent(_loaderRoot.transform);
-                break;
-            default:
-                break;
+            instance.SetActive(false);
+            instance.transform.SetParent(null, false);
+            if (Application.isPlaying) Object.Destroy(instance);
+            else Object.DestroyImmediate(instance);
         }
+    }
+
+    void Return(UrlRef info)
+    {
+        if (info.pooled || isDisposed) return;
+        info.pooled = true;
+        if (info.mode != ReleaseMode.PutToPool)
+        {
+            info.DestroyInstance();
+            return;
+        }
+
+        if (!pool.TryGetValue(info.fullPath, out var queue)) pool.Add(info.fullPath, queue = new());
+        info.transform.SetParent(loaderRoot.transform, false);
+        queue.Enqueue(info.gameObject);
     }
 }

@@ -13,7 +13,7 @@ namespace UnityWork.ModuleMenu
             {
                 if (args.Length != 2)
                     throw new ArgumentException("请输入目标文件夹和模块名。");
-                Console.WriteLine(ModuleCreator.Create(args[0], args[1]));
+                Console.WriteLine(args[0] == "--complete" ? ModuleCreator.Complete(args[1]) : ModuleCreator.Create(args[0], args[1]));
                 return 0;
             }
             catch (Exception error)

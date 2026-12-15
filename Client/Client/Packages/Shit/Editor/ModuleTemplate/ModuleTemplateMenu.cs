@@ -10,7 +10,7 @@ namespace Shit.Editor.Templates
 {
     internal sealed class ModuleTemplateMenu : AssetCreationEndAction
     {
-        private const string Menu = "Assets/创建或补全模组";
+        private const string Menu = "Assets/创建模组";
 
         [MenuItem(Menu, true)]
         private static bool CanCreate() => Selection.objects.Length == 1 &&
@@ -20,14 +20,26 @@ namespace Shit.Editor.Templates
         private static void Create()
         {
             string folder = AssetDatabase.GetAssetPath(Selection.activeObject);
-            string physical = PhysicalFolder(folder);
-            if (File.Exists(Path.Combine(physical, "module.json")) && !ModuleCreator.IsGroup(physical))
-            {
-                CreateInstance<ModuleTemplateMenu>().Action(default, folder, null);
-                return;
-            }
             ProjectWindowUtil.StartNameEditingIfProjectWindowExists(default(EntityId), CreateInstance<ModuleTemplateMenu>(),
                 folder + "/NewModule", EditorGUIUtility.FindTexture("Folder Icon"), null);
+        }
+
+        [MenuItem("Assets/补全模组", true)]
+        private static bool CanComplete() => CanCreate() &&
+            ModuleCreator.CanComplete(PhysicalFolder(AssetDatabase.GetAssetPath(Selection.activeObject)));
+
+        [MenuItem("Assets/补全模组", false, 21)]
+        private static void Complete()
+        {
+            try
+            {
+                ModuleCreator.Complete(PhysicalFolder(AssetDatabase.GetAssetPath(Selection.activeObject)));
+                AssetDatabase.Refresh();
+            }
+            catch (Exception error)
+            {
+                EditorUtility.DisplayDialog("补全模组", error.Message, "确定");
+            }
         }
 
         private static string PhysicalFolder(string path)
@@ -56,7 +68,7 @@ namespace Shit.Editor.Templates
             }
             catch (Exception error)
             {
-                EditorUtility.DisplayDialog("创建或补全模组", error.Message, "确定");
+                EditorUtility.DisplayDialog("创建模组", error.Message, "确定");
             }
         }
     }

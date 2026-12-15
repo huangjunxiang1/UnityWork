@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "type": "group",
+  "displayName": "场景",
+  "description": "登录入口与各个可运行场景的独立模块。"
+}

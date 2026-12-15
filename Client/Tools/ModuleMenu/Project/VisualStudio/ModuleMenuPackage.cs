@@ -17,7 +17,7 @@ namespace UnityWork.ModuleMenu
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true, RegisterUsing = RegistrationMethod.CodeBase)]
     [ProvideAutoLoad(VSConstants.UICONTEXT.SolutionExists_string, PackageAutoLoadFlags.BackgroundLoad)]
     // Increment when Commands.vsct changes so VS merges the new menu placement on upgrade.
-    [ProvideMenuResource("Menus.ctmenu", 7)]
+    [ProvideMenuResource("Menus.ctmenu", 8)]
     [Guid("d8b002d1-5755-40f9-9549-ab6fbde25c35")]
     public sealed class ModuleMenuPackage : AsyncPackage
     {
@@ -34,6 +34,14 @@ namespace UnityWork.ModuleMenu
             var command = new OleMenuCommand(Create, id);
             command.BeforeQueryStatus += (sender, args) => command.Visible = SelectedFolder() != null;
             commands.AddCommand(command);
+            var complete = new OleMenuCommand(Complete, new CommandID(id.Guid, 0x0101));
+            complete.BeforeQueryStatus += (sender, args) =>
+            {
+                ThreadHelper.ThrowIfNotOnUIThread();
+                var folder = SelectedFolder();
+                complete.Visible = folder != null && ModuleCreator.CanComplete(folder.FileNames[1]);
+            };
+            commands.AddCommand(complete);
         }
 
         private ProjectItem SelectedFolder()
@@ -52,26 +60,29 @@ namespace UnityWork.ModuleMenu
             }
         }
 
-        private void Create(object sender, EventArgs args)
+        private void Create(object sender, EventArgs args) => Run(false);
+        private void Complete(object sender, EventArgs args) => Run(true);
+
+        private void Run(bool complete)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             var folder = SelectedFolder();
             if (folder == null) return;
-            const string title = "创建或补全模组";
-            string selected = folder.FileNames[1];
-            bool complete = File.Exists(Path.Combine(selected, "module.json")) && !ModuleCreator.IsGroup(selected);
-            string name = complete ? new DirectoryInfo(selected).Name : Interaction.InputBox("模块名（输入当前目录名可原地补全）", title).Trim();
-            if (name.Length == 0) return;
+            string title = complete ? "补全模组" : "创建模组";
             try
             {
                 string parent = folder.FileNames[1];
-                bool existing = complete || new DirectoryInfo(parent).Name == name || Directory.Exists(Path.Combine(parent, name));
+                if (complete)
+                {
+                    string root = ModuleCreator.Complete(parent);
+                    string project = Path.Combine(Path.GetDirectoryName(folder.ContainingProject.FullName), "GamePlay.csproj");
+                    if (File.Exists(project)) IncludeMissingParent(project, root);
+                    return;
+                }
+                string name = Interaction.InputBox("模块名", title).Trim();
+                if (name.Length == 0) return;
                 string script = ModuleCreator.Create(parent, name);
-                string module = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(script)));
-                if (existing && File.Exists(Path.Combine(Path.GetDirectoryName(folder.ContainingProject.FullName), "GamePlay.csproj")))
-                    IncludeMissingParent(Path.Combine(Path.GetDirectoryName(folder.ContainingProject.FullName), "GamePlay.csproj"), module);
-                else
-                    ShowModule(folder, module);
+                ShowModule(folder, Path.Combine(parent, name));
                 VsShellUtilities.OpenDocument(this, Path.GetFullPath(script));
             }
             catch (Exception error)

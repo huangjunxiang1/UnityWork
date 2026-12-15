@@ -7,7 +7,6 @@
         "Unity.TextMeshPro",
         "Animancer",
         "FairyGUI",
-        "YooAsset",
         "Unity.Collections",
         "Unity.Burst",
         "UnityEngine.UI",
@@ -27,6 +26,11 @@
     "autoReferenced": true,
     "defineConstraints": [],
     "versionDefines": [
+        {
+            "name": "com.unity.modules.uielements",
+            "expression": "1.0.0",
+            "define": "TGUI"
+        },
         {
             "name": "com.unity.fairygui",
             "expression": "1.0.0",

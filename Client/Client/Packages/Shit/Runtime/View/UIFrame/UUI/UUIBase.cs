@@ -1,18 +1,9 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System;
 using UnityEngine;
 
 #if UGUI
 public abstract class UUIBase : UIBase
 {
-    bool isShowing = false;
-    STask showTask;
-    bool isHiding = false;
-    STask hideTask;
-
     public abstract Canvas Canvas { get; }
     public abstract RectTransform ui { get; }
     public sealed override int sortOrder
@@ -31,186 +22,39 @@ public abstract class UUIBase : UIBase
         }
     }
 
-    public sealed override async void Hide(bool playAnimation = true, Action callBack = null)
+    protected sealed override Action StartAnimation(bool showing, Action done)
     {
-        if (isHiding)
+        var animation = ui.GetComponent<Animation>();
+        if (!animation) return null;
+        animation.Stop();
+        string clip = showing ? "open" : "close";
+        if (!animation.GetClip(clip) || !animation.Play(clip))
         {
-            await hideTask;
-            callBack?.Invoke();
-            return;
+            if (showing || !animation.GetClip("open")) return null;
+            clip = "open";
+            animation.Rewind(clip);
         }
-
-        this.OnHide();
-        base.Hide(playAnimation,callBack);
-        if (playAnimation)
+        var timer = Game.Timer;
+        float duration = animation[clip].length + 0.1f;
+        SetAnimationDuration(duration);
+        timer.Add(duration, 1, done);
+        return () =>
         {
-            Animation ani = this.ui.GetComponent<Animation>();
-            if (ani)
-            {
-                if (ani.GetClip("close") != null)
-                {
-                    ani.Stop();
-                    ani.Play("close");
-                    isHiding = true;
-                    hideTask = new();
-                    SSetting.ViewSetting.EnableUIInput(false);
-                    Game.Timer.Add(ani["close"].length + 0.1f, 1, () =>
-                    {
-                        isHiding = false;
-                        SSetting.ViewSetting.EnableUIInput(true);
-                        this.isShow = false;
-                        callBack?.Invoke();
-                        hideTask.TrySetResult();
-                    });
-                    return;
-                }
-                if (ani.GetClip("open") != null)
-                {
-                    ani.Stop();
-                    ani.Rewind("open");
-                    isHiding = true;
-                    hideTask = new();
-                    SSetting.ViewSetting.EnableUIInput(false);
-                    Game.Timer.Add(ani["open"].length + 0.1f, 1, () =>
-                    {
-                        isHiding = false;
-                        SSetting.ViewSetting.EnableUIInput(true);
-                        this.isShow = false;
-                        callBack?.Invoke();
-                        hideTask.TrySetResult();
-                    });
-                    return;
-                }
-            }
-        }
-        this.isShow = false;
-        callBack?.Invoke();
+            timer.Remove(done);
+            if (animation) animation.Stop();
+        };
     }
-    public sealed override STask HideAsync(bool playAnimation = true)
-    {
-        if (isHiding)
-            return showTask;
 
-        this.OnHide();
-        base.HideAsync(playAnimation);
-        if (playAnimation)
-        {
-            Animation ani = this.ui.GetComponent<Animation>();
-            if (ani)
-            {
-                ani.Stop();
-                if (ani.GetClip("close") != null)
-                {
-                    ani.Stop();
-                    ani.Play("close");
-                    isHiding = true;
-                    hideTask = new();
-                    SSetting.ViewSetting.EnableUIInput(false);
-                    Game.Timer.Add(ani["close"].length + 0.1f, 1, () =>
-                    {
-                        isHiding = false;
-                        SSetting.ViewSetting.EnableUIInput(true);
-                        this.isShow = false;
-                        hideTask.TrySetResult();
-                    });
-                    return hideTask;
-                }
-                if (ani.GetClip("open") != null)
-                {
-                    ani.Stop();
-                    ani.Rewind("open");
-                    isHiding = true;
-                    hideTask = new();
-                    SSetting.ViewSetting.EnableUIInput(false);
-                    Game.Timer.Add(ani["open"].length + 0.1f, 1, () =>
-                    {
-                        isHiding = false;
-                        SSetting.ViewSetting.EnableUIInput(true);
-                        this.isShow = false;
-                        hideTask.TrySetResult();
-                    });
-                    return hideTask;
-                }
-            }
-        }
-        this.isShow = false;
-        return STask.Completed;
-    }
-    public sealed override async void Show(bool playAnimation = true, Action callBack = null)
-    {
-        if (isShowing)
-        {
-            await showTask;
-            callBack?.Invoke();
-            return;
-        }
 
-        this.isShow = true;
-        this.OnShow();
-        base.Show(playAnimation,callBack);
-        if (playAnimation)
-        {
-            Animation ani = this.ui.GetComponent<Animation>();
-            if (ani)
-            {
-                ani.Stop();
-                if (ani.Play("open"))
-                {
-                    isShowing = true;
-                    showTask = new();
-                    SSetting.ViewSetting.EnableUIInput(false);
-                    Game.Timer.Add(ani["open"].length + 0.1f, 1, () =>
-                    {
-                        isShowing = false;
-                        SSetting.ViewSetting.EnableUIInput(true);
-                        callBack?.Invoke();
-                        showTask.TrySetResult();
-                    });
-                    return;
-                }
-            }
-        }
-        callBack?.Invoke();
-    }
-    public sealed override STask ShowAsync(bool playAnimation = true)
-    {
-        if (isShowing)
-            return showTask;
-
-        this.isShow = true;
-        this.OnShow();
-        base.ShowAsync(playAnimation);
-        if (playAnimation)
-        {
-            Animation ani = this.ui.GetComponent<Animation>();
-            if (ani)
-            {
-                ani.Stop();
-                if (ani.Play("open"))
-                {
-                    isShowing = true;
-                    showTask = new();
-                    SSetting.ViewSetting.EnableUIInput(false);
-                    Game.Timer.Add(ani["open"].length + 0.1f, 1, () =>
-                    {
-                        SSetting.ViewSetting.EnableUIInput(true);
-                        showTask.TrySetResult();
-                    });
-                    return showTask;
-                }
-            }
-        }
-        return STask.Completed;
-    }
     public override void Dispose()
     {
         //ui不做池管理
         if (this.ui)
         {
             if (this.uiStates == UIStatus.Success)
-                this.Hide(true, () => Game.Loader.Release(this.ui.gameObject));
+                HideForDispose(() => { if (this.ui) SLoader.ReleaseOrDestroy(this.ui.gameObject); });
             else
-                Game.Loader.Release(this.ui.gameObject);
+                SLoader.ReleaseOrDestroy(this.ui.gameObject);
         }
         base.Dispose();
     }

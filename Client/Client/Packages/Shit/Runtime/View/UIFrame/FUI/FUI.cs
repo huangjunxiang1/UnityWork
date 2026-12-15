@@ -1,5 +1,4 @@
-﻿using System;
-using System.Threading.Tasks;
+using System;
 
 
 #if FairyGUI
@@ -20,9 +19,7 @@ public enum AdaptStyle
 public abstract class FUI : FUIBase
 {
     GComponent _ui;
-    STask _task;
     UIStatus _states;
-    bool _loadingView = false;
 
     public sealed override UIStatus uiStates => _states;
     public sealed override GComponent ui => this._ui;
@@ -41,84 +38,64 @@ public abstract class FUI : FUIBase
                 this._ui.visible = value;
         }
     }
-    public sealed override STask onTask => _task;
     public GObject Close { get; private set; }
 
-    public sealed override async STask LoadConfig(UIConfig config, STask completed)
+    public sealed override STask LoadConfig(UIConfig config, STask completed) =>
+        LoadView(config, completed, false);
+
+    public sealed override STask LoadConfigAsync(UIConfig config, STask completed) =>
+        LoadView(config, completed, true);
+
+    async STask LoadView(UIConfig config, STask completed, bool asyncLoad)
     {
-        await base.LoadConfig(config, completed);
+        await (asyncLoad ? base.LoadConfigAsync(config, completed) : base.LoadConfig(config, completed));
+        if (!BeginLoad(ref _states)) return;
 
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-        this._ui = UIPackage.CreateObjectFromURL(this.url).asCom;
-        (Close = this._ui.GetChild("Close")
-            ?? this._ui.GetChild("Lable")?.asCom?.GetChild("Close")
-            ?? this._ui.GetChild("_Lable")?.asCom?.GetChild("Close"))?.onClick.Add(this.Dispose);
-        this._ui.visible = false;
-        this.Binding();
-        this.setConfig();
-        this._states = UIStatus.OnTask;
-
-        this._task = this.OnTask() ?? STask.Completed;
-        if (!this._task.IsCompleted)
+        GObject component;
+        if (asyncLoad)
         {
-            _delay1Handle();
-            _delay2Handle();
+            var load = new STask<GObject>();
+            UIPackage.CreateObjectFromURL(url, value => load.TrySetResult(value));
+            component = await load;
         }
-        await this._task;
+        else component = UIPackage.CreateObjectFromURL(url);
 
-        if (this.Disposed) return;
+        if (Disposed)
+        {
+            component?.Dispose();
+            return;
+        }
+        BindComponent(component);
+        if (Disposed) return;
+        _states = UIStatus.OnTask;
+        await onTask;
+        if (Disposed) return;
         _success();
     }
-    public sealed override async STask LoadConfigAsync(UIConfig config, STask completed)
+
+    void BindComponent(GObject component)
     {
-        await base.LoadConfigAsync(config, completed);
-
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-
-        STask load = new();
-        UIPackage.CreateObjectFromURL(this.url, c =>
+        _ui = component?.asCom;
+        if (_ui == null)
         {
-            this._ui = c.asCom;
-
-            if (this.Disposed)
-            {
-                this._ui.Dispose();
-                return;
-            }
-            (Close = this._ui.GetChild("Close")
-            ?? this._ui.GetChild("Lable")?.asCom?.GetChild("Close")
-            ?? this._ui.GetChild("_Lable")?.asCom?.GetChild("Close"))?.onClick.Add(this.Dispose);
-            this._ui.visible = false;
-            this.Binding();
-            this.setConfig();
-            this._states = UIStatus.OnTask;
-
-            load.TrySetResult();
-        });
-
-        this._task = this.OnTask() ?? STask.Completed;
-        if (!this._task.IsCompleted)
-        {
-            _delay1Handle();
-            _delay2Handle();
+            component?.Dispose();
+            throw new InvalidOperationException($"Expected a FairyGUI component at {url}.");
         }
-
-        await load;
-        await this._task;
-
-        if (this.Disposed) return;
-        _success();
-
+        (Close = _ui.GetChild("Close")
+            ?? _ui.GetChild("Lable")?.asCom?.GetChild("Close")
+            ?? _ui.GetChild("_Lable")?.asCom?.GetChild("Close"))?.onClick.Add(Dispose);
+        _ui.visible = false;
+        Binding();
+        if (!Disposed) setConfig();
     }
+
     public override void Dispose()
     {
-        _task.TryCancel();
+        if (Disposed) return;
         if (this._ui != null)
         {
             if (this.uiStates == UIStatus.Success)
-                this.Hide(true, this._ui.Dispose);
+                HideForDispose(this._ui.Dispose);
             else
                 this._ui.Dispose();
         }
@@ -201,22 +178,6 @@ public abstract class FUI : FUIBase
         this._states = UIStatus.Success;
         this._ui.visible = this.isShow;
         this.OnEnter();
-        if (_loadingView)
-            SSetting.ViewSetting.LoadingView(this, false);
-    }
-    async void _delay1Handle()
-    {
-        await Task.Delay(SSetting.ViewSetting.LoadingViewDelayBeginTimeMs);
-        if (this.Disposed || this._states == UIStatus.Success) return;
-        _loadingView = true;
-        SSetting.ViewSetting.LoadingView(this, true);
-    }
-    async void _delay2Handle()
-    {
-        await Task.Delay(SSetting.ViewSetting.LoadingViewTimeOutTimeMs);
-        if (this.Disposed || this._states == UIStatus.Success) return;
-        SSetting.ViewSetting.LoadingView(this, false);
-        this.Dispose();
     }
 }
 #endif

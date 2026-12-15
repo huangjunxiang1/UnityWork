@@ -27,7 +27,11 @@ namespace Shit.Editor
             return type == null ? null : (ModuleResourceProvider)Activator.CreateInstance(type, true);
         });
 
-        internal static ModuleResourceProvider Current => provider.Value;
+        public static ModuleResourceProvider Current => provider.Value;
+        public static Dictionary<string, string> GenerateAddresses() =>
+            (Current ?? throw new InvalidOperationException("未注册模块资源收集器。")).GenerateReferences();
+        protected abstract Dictionary<string, string> GenerateReferences();
+        public abstract void ValidateCollection();
         public abstract IEnumerable<ModuleAsset> DiscoverAssets();
         public abstract bool IsIgnoredExtension(string extension);
         public abstract bool IsPackageName(string name);
@@ -63,9 +67,54 @@ namespace Shit.Editor
             private readonly VisualElement outgoing = new VisualElement();
             private readonly VisualElement header = new VisualElement();
 
-            public float HeaderHeight => Mathf.Max(header.layout.height > 0 ? header.layout.height : 76,
-                12 + 24 * Math.Max(incoming.childCount, outgoing.childCount));
-            public float MinimumWidth => 240 + (incoming.childCount > 0 ? 236 : 0) + (outgoing.childCount > 0 ? 236 : 0);
+            public VisualElement Header => header;
+            public const int RowHeight = 32;
+            public float HeaderHeight => header.layout.height > 0 ? header.layout.height : 76;
+            private float LeftWidth => PortColumnWidth(incoming);
+            private float RightWidth => PortColumnWidth(outgoing);
+            public float MinimumWidth => 256 + LeftWidth + RightWidth;
+            public float MinimumBodyHeight => RowHeight * Math.Max(incoming.childCount, outgoing.childCount) + 12;
+
+            public Rect FitContent(Rect content, float padding)
+            {
+                float height = Mathf.Max(content.height + 2 * padding, MinimumBodyHeight);
+                var rect = new Rect(content.xMin - padding - LeftWidth, content.yMin - HeaderHeight - padding,
+                    content.width + 2 * padding + LeftWidth + RightWidth, height + HeaderHeight);
+                AlignPorts(incoming, rect);
+                AlignPorts(outgoing, rect);
+                return rect;
+            }
+
+            private void AlignPorts(VisualElement column, Rect frame)
+            {
+                if (column.childCount == 0) return;
+                column.style.top = HeaderHeight;
+                float Target(ModuleNode node)
+                {
+                    float height = node.titleContainer.layout.height;
+                    return node.style.top.value.value + (height > 0 ? height : 38) * .5f - frame.yMin - HeaderHeight;
+                }
+
+                // Offset rows from their natural positions, keeping each fan together when cards cross.
+                float next = 6;
+                int remaining = column.childCount;
+                var rows = column.Children().Select((row, index) => (row, index));
+                foreach (var group in rows.GroupBy(item => (ModuleNode)item.row.userData).OrderBy(g => Target(g.Key)))
+                {
+                    float desired = Target(group.Key) - group.Count() * RowHeight * .5f;
+                    float limit = frame.height - HeaderHeight - 6 - remaining * RowHeight;
+                    next = Mathf.Clamp(desired, next, limit);
+                    foreach (var item in group)
+                    {
+                        item.row.style.top = next - item.index * RowHeight;
+                        next += RowHeight;
+                        remaining--;
+                    }
+                }
+            }
+
+            private static float PortColumnWidth(VisualElement column) =>
+                column.childCount == 0 ? 0 : column.layout.width > 0 ? Mathf.Ceil(column.layout.width) : 256;
 
             public GroupFrame(GameModuleManifest entry, string members, Action showDetails, Action relayout)
             {
@@ -73,7 +122,7 @@ namespace Shit.Editor
                 this.showDetails = showDetails;
                 userData = entry.ModulePath;
                 capabilities = Capabilities.Selectable;
-                // Keep the entire frame behind edges and cards. Only its header receives clicks.
+                // The frame background passes clicks through to the canvas.
                 layer = -100;
                 pickingMode = PickingMode.Ignore;
                 style.position = Position.Absolute;
@@ -95,23 +144,34 @@ namespace Shit.Editor
                 identity.Add(new Label(members) { pickingMode = PickingMode.Ignore });
                 incoming.AddToClassList("module-route-left");
                 outgoing.AddToClassList("module-route-right");
-                header.Add(incoming);
+                // The natural column width includes the longest caption and its fan-out gutter.
+                void ColumnResized(GeometryChangedEvent evt)
+                {
+                    if (!Mathf.Approximately(evt.oldRect.width, evt.newRect.width)) relayout();
+                }
+                incoming.RegisterCallback<GeometryChangedEvent>(ColumnResized);
+                outgoing.RegisterCallback<GeometryChangedEvent>(ColumnResized);
                 header.Add(identity);
-                header.Add(outgoing);
                 Add(header);
+                incoming.pickingMode = outgoing.pickingMode = PickingMode.Ignore;
+                Add(incoming);
+                Add(outgoing);
             }
 
-            public (Port input, Port output) AddPassage(bool entering, string label, string tooltip, VisualElement row)
+            public static (Port input, Port output) AddJunction(VisualElement row, bool entering, float y)
             {
-                row.AddToClassList("module-route-row");
-                row.tooltip = tooltip;
-                var caption = new Label(label) { pickingMode = PickingMode.Ignore };
-                caption.AddToClassList("module-route-caption");
                 var anchor = new VisualElement { pickingMode = PickingMode.Ignore };
-                anchor.AddToClassList("module-route-anchor");
+                anchor.style.position = Position.Absolute;
                 anchor.style.width = anchor.style.height = 16;
-                anchor.style.flexShrink = 0;
-                // Both segments meet at one visible dot. GraphView needs opposite port directions.
+                anchor.style.top = y;
+                if (entering) anchor.style.left = 60;
+                else anchor.style.right = 60;
+                row.Add(anchor);
+                return AttachPorts(anchor, "");
+            }
+
+            private static (Port input, Port output) AttachPorts(VisualElement anchor, string tooltip)
+            {
                 Port Attach(Direction direction)
                 {
                     var port = MakePort(direction, tooltip);
@@ -126,8 +186,20 @@ namespace Shit.Editor
                     anchor.Add(port);
                     return port;
                 }
-                var input = Attach(Direction.Input);
-                var output = Attach(Direction.Output);
+                return (Attach(Direction.Input), Attach(Direction.Output));
+            }
+
+            public (Port input, Port output) AddPassage(bool entering, string label, string tooltip, VisualElement row)
+            {
+                row.AddToClassList("module-route-row");
+                row.tooltip = tooltip;
+                var caption = new Label(label) { pickingMode = PickingMode.Ignore };
+                caption.AddToClassList("module-route-caption");
+                var anchor = new VisualElement { pickingMode = PickingMode.Ignore };
+                anchor.AddToClassList("module-route-anchor");
+                anchor.style.width = anchor.style.height = 16;
+                anchor.style.flexShrink = 0;
+                var (input, output) = AttachPorts(anchor, tooltip);
                 if (entering) row.Add(anchor);
                 row.Add(caption);
                 if (!entering) row.Add(anchor);
@@ -181,11 +253,23 @@ namespace Shit.Editor
             private const float FramePadding = 36;
             private const float DetailWidth = 386;
             private readonly DependencyGraph graph = new DependencyGraph();
+            private Font moduleFont;
             private readonly ScrollView details = new ScrollView();
             private readonly Label summary = new Label();
             private readonly HashSet<(string module, bool inspector, string section)> expanded = new();
             private readonly Dictionary<string, ModuleNode> cards = new(StringComparer.Ordinal);
             private readonly Dictionary<string, GroupFrame> frames = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, Vector2> offsets = new(StringComparer.Ordinal);
+            private const string LayoutPath = "Library/ModuleGraphLayout.json";
+            private bool layoutDirty;
+
+            [Serializable]
+            private sealed class SavedLayout
+            {
+                public List<string> paths = new();
+                public List<Vector2> offsets = new();
+            }
+            private readonly Dictionary<string, Rect> automaticRects = new(StringComparer.Ordinal);
             private readonly List<RouteView> routes = new List<RouteView>();
             private RouteView traced;
             private RouteView pinned;
@@ -220,6 +304,14 @@ namespace Shit.Editor
                     tools.Add(button);
                 }
                 ToolButton("刷新", Refresh);
+                ToolButton("重置布局", () =>
+                {
+                    File.Delete(LayoutPath);
+                    layoutDirty = false;
+                    offsets.Clear();
+                    LayoutRows();
+                    graph.schedule.Execute(() => graph.FrameAll());
+                });
                 ToolButton("100%", ResetView);
                 ToolButton("适配画布", () => graph.FrameAll());
                 Add(tools);
@@ -264,8 +356,53 @@ namespace Shit.Editor
                     split.orientation = direction;
                     split.fixedPaneInitialDimension = narrow ? Mathf.Min(260, evt.newRect.height * .42f) : DetailWidth;
                 });
-                RegisterCallback<AttachToPanelEvent>(_ => { EditorApplication.projectChanged += Refresh; Refresh(); });
-                RegisterCallback<DetachFromPanelEvent>(_ => EditorApplication.projectChanged -= Refresh);
+                RegisterCallback<AttachToPanelEvent>(_ =>
+                {
+                    EditorApplication.projectChanged += QueueProjectRefresh;
+                    RefreshProject();
+                });
+                RegisterCallback<DetachFromPanelEvent>(_ =>
+                {
+                    SaveLayout();
+                    EditorApplication.projectChanged -= QueueProjectRefresh;
+                    EditorApplication.delayCall -= RefreshProject;
+                    ReleaseFont();
+                });
+            }
+
+            private void QueueProjectRefresh()
+            {
+                EditorApplication.delayCall -= RefreshProject;
+                EditorApplication.delayCall += RefreshProject;
+            }
+
+            private void ReleaseFont()
+            {
+                style.unityFontDefinition = StyleKeyword.Null;
+                if (moduleFont != null) UnityEngine.Object.DestroyImmediate(moduleFont);
+                moduleFont = null;
+            }
+
+            private void RefreshProject()
+            {
+                if (panel == null) return;
+                if (EditorApplication.isUpdating || EditorApplication.isCompiling)
+                {
+                    QueueProjectRefresh();
+                    return;
+                }
+                ReleaseFont();
+                // Use one CJK face for the page so Chinese glyphs share the primary font atlas.
+                string[] families = { "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC" };
+                var installed = new HashSet<string>(Font.GetOSInstalledFontNames(), StringComparer.OrdinalIgnoreCase);
+                string family = families.FirstOrDefault(installed.Contains);
+                if (family != null)
+                {
+                    moduleFont = Font.CreateDynamicFontFromOSFont(family, 16);
+                    if (moduleFont != null)
+                        style.unityFontDefinition = FontDefinition.FromFont(moduleFont);
+                }
+                Refresh();
             }
 
             private void ResetView() => graph.UpdateViewTransform(new Vector3(24, 24, 0), Vector3.one);
@@ -273,7 +410,9 @@ namespace Shit.Editor
             private void LayoutRows()
             {
                 if (children == null || cards.Count + frames.Count == 0) return;
+                automaticRects.Clear();
                 ArrangeChildren(string.Empty, 0);
+                ApplyOffsets();
                 if (!initialViewSet) graph.schedule.Execute(SetInitialView);
             }
 
@@ -342,8 +481,7 @@ namespace Shit.Editor
                     var card = cards[module.ModulePath];
                     float height = card.layout.height > 0 ? card.layout.height : 112;
                     var rect = new Rect(column * ColumnSpacing, top + columnHeights[column - firstColumn], NodeWidth, height);
-                    card.style.left = rect.x;
-                    card.style.top = rect.y;
+                    automaticRects[module.ModulePath] = rect;
                     columnHeights[column - firstColumn] += height + RowGap;
                     Include(rect);
                 }
@@ -357,11 +495,119 @@ namespace Shit.Editor
                     float frameTop = bottom > top ? bottom + FramePadding : top;
                     var content = ArrangeChildren(entry.ModulePath, frameTop + frame.HeaderHeight + FramePadding);
                     var rect = new Rect(content.xMin - FramePadding, frameTop, Mathf.Max(NodeWidth, frame.MinimumWidth, content.width + 2 * FramePadding),
-                        content.yMax - frameTop + (content.height > 0 ? FramePadding : 0));
-                    frame.SetPosition(rect);
+                        Mathf.Max(frame.HeaderHeight + frame.MinimumBodyHeight, content.yMax - frameTop + (content.height > 0 ? FramePadding : 0)));
+                    automaticRects[entry.ModulePath] = rect;
                     Include(rect);
                 }
                 return minX <= maxX ? Rect.MinMaxRect(minX, top, maxX, bottom) : new Rect(0, top, 0, 0);
+            }
+
+            private void SaveLayout()
+            {
+                if (!layoutDirty) return;
+                var saved = new SavedLayout();
+                foreach (var pair in offsets)
+                {
+                    saved.paths.Add(pair.Key);
+                    saved.offsets.Add(pair.Value);
+                }
+                try
+                {
+                    File.WriteAllText(LayoutPath, JsonUtility.ToJson(saved, true));
+                    layoutDirty = false;
+                }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                {
+                    Debug.LogWarning($"无法保存模块布局：{error.Message}");
+                }
+            }
+
+            private void RestoreLayout()
+            {
+                if (layoutDirty || !File.Exists(LayoutPath)) return;
+                SavedLayout saved;
+                try { saved = JsonUtility.FromJson<SavedLayout>(File.ReadAllText(LayoutPath)); }
+                catch (Exception error) when (error is ArgumentException || error is IOException || error is UnauthorizedAccessException)
+                {
+                    Debug.LogWarning($"无法读取模块布局：{error.Message}");
+                    return;
+                }
+                if (saved?.paths == null || saved.offsets == null || saved.paths.Count != saved.offsets.Count) return;
+                offsets.Clear();
+                for (int i = 0; i < saved.paths.Count; i++)
+                    if (!string.IsNullOrEmpty(saved.paths[i])) offsets[saved.paths[i]] = saved.offsets[i];
+            }
+
+            private void EnableDrag(VisualElement handle, GraphElement element, string path)
+            {
+                Vector2 start = default, original = default;
+                handle.RegisterCallback<MouseDownEvent>(evt =>
+                {
+                    if (evt.button != 0 || evt.altKey) return;
+                    start = graph.contentViewContainer.WorldToLocal(evt.mousePosition);
+                    offsets.TryGetValue(path, out original);
+                    graph.ClearSelection();
+                    graph.AddToSelection(element);
+                    handle.CaptureMouse();
+                    evt.StopPropagation();
+                });
+                handle.RegisterCallback<MouseMoveEvent>(evt =>
+                {
+                    if (!handle.HasMouseCapture()) return;
+                    Vector2 current = graph.contentViewContainer.WorldToLocal(evt.mousePosition);
+                    offsets[path] = original + current - start;
+                    layoutDirty = true;
+                    ApplyOffsets();
+                    evt.StopPropagation();
+                });
+                handle.RegisterCallback<MouseCaptureOutEvent>(_ => SaveLayout());
+                handle.RegisterCallback<MouseUpEvent>(evt =>
+                {
+                    if (evt.button != 0 || !handle.HasMouseCapture()) return;
+                    handle.ReleaseMouse();
+                    SaveLayout();
+                    evt.StopPropagation();
+                });
+            }
+
+            // Apply manual displacements after layout so moving one group never shifts its siblings.
+            private void ApplyOffsets()
+            {
+                foreach (var root in children[string.Empty])
+                    PlaceBranch(root, Vector2.zero);
+            }
+
+            private Rect PlaceBranch(GameModuleManifest module, Vector2 parentOffset)
+            {
+                string path = module.ModulePath;
+                offsets.TryGetValue(path, out var localOffset);
+                Vector2 offset = parentOffset + localOffset;
+                Rect rect = automaticRects[path];
+                rect.position += offset;
+                if (!module.IsGroup)
+                {
+                    var card = cards[path];
+                    card.style.left = rect.x;
+                    card.style.top = rect.y;
+                    return rect;
+                }
+
+                var frame = frames[path];
+                Rect? bounds = null;
+                foreach (var child in children[path])
+                {
+                    Rect childRect = PlaceBranch(child, offset);
+                    bounds = bounds.HasValue ? Rect.MinMaxRect(
+                        Mathf.Min(bounds.Value.xMin, childRect.xMin), Mathf.Min(bounds.Value.yMin, childRect.yMin),
+                        Mathf.Max(bounds.Value.xMax, childRect.xMax), Mathf.Max(bounds.Value.yMax, childRect.yMax)) : childRect;
+                }
+                if (bounds.HasValue)
+                {
+                    Rect content = bounds.Value;
+                    rect = frame.FitContent(content, FramePadding);
+                }
+                frame.SetPosition(rect);
+                return rect;
             }
 
             private void SetInitialView()
@@ -398,7 +644,9 @@ namespace Shit.Editor
                 details.Clear();
                 try
                 {
+                    SaveLayout();
                     modules = GameModuleCatalog.Discover();
+                    RestoreLayout();
                     assetError = null;
                     try { assets = ModuleResourceProvider.Current?.DiscoverAssets().OrderBy(a => a.Path, StringComparer.OrdinalIgnoreCase).ToLookup(a => a.Module); }
                     catch (Exception e) { assetError = e.Message; assets = null; }
@@ -417,6 +665,7 @@ namespace Shit.Editor
                         if (subgroups > 0) count += $" · {subgroups} 个子组";
                         var frame = new GroupFrame(group, count, () => Show(group), () => layoutRows.ExecuteLater(0));
                         frames.Add(group.ModulePath, frame);
+                        EnableDrag(frame.Header, frame, group.ModulePath);
                         graph.AddElement(frame);
                     }
                     foreach (var module in packages.Values)
@@ -429,7 +678,7 @@ namespace Shit.Editor
                         node.titleContainer.style.backgroundColor = titleColor;
                         node.capabilities = Capabilities.Selectable;
                         var titleLabel = node.titleContainer.Q<Label>();
-                        if (titleLabel != null) titleLabel.style.flexGrow = 1;
+                        titleLabel?.AddToClassList("module-card-title");
                         if (module.Dependencies.Length > 0)
                         {
                             node.Input = MakePort(Direction.Input, "输入 · 本模块直接依赖的模块");
@@ -448,13 +697,16 @@ namespace Shit.Editor
                         node.SetPosition(new Rect(0, 0, NodeWidth, 0));
                         node.style.width = NodeWidth;
                         cards.Add(module.ModulePath, node);
+                        EnableDrag(node.titleContainer, node, module.ModulePath);
                         node.RegisterCallback<GeometryChangedEvent>(evt =>
                         {
                             if (!Mathf.Approximately(evt.oldRect.height, evt.newRect.height)) layoutRows.ExecuteLater(0);
                         });
                         graph.AddElement(node);
                     }
-                    foreach (var route in ModuleDependencyRoute.Build(modules)) DrawRoute(route);
+                    var ends = new List<RouteEnd>();
+                    foreach (var route in ModuleDependencyRoute.Build(modules)) DrawRoute(route, ends);
+                    DrawEnds(ends);
                     summary.text = $"{modules.Length - packages.Count} 个模块组   ·   {packages.Count} 个模块包   ·   {packages.Values.Sum(m => m.Dependencies.Length)} 条依赖";
                     var current = modules.FirstOrDefault(m => m.ModulePath == selected) ?? modules.FirstOrDefault();
                     if (current != null) graph.AddToSelection(ElementFor(current));
@@ -473,30 +725,97 @@ namespace Shit.Editor
             private GraphElement ElementFor(GameModuleManifest entry) =>
                 entry.IsGroup ? frames[entry.ModulePath] : cards[entry.ModulePath];
 
-            private void DrawRoute(ModuleDependencyRoute route)
+            private sealed class RouteEnd
+            {
+                public RouteView View;
+                public VisualElement Row;
+                public Port Module, Boundary;
+                public bool Entering;
+            }
+
+            private void DrawEnds(List<RouteEnd> ends)
+            {
+                // Keep each fan contiguous even when incoming routes arrived in provider order.
+                foreach (var side in ends.GroupBy(end => end.Row.parent))
+                {
+                    foreach (var bundle in side.GroupBy(end => end.Module))
+                    {
+                        var branches = bundle.ToArray();
+                        var first = branches[0];
+                        bool entering = first.Entering;
+                        if (branches.Length == 1)
+                        {
+                            ConnectEnd(first, first.Module);
+                            continue;
+                        }
+                        foreach (var branch in branches)
+                        {
+                            branch.Row.BringToFront();
+                            branch.Row.AddToClassList(entering ? "fan-in" : "fan-out");
+                        }
+                        var junction = GroupFrame.AddJunction(first.Row, entering, branches.Length * GroupFrame.RowHeight * .5f - 8);
+                        var trunk = entering ? junction.output.ConnectTo(first.Module) : first.Module.ConnectTo(junction.input);
+                        graph.AddElement(trunk);
+                        trunk.tooltip = string.Join("\n", branches.Select(branch => branch.Row.tooltip.Split('\n')[0]));
+                        var views = branches.Select(branch => branch.View).ToArray();
+                        trunk.RegisterCallback<MouseEnterEvent>(_ => { if (pinned == null) Trace(null, views); });
+                        trunk.RegisterCallback<MouseLeaveEvent>(_ => { if (pinned == null) Trace(null); });
+                        trunk.RegisterCallback<MouseDownEvent>(evt =>
+                        {
+                            if (evt.button != 0) return;
+                            evt.StopImmediatePropagation();
+                            var menu = new GenericMenu();
+                            foreach (var branch in branches)
+                            {
+                                var candidate = branch.View;
+                                var label = branch.Row.tooltip.Split('\n')[0];
+                                menu.AddItem(new GUIContent(label), pinned == candidate, () => Pin(candidate));
+                            }
+                            menu.ShowAsContext();
+                        }, TrickleDown.TrickleDown);
+                        foreach (var branch in branches)
+                        {
+                            branch.View.Segments.Add(trunk);
+                            ConnectEnd(branch, entering ? junction.input : junction.output);
+                        }
+                    }
+                }
+            }
+
+            private void ConnectEnd(RouteEnd end, Port inner)
+            {
+                var edge = end.Entering ? end.Boundary.ConnectTo(inner) : inner.ConnectTo(end.Boundary);
+                edge.tooltip = end.Row.tooltip.Split('\n')[0];
+                end.View.Segments.Add(edge);
+                graph.AddElement(edge);
+                Track(edge, end.View);
+            }
+
+            private void DrawRoute(ModuleDependencyRoute route, List<RouteEnd> ends)
             {
                 var view = new RouteView(cards[route.Provider.ModulePath], cards[route.Consumer.ModulePath]);
                 routes.Add(view);
                 string label = route.Provider.Name + " → " + route.Consumer.Name;
                 string tooltip = route.Consumer.ModulePath + " 依赖 " + route.Provider.ModulePath;
                 var from = view.Provider.Output;
-                foreach (var crossing in route.Crossings)
+                for (int i = 0; i < route.Crossings.Length; i++)
                 {
-                    var row = new VisualElement();
+                    var crossing = route.Crossings[i];
+                    var row = new VisualElement { userData = crossing.Entering ? view.Consumer : view.Provider };
                     var passage = frames[crossing.Group.ModulePath].AddPassage(crossing.Entering, label,
                         tooltip + "\n单击固定整条连线，再次单击或按 Esc 取消", row);
                     view.Rows.Add(row);
-                    Track(row);
-                    row.RegisterCallback<MouseDownEvent>(evt =>
-                    {
-                        if (evt.button != 0) return;
-                        pinned = pinned == view ? null : view;
-                        Trace(pinned);
-                        graph.Focus();
-                        evt.StopPropagation();
-                    });
-                    Connect(passage.input);
+                    Track(row, view);
+                    if (i == 0 && !crossing.Entering)
+                        ends.Add(new RouteEnd { View = view, Row = row, Module = from, Boundary = passage.input });
+                    else
+                        Connect(passage.input);
                     from = passage.output;
+                    if (i == route.Crossings.Length - 1 && crossing.Entering)
+                    {
+                        ends.Add(new RouteEnd { View = view, Row = row, Module = view.Consumer.Input, Boundary = from, Entering = true });
+                        return;
+                    }
                 }
                 Connect(view.Consumer.Input);
 
@@ -506,33 +825,58 @@ namespace Shit.Editor
                     edge.tooltip = tooltip;
                     view.Segments.Add(edge);
                     graph.AddElement(edge);
-                    Track(edge);
-                }
-                void Track(VisualElement element)
-                {
-                    element.RegisterCallback<MouseEnterEvent>(_ => { if (pinned == null) Trace(view); });
-                    element.RegisterCallback<MouseLeaveEvent>(_ => { if (pinned == null && traced == view) Trace(null); });
+                    Track(edge, view);
                 }
             }
 
-            private void Trace(RouteView route)
+            private void Pin(RouteView view)
             {
-                if (traced == route) return;
-                if (traced != null)
+                if (!routes.Contains(view)) return;
+                graph.ClearSelection();
+                pinned = pinned == view ? null : view;
+                Trace(pinned);
+                graph.Focus();
+            }
+
+            private void Track(VisualElement element, RouteView view)
+            {
+                element.RegisterCallback<MouseDownEvent>(evt =>
                 {
-                    traced.Provider.RemoveFromClassList("route-endpoint");
-                    traced.Consumer.RemoveFromClassList("route-endpoint");
-                }
+                    if (evt.button != 0) return;
+                    evt.StopImmediatePropagation();
+                    Pin(view);
+                }, TrickleDown.TrickleDown);
+                element.RegisterCallback<MouseEnterEvent>(_ => { if (pinned == null) Trace(view); });
+                element.RegisterCallback<MouseLeaveEvent>(_ => { if (pinned == null && traced == view) Trace(null); });
+            }
+
+            private void Trace(RouteView route, RouteView[] bundle = null)
+            {
                 traced = route;
+                bool clear = route == null && bundle == null;
                 foreach (var view in routes)
                 {
-                    bool active = view == route;
-                    foreach (var edge in view.Segments) edge.style.opacity = route == null || active ? 1f : .13f;
-                    foreach (var row in view.Rows) row.EnableInClassList("route-traced", active);
+                    view.Provider.RemoveFromClassList("route-endpoint");
+                    view.Consumer.RemoveFromClassList("route-endpoint");
+                    foreach (var edge in view.Segments)
+                    {
+                        edge.style.opacity = clear ? 1f : .13f;
+                        edge.RemoveFromClassList("route-active");
+                    }
+                    foreach (var row in view.Rows) row.RemoveFromClassList("route-traced");
                 }
-                if (route == null) return;
-                route.Provider.AddToClassList("route-endpoint");
-                route.Consumer.AddToClassList("route-endpoint");
+                if (clear) return;
+                foreach (var view in bundle ?? new[] { route })
+                {
+                    view.Provider.AddToClassList("route-endpoint");
+                    view.Consumer.AddToClassList("route-endpoint");
+                    foreach (var edge in view.Segments)
+                    {
+                        edge.style.opacity = 1f;
+                        edge.AddToClassList("route-active");
+                    }
+                    foreach (var row in view.Rows) row.AddToClassList("route-traced");
+                }
             }
 
             private Foldout Section(GameModuleManifest module, bool inspector, string key, string title, Action<VisualElement> populate)
@@ -540,7 +884,6 @@ namespace Shit.Editor
                 var state = (module.ModulePath, inspector, key);
                 var fold = new Foldout { text = title };
                 fold.AddToClassList("resource-fold");
-                if (key == "assets") GraphViewStyle.ApplyRegionBorder(fold.contentContainer, width: 2);
                 fold.SetValueWithoutNotify(expanded.Contains(state));
                 bool built = false;
                 void Build()
@@ -562,44 +905,75 @@ namespace Shit.Editor
             private void AddResources(VisualElement parent, GameModuleManifest module, bool inspector)
             {
                 var files = assets?[module.Name].ToArray() ?? Array.Empty<ModuleAsset>();
-                foreach (var bucket in new[] { "res", "raw" })
+                if (assetError != null) parent.Add(new HelpBox(assetError, HelpBoxMessageType.Error));
+                foreach (string bucket in new[] { "raw", "res" })
                 {
-                    var header = new VisualElement();
-                    header.AddToClassList("suffix-heading");
-                    header.Add(StyledLabel($"{bucket} 后缀", "suffix-caption"));
-                    var menu = CreateSuffixMenu(module, parent, bucket);
+                    string package = bucket == "raw" ? "Raw" : "Res";
+                    var collected = files.Where(a => string.Equals(a.Package, package, StringComparison.OrdinalIgnoreCase)).ToArray();
+                    var region = new VisualElement();
+                    var menu = CreateSuffixMenu(module, region, bucket);
+                    var extensions = module.Extensions(bucket);
+                    if (!menu.enabledSelf && extensions.Length == 0 && collected.Length == 0 &&
+                        !module.ResourceFolders.Any(folder => Path.GetFileName(folder) == bucket)) continue;
+
+                    AddResourceRegion(parent, region, package, collected, module, inspector, menu, extensions);
+                }
+
+                foreach (var folder in module.Folders.Where(f => f.label == "assets/Resources"))
+                {
+                    var builtIn = AssetDatabase.FindAssets("", new[] { folder.path })
+                        .Select(AssetDatabase.GUIDToAssetPath)
+                        .Where(path => !AssetDatabase.IsValidFolder(path) && path.StartsWith(folder.path + "/", StringComparison.Ordinal))
+                        .Distinct().OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                        .Select(path => new ModuleAsset(module.Name, path, "Resources",
+                            Path.ChangeExtension(path.Substring(folder.path.Length + 1), null))).ToArray();
+                    AddResourceRegion(parent, new VisualElement(), "Resources", builtIn, module, inspector);
+                }
+            }
+
+            private void AddResourceRegion(VisualElement parent, VisualElement region, string package,
+                ModuleAsset[] files, GameModuleManifest module, bool inspector, ToolbarMenu menu = null, string[] extensions = null)
+            {
+                region.AddToClassList("resource-package");
+                GraphViewStyle.ApplyRegionBorder(region, width: 2);
+                parent.Add(region);
+                var header = new VisualElement();
+                header.AddToClassList("suffix-heading");
+                header.Add(StyledLabel(package, "suffix-caption"));
+                region.Add(header);
+                if (menu != null)
+                {
                     header.Add(menu);
-                    parent.Add(header);
                     var chips = new VisualElement();
                     chips.AddToClassList("module-chips");
-                    foreach (string ext in module.Extensions(bucket)) Chip(chips, ext);
-                    if (module.Extensions(bucket).Length == 0 && menu.enabledSelf)
+                    foreach (string ext in extensions) Chip(chips, ext);
+                    if (extensions.Length == 0 && menu.enabledSelf)
                         chips.Add(StyledLabel("尚未选择后缀", "muted"));
-                    if (chips.childCount > 0) parent.Add(chips);
-                }
-                if (!inspector && module.Collect.Count == 0 && files.Length == 0 && assetError == null)
-                    return;
-                string caption = assetError != null ? "引用资源（收集失败）" :
-                    assets == null ? "引用资源" : $"引用资源（{files.Length}）";
-                parent.Add(Section(module, inspector, "assets", caption, content =>
-                {
-                    if (assetError != null) { content.Add(new HelpBox(assetError, HelpBoxMessageType.Error)); return; }
-                    if (assets == null) { content.Add(StyledLabel("项目未配置资源收集器", "muted")); return; }
-                    if (files.Length == 0) content.Add(StyledLabel("当前收集规则未匹配到资源", "muted"));
-                    foreach (var group in files.GroupBy(a => a.Package + " · " + Path.GetExtension(a.Path).ToLowerInvariant()).OrderBy(g => g.Key, StringComparer.Ordinal))
+                    if (chips.childCount > 0) region.Add(chips);
+                    if (assetError != null) return;
+                    if (assets == null)
                     {
-                        var region = new VisualElement();
-                        region.AddToClassList("asset-type-region");
-                        GraphViewStyle.ApplyRegionBorder(region);
-                        content.Add(region);
-                        region.Add(StyledLabel($"{group.Key}   ·   {group.Count()}", "asset-group"));
+                        region.Add(StyledLabel("项目未配置资源收集器", "muted"));
+                        return;
+                    }
+                }
+                region.Add(Section(module, inspector, "assets/" + package, $"引用资源（{files.Length}）", content =>
+                {
+                    if (files.Length == 0) content.Add(StyledLabel("暂无资源", "muted"));
+                    foreach (var group in files.GroupBy(a => Path.GetExtension(a.Path).ToLowerInvariant()).OrderBy(g => g.Key, StringComparer.Ordinal))
+                    {
+                        var typeRegion = new VisualElement();
+                        typeRegion.AddToClassList("asset-type-region");
+                        GraphViewStyle.ApplyRegionBorder(typeRegion);
+                        content.Add(typeRegion);
+                        typeRegion.Add(StyledLabel($"{group.Key}   ·   {group.Count()}", "asset-group"));
                         foreach (var asset in group)
                         {
                             var entry = Section(module, inspector, asset.Package + "/" + asset.Path,
                                 Path.GetFileName(asset.Path), body => ShowAsset(body, asset));
                             entry.tooltip = asset.Path + "\n" + asset.Package + " · " + asset.Address;
                             entry.AddToClassList("asset-entry");
-                            region.Add(entry);
+                            typeRegion.Add(entry);
                         }
                     }
                 }));

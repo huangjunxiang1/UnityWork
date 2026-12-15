@@ -15,8 +15,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
-public final class ModuleMenuAction extends DumbAwareAction {
-    private static final String TITLE = "创建或补全模组";
+public class ModuleMenuAction extends DumbAwareAction {
+    public static final class Complete extends ModuleMenuAction {}
+    private final boolean complete = this instanceof Complete;
+    private final String title = complete ? "补全模组" : "创建模组";
 
     @Override
     public ActionUpdateThread getActionUpdateThread() {
@@ -40,31 +42,24 @@ public final class ModuleMenuAction extends DumbAwareAction {
         Project project = event.getProject();
         VirtualFile folder = selectedFolder(event);
         if (project == null || folder == null) return;
-        VirtualFile manifest = folder.findChild("module.json");
-        String input;
-        try {
-            boolean complete = manifest != null && !new String(manifest.contentsToByteArray(), StandardCharsets.UTF_8)
-                    .matches("(?s).*\"type\"\\s*:\\s*\"group\".*");
-            input = complete ? folder.getName() : Messages.showInputDialog(project, "模块名（输入当前目录名可原地补全）", TITLE, Messages.getQuestionIcon());
-        } catch (IOException error) {
-            Messages.showErrorDialog(project, error.getMessage(), TITLE);
-            return;
-        }
-        if (input == null || input.isBlank()) return;
+        String input = complete ? "" : Messages.showInputDialog(project, "模块名", title, Messages.getQuestionIcon());
+        if (input == null || (!complete && input.isBlank())) return;
         String name = input.trim();
         Path destination = folder.toNioPath();
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
                 Path jar = PathManager.getJarForClass(ModuleMenuAction.class);
                 Path generator = jar.getParent().resolve("../generator/ModuleCreator.dll").normalize();
-                Process process = new ProcessBuilder("dotnet", generator.toString(), destination.toString(), name)
+                Process process = new ProcessBuilder("dotnet", generator.toString(),
+                        complete ? "--complete" : destination.toString(), complete ? destination.toString() : name)
                         .redirectErrorStream(true).start();
                 String result = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
                 if (process.waitFor() != 0) throw new IOException(result);
                 if (project.isDisposed()) return;
                 LocalFileSystem fs = LocalFileSystem.getInstance();
-                VirtualFile module = fs.refreshAndFindFileByNioFile(Path.of(result).getParent().getParent().getParent());
+                VirtualFile module = fs.refreshAndFindFileByNioFile(complete ? Path.of(result) : Path.of(result).getParent().getParent().getParent());
                 if (module != null) module.refresh(false, true);
+                if (complete) return;
                 VirtualFile script = fs.refreshAndFindFileByNioFile(Path.of(result));
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (script != null && !project.isDisposed())
@@ -74,7 +69,7 @@ public final class ModuleMenuAction extends DumbAwareAction {
                 Thread.currentThread().interrupt();
             } catch (Exception error) {
                 ApplicationManager.getApplication().invokeLater(() -> {
-                    if (!project.isDisposed()) Messages.showErrorDialog(project, error.getMessage(), TITLE);
+                    if (!project.isDisposed()) Messages.showErrorDialog(project, error.getMessage(), title);
                 });
             }
         });

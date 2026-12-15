@@ -13,7 +13,13 @@
         <Parent guid="Menu" id="Group"/>
         <CommandFlag>DynamicVisibility</CommandFlag>
         <CommandFlag>DefaultInvisible</CommandFlag>
-        <Strings><ButtonText>创建或补全模组…</ButtonText></Strings>
+        <Strings><ButtonText>创建模组…</ButtonText></Strings>
+      </Button>
+      <Button guid="Menu" id="Complete" priority="0x0101" type="Button">
+        <Parent guid="Menu" id="Group"/>
+        <CommandFlag>DynamicVisibility</CommandFlag>
+        <CommandFlag>DefaultInvisible</CommandFlag>
+        <Strings><ButtonText>补全模组</ButtonText></Strings>
       </Button>
     </Buttons>
   </Commands>
@@ -22,6 +28,7 @@
     <GuidSymbol name="Menu" value="{cbc774dc-0da0-4150-bfd3-629b69363919}">
       <IDSymbol name="Group" value="0x1020"/>
       <IDSymbol name="Create" value="0x0100"/>
+      <IDSymbol name="Complete" value="0x0101"/>
     </GuidSymbol>
   </Symbols>
 </CommandTable>

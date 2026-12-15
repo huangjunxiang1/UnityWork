@@ -1,4 +1,4 @@
-﻿using Core;
+using Core;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine;
@@ -21,6 +21,7 @@ public class Scene : STree
     public DataManager Data { get; } = new();
 
     public virtual void OnEnter() { }
+    public virtual STask OnEnterAsync() => STask.Completed;
 
     public T GetParam<T>(int index)
     {

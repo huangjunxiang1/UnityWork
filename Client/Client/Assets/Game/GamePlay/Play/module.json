@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
+  "name": "",
   "type": "group",
-  "name": "Play",
   "displayName": "玩法",
-  "description": "游戏启动、入口和各个可运行的玩法模块。"
+  "description": "管理相机、场景和项目界面。"
 }

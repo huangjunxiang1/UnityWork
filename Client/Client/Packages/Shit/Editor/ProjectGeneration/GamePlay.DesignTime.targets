@@ -1,0 +1,10 @@
+<Project>
+  <!-- Unity 7 beta runs ILPostProcessing after Compile even when VS only
+       requests compiler arguments. There is no intermediate DLL in that case. -->
+  <Target Name="GamePlaySkipDesignTimeILPostProcessing" BeforeTargets="Compile"
+          Condition="'$(DesignTimeBuild)' == 'true' And '$(SkipCompilerExecution)' == 'true'">
+    <PropertyGroup>
+      <SkipILPostProcessing>true</SkipILPostProcessing>
+    </PropertyGroup>
+  </Target>
+</Project>

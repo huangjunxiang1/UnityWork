@@ -1,0 +1,94 @@
+<Project>
+  <!-- Keep the entry point's ProjectReference graph intact. Only edit the IDE solution. -->
+  <Target Name="GenerateGamePlayView" AfterTargets="GenerateUnitySolution"
+          Condition="'$(SolutionGenerationEnabled)' == 'true' And Exists('$(SolutionGenerationName)')">
+    <!-- Unity.Sdk imports this wildcard for packages as well as the game projects.
+         UnityProject.Build.targets is only imported for non-package projects. -->
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)GamePlay.DesignTime.targets"
+          DestinationFolder="$(MSBuildProjectDirectory)/Library/MSBuild/GeneratedPropsTargets"
+          SkipUnchangedFiles="true" />
+    <GamePlayView Root="$(MSBuildProjectDirectory)" Solution="$(SolutionGenerationName)" />
+  </Target>
+
+  <UsingTask TaskName="GamePlayView" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Root Required="true" />
+      <Solution Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Xml.Linq" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Linq" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var slnx = Path.Combine(Root, Solution);
+        if (Path.GetExtension(slnx) != ".slnx") return true;
+        var solution = XDocument.Load(slnx);
+        var paths = new[] { "HotFix", "Main", "Editor", "Test" }
+            .Select(n => "Assets/Game/Assemblies/Game." + n + "/Game." + n + ".gen.csproj").ToArray();
+        var projects = solution.Descendants("Project").ToArray();
+        var originals = projects.Where(p => paths.Contains(((string)p.Attribute("Path") ?? "").Replace('\\', '/'))).ToArray();
+        var existing = projects.Any(p => (string)p.Attribute("Path") == "GamePlay.csproj");
+        if ((!existing && originals.Length != paths.Length) ||
+            paths.Any(p => !File.Exists(Path.Combine(Root, p)))) return true;
+
+        var inputs = paths.Select(p => XDocument.Load(Path.Combine(Root, p)).Root).ToArray();
+        var sdk = inputs[0].Attribute("Sdk").Value;
+        var view = new XElement("Project",
+            new XElement("Import", new XAttribute("Project", "Sdk.props"), new XAttribute("Sdk", sdk)),
+            inputs[0].Elements("PropertyGroup"));
+        view.Element("PropertyGroup").Add(new XElement("EnableDefaultItems", "false"),
+            new XElement("GamePlayViewOnly", "true"));
+        // Unity resolves version expressions during restore, which skips this IDE-only project.
+        foreach (var path in paths)
+        {
+            var name = Path.GetFileNameWithoutExtension(path);
+            var props = "Library/MSBuild/obj/$" + "([MSBuild]::StableStringHash('" + name +
+                "').ToString('x8'))/Generated/UnityVersionDefines*.props";
+            view.Add(new XElement("Import", new XAttribute("Project", props)));
+        }
+        var dependencies = inputs.SelectMany(p => p.Elements("ItemGroup").Elements())
+            .Where(e => e.Name == "Reference" || e.Name == "UpmProjectReference")
+            .GroupBy(e => e.ToString()).Select(g => g.First());
+        view.Add(new XElement("ItemGroup", dependencies));
+        var items = new XElement("ItemGroup",
+            new XElement("Compile", new XAttribute("Include", "Assets/Game/**/*.cs"),
+                new XAttribute("Exclude", "Assets/Game/Assemblies/*/AssemblyInfo.cs")),
+            new XElement("None", new XAttribute("Include", "Assets/Game/**/*"),
+                new XAttribute("Exclude", "@(Compile);**/*.meta;**/.gitkeep;**/*.gen.csproj")));
+        foreach (var manifest in Directory.GetFiles(Path.Combine(Root, "Assets/Game"), "module.json", SearchOption.AllDirectories).OrderBy(p => p))
+        {
+            foreach (var child in new[] { "runtime/main", "runtime/hotfix", "editor", "test", "assets/res", "assets/raw", "assets/Resources" })
+            {
+                var folder = Path.Combine(Path.GetDirectoryName(manifest), child);
+                if (Directory.Exists(folder))
+                    items.Add(new XElement("Folder", new XAttribute("Include", folder.Substring(Root.Length + 1).Replace('\\', '/') + "/")));
+            }
+        }
+        view.Add(items);
+        view.Add(new XElement("Import", new XAttribute("Project", "Sdk.targets"), new XAttribute("Sdk", sdk)));
+        // Direct IDE builds must not write a second Game.HotFix.dll.
+        foreach (var target in new[] { "Build", "Clean", "Rebuild" })
+            view.Add(new XElement("Target", new XAttribute("Name", target)));
+        var file = Path.Combine(Root, "GamePlay.csproj");
+        var content = view.ToString() + Environment.NewLine;
+        var previous = File.Exists(file) ? File.ReadAllText(file) : null;
+        if (previous != null && !previous.Contains("<AssemblyName>Game.HotFix</AssemblyName>"))
+        {
+            Log.LogWarning("Existing GamePlay.csproj belongs to another project. Keeping Unity solution.");
+            return true;
+        }
+        if (previous != content)
+            File.WriteAllText(file, content);
+        if (originals.Length > 0)
+        {
+            if (!existing)
+                originals[0].AddBeforeSelf(new XElement("Project", new XAttribute("Path", "GamePlay.csproj"),
+                    new XElement("Build", new XAttribute("Project", "false"))));
+            originals.Remove();
+            solution.Save(slnx);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

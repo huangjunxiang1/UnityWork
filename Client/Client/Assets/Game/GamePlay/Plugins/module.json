@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
+  "name": "",
   "type": "group",
-  "name": "Plugins",
   "displayName": "插件组",
   "description": "项目使用的配置、协议与资源管理插件。"
 }

@@ -5,6 +5,9 @@
 [Bb]in/
 Assets/AssetStoreTools*
 Client/Client/*.csproj
+Client/Client/**/*.gen.csproj
+Client/Client/global.json
+Client/Client/NuGet.config
 Client/Client/*.sln
 
 # Visual Studio cache directory
@@ -46,7 +49,7 @@ Client/Client/ProjectSettings/VFXManager.asset
 Client/Client/Bundles
 Client/Client/HybridCLRData
 Client/Client/Assets/StreamingAssets
-Client/Client/Assets/Game/GamePlay/Play/GameStart/assets/Resources/AOT/
+Client/Client/Assets/Game/GamePlay/Infrastructure/GameStart/assets/Resources/AOT/
 Client/Client/Client.slnx
 Client/Client/Assets/StreamingAssets.meta
 Client/Client/.vsconfig

@@ -7,7 +7,7 @@ using UnityEngine;
 
 public static class ShaderProperties
 {
-    /// <summary>Shader: Editor/AStar (Assets/Game/Core/PathFinding/assets/res/AStarView.shader)</summary>
+    /// <summary>Shader: Editor/AStar (Assets/Game/Core/Pathfinding/assets/res/AStarView.shader)</summary>
     public static class Editor_AStar
     {
         /// <summary>Texture  (_Num)</summary>
@@ -40,7 +40,7 @@ public static class ShaderProperties
         public const string KW_UNITY_SINGLE_PASS_STEREO = "UNITY_SINGLE_PASS_STEREO";
     }
 
-    /// <summary>Shader: Shader Graphs/Hex2Lit (Assets/Game/GamePlay/Play/World/assets/res/Models/grid/Hex2Lit.shadergraph)</summary>
+    /// <summary>Shader: Shader Graphs/Hex2Lit (Assets/Game/GamePlay/Play/Scene/World/assets/res/Models/grid/Hex2Lit.shadergraph)</summary>
     public static class Shader_Graphs_Hex2Lit
     {
         /// <summary>Color  (_Color)</summary>
@@ -185,7 +185,7 @@ public static class ShaderProperties
         public const string KW_WRITE_SMOOTHNESS = "_WRITE_SMOOTHNESS";
     }
 
-    /// <summary>Shader: Shader Graphs/HexLit (Assets/Game/GamePlay/Play/World/assets/res/Models/grid/HexLit.shadergraph)</summary>
+    /// <summary>Shader: Shader Graphs/HexLit (Assets/Game/GamePlay/Play/Scene/World/assets/res/Models/grid/HexLit.shadergraph)</summary>
     public static class Shader_Graphs_HexLit
     {
         /// <summary>Color  (_Color)</summary>
@@ -318,7 +318,7 @@ public static class ShaderProperties
         public const string KW_WRITE_SMOOTHNESS = "_WRITE_SMOOTHNESS";
     }
 
-    /// <summary>Shader: Shader Graphs/TreeLit (Assets/Game/GamePlay/Play/World/assets/res/Models/tree/TreeLit.shadergraph)</summary>
+    /// <summary>Shader: Shader Graphs/TreeLit (Assets/Game/GamePlay/Play/Scene/World/assets/res/Models/tree/TreeLit.shadergraph)</summary>
     public static class Shader_Graphs_TreeLit
     {
         /// <summary>Color  (_Color)</summary>
@@ -581,7 +581,7 @@ public static class ShaderProperties
         public const string KW_UNITY_UI_CLIP_RECT = "UNITY_UI_CLIP_RECT";
     }
 
-    /// <summary>Shader: UnityWork/Kingdom/Atlas Terrain (Assets/Game/GamePlay/Play/Kingdom/assets/res/AtlasTerrain.shader)</summary>
+    /// <summary>Shader: UnityWork/Kingdom/Atlas Terrain (Assets/Game/GamePlay/Play/Scene/Kingdom/assets/res/AtlasTerrain.shader)</summary>
     public static class UnityWork_Kingdom_Atlas_Terrain
     {
         /// <summary>Texture  (_BaseMap)</summary>
@@ -602,7 +602,7 @@ public static class ShaderProperties
         public const string KW_SHADOWS_SOFT = "_SHADOWS_SOFT";
     }
 
-    /// <summary>Shader: UnityWork/Virus/Culture Field (Assets/Game/GamePlay/Play/Virus/assets/res/CultureField.shader)</summary>
+    /// <summary>Shader: UnityWork/Virus/Culture Field (Assets/Game/GamePlay/Play/Scene/Virus/assets/res/CultureField.shader)</summary>
     public static class UnityWork_Virus_Culture_Field
     {
         /// <summary>Vector  (_Focus)</summary>
@@ -621,7 +621,7 @@ public static class ShaderProperties
         public const string KW_UNITY_SINGLE_PASS_STEREO = "UNITY_SINGLE_PASS_STEREO";
     }
 
-    /// <summary>Shader: UnityWork/Virus/Specimen (Assets/Game/GamePlay/Play/Virus/assets/res/Specimen.shader)</summary>
+    /// <summary>Shader: UnityWork/Virus/Specimen (Assets/Game/GamePlay/Play/Scene/Virus/assets/res/Specimen.shader)</summary>
     public static class UnityWork_Virus_Specimen
     {
         /// <summary>Color  (_Tint)</summary>
@@ -642,7 +642,7 @@ public static class ShaderProperties
         public const string KW_UNITY_SINGLE_PASS_STEREO = "UNITY_SINGLE_PASS_STEREO";
     }
 
-    /// <summary>Shader: UnityWork/World/Survey Meadow (Assets/Game/GamePlay/Play/World/assets/res/Shaders/SurveyMeadow.shader)</summary>
+    /// <summary>Shader: UnityWork/World/Survey Meadow (Assets/Game/GamePlay/Play/Scene/World/assets/res/Shaders/SurveyMeadow.shader)</summary>
     public static class UnityWork_World_Survey_Meadow
     {
         /// <summary>Keyword  (STEREO_CUBEMAP_RENDER_ON)</summary>

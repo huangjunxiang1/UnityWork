@@ -15,8 +15,6 @@
   <string name="zvziziwik8hcu-n1_k8hc" mz="title">连接中...</string>
   <!-- ComPkg/UI/Box/test.xml -->
   <string name="zvziziwioxwqn-n1_ntjl" mz="n1">item.exported</string>
-  <!-- ComPkg/UI/UIs/FUIGame.xml -->
-  <string name="zvziziwibe98p-n3_pivy" mz="_replay">重新播放</string>
   <!-- ComPkg/UI/UIs/FUILogin.xml -->
   <string name="zvziziwiqgu22-n2_qgu2" mz="_btnLogin">登录</string>
   <string name="zvziziwiqgu22-n3_qgu2-prompt" mz="_acc">请输入账号</string>

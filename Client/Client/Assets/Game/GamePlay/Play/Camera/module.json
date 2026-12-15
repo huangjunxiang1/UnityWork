@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "displayName": "摄像机",
+  "description": "通过 Cinemachine 控制自由移动与锁定目标的摄像机。",
+  "features": [
+    "跟随目标，响应鼠标拖动、滚轮缩放和移动端触控",
+    "分别配置两种相机的缩放范围与滚轮速度，并设置自由相机的平移速度"
+  ],
+  "dependencies": [],
+  "collect": {"res":[".asset",".inputactions"]}
+}

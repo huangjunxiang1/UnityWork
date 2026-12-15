@@ -1,13 +1,14 @@
 <Project>
   <PropertyGroup>
     <TemplateModule>$(MSBuildThisFileDirectory)..\..\..\Client\Packages\Shit\Editor\ModuleTemplate</TemplateModule>
-    <TemplateContent>$(MSBuildThisFileDirectory)..\..\ModuleTemplate</TemplateContent>
+    <TemplateContent>$(MSBuildThisFileDirectory)..\ModuleTemplate</TemplateContent>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(TemplateModule)\ModuleCreator.cs" Link="ModuleCreator.cs" />
     <EmbeddedResource Include="$(TemplateContent)\module.json" LogicalName="ModuleTemplate.module.json" />
     <EmbeddedResource Include="$(TemplateContent)\runtime\main\Game.Main.asmref" LogicalName="ModuleTemplate.runtime/main/Game.Main.asmref" />
     <EmbeddedResource Include="$(TemplateContent)\runtime\hotfix\Game.HotFix.asmref" LogicalName="ModuleTemplate.runtime/hotfix/Game.HotFix.asmref" />
+    <EmbeddedResource Include="$(TemplateContent)\runtime\main\ModuleSeedMain.cs" LogicalName="ModuleTemplate.runtime/main/ModuleSeedMain.cs" />
     <EmbeddedResource Include="$(TemplateContent)\runtime\hotfix\ModuleSeedModule.cs" LogicalName="ModuleTemplate.runtime/hotfix/ModuleSeedModule.cs" />
     <EmbeddedResource Include="$(TemplateContent)\editor\Game.Editor.asmref" LogicalName="ModuleTemplate.editor/Game.Editor.asmref" />
     <EmbeddedResource Include="$(TemplateContent)\assets\res\.gitkeep" LogicalName="ModuleTemplate.assets/res/.gitkeep" />

@@ -1,58 +1,54 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 #if UGUI
 public abstract class UUI3D : UUIBase
 {
     RectTransform _ui;
     Canvas _canvas;
-    STask _task;
     UIStatus _states;
 
     public sealed override UIStatus uiStates => _states;
     public sealed override Canvas Canvas => this._canvas;
     public sealed override RectTransform ui => this._ui;
-    public sealed override STask onTask => _task;
 
-    public sealed override async STask LoadConfig(UIConfig config, STask completed)
+    public sealed override STask LoadConfig(UIConfig config, STask completed) =>
+        LoadView(config, completed, false);
+
+    public sealed override STask LoadConfigAsync(UIConfig config, STask completed) =>
+        LoadView(config, completed, true);
+
+    async STask LoadView(UIConfig config, STask completed, bool asyncLoad)
     {
-        await base.LoadConfig(config, completed);
+        await (asyncLoad ? base.LoadConfigAsync(config, completed) : base.LoadConfig(config, completed));
+        if (!BeginLoad(ref _states)) return;
 
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-        this._ui = (RectTransform)Game.Loader.LoadGameObject(this.url, ReleaseMode.Destroy).transform;
-        this._ui.SetParent(Game.UI.UGUIRoot);
-        this._ui.localScale = Vector3.one;
-        this._ui.rotation = Quaternion.identity;
-        this._ui.anchoredPosition = default;
-        this._canvas = this._ui.GetComponentInChildren<Canvas>();
-
-        this.Binding();
-        this._states = UIStatus.OnTask;
-        await (_task = this.OnTask());
-        if (this.Disposed) return;
-        this._states = UIStatus.Success;
-        this.OnEnter();
-    }
-    public sealed override async STask LoadConfigAsync(UIConfig config, STask completed)
-    {
-        await base.LoadConfigAsync(config, completed);
-
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-        GameObject ui = await Game.Loader.LoadGameObjectAsync(this.url, ReleaseMode.Destroy);
-        this._ui = (RectTransform)ui.transform;
-        this._ui.SetParent(Game.UI.UGUIRoot);
-        this._ui.localScale = Vector3.one;
-        this._ui.rotation = Quaternion.identity;
-        this._ui.anchoredPosition = default;
-        this._canvas = this._ui.GetComponentInChildren<Canvas>();
-
-        this.Binding();
-        this._states = UIStatus.OnTask;
-        await (_task = this.OnTask());
-        if (this.Disposed) return;
-        this._states = UIStatus.Success;
-        this.OnEnter();
+        var owner = Game.Loader;
+        var instance = asyncLoad
+            ? await owner.LoadGameObjectAsync(url, ReleaseMode.Destroy)
+            : owner.LoadGameObject(url, ReleaseMode.Destroy);
+        if (Disposed)
+        {
+            SLoader.ReleaseOrDestroy(instance);
+            return;
+        }
+        _ui = instance.transform as RectTransform;
+        if (!_ui)
+        {
+            SLoader.ReleaseOrDestroy(instance);
+            throw new System.InvalidOperationException($"Expected a RectTransform at {url}.");
+        }
+        _ui.SetParent(Game.UI.UGUIRoot);
+        _ui.localScale = Vector3.one;
+        _ui.rotation = Quaternion.identity;
+        _ui.anchoredPosition = default;
+        _canvas = _ui.GetComponentInChildren<Canvas>();
+        Binding();
+        if (Disposed) return;
+        _states = UIStatus.OnTask;
+        await onTask;
+        if (Disposed) return;
+        _states = UIStatus.Success;
+        OnEnter();
     }
 }
 #endif

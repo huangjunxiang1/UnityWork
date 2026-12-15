@@ -1,7 +1,0 @@
-{
-  "schemaVersion": 2,
-  "type": "group",
-  "name": "Dependencies",
-  "displayName": "依赖模块",
-  "description": "项目共用的相机与构建工具。"
-}

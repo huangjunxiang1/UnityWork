@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "displayName": "构建工具",
+  "description": "同步核心目录，一键生成项目代码和配置，通过 RPC 查询版本、更新源码、构建并上传资源包。",
+  "dependencies": [
+    "RPC",
+    "YooAsset",
+    "Luban",
+    "EditorTools",
+    "Protobuf",
+    "FGUI",
+    "UGUI"
+  ]
+}

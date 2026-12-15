@@ -1,13 +1,10 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Reflection;
-using System.Text;
+using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Core;
 using Event;
 
-public abstract class UIBase : STree
+public abstract class UIBase : UIContainer
 {
     internal object[] _paramObjects;
 
@@ -27,130 +24,206 @@ public abstract class UIBase : STree
     /// <summary>
     /// 自定义界面是否已经可以打开
     /// </summary>
-    public virtual STask onTask { get; }
+    public virtual STask onTask { get; private set; }
+
+    protected bool BeginLoad(ref UIStatus state)
+    {
+        OnAwake();
+        if (Disposed) return false;
+        state = UIStatus.Loading;
+        // Start work before allocating a view, even if the resource is already cached.
+        var task = OnTask() ?? STask.Completed;
+        if (Disposed) return false;
+        // Only cancel this view's wait. Another view may share the same data request.
+        onTask = task.IsCompleted ? task : STask.Any(task);
+        if (onTask.IsCompleted) onTask.GetResult();
+        return true;
+    }
     /// <summary>
     /// 加载中异步
     /// </summary>
     [SkipSetChangeFlag]
     public STask onCompleted { get; private set; }
 
+    internal void Prepare(UIConfig config, object[] data, STask ready)
+    {
+        uiConfig = config;
+        _paramObjects = data;
+        onCompleted = ready;
+    }
+
     public virtual STask LoadConfig(UIConfig config, STask completed)
     {
-        this.uiConfig = config;
-        onCompleted = completed;
+        Prepare(config, _paramObjects, completed);
         return STask.Completed;
     }
     public virtual STask LoadConfigAsync(UIConfig config, STask completed)
     {
-        this.uiConfig = config;
-        onCompleted = completed;
+        Prepare(config, _paramObjects, completed);
         return STask.Completed;
     }
-    public T Open<T>(params object[] data) where T : UIBase, new()
+    sealed class VisibilityChange
     {
-        T ui = this.GetChild<T>();
-        if (ui != null)
+        public readonly bool showing;
+        public readonly STask task = new();
+        public Action stop;
+        public float duration;
+        public CancellationTokenSource timeout;
+        public VisibilityChange(bool showing) => this.showing = showing;
+
+        public void EndAnimation(bool interrupt)
         {
-            if (ui.onCompleted != null && ui.onCompleted.IsCompleted)
-                ui.Show();
-            this.GetChildren().Remove(ui);
-            this.GetChildren().Add(ui);
-            return ui;
+            if (stop == null) return;
+            var cancelPlayback = stop;
+            stop = null;
+            timeout?.Cancel();
+            timeout?.Dispose();
+            timeout = null;
+            try { if (interrupt) cancelPlayback(); }
+            catch (Exception error) { Loger.Error(error.ToString()); }
+            finally { SSetting.ViewSetting.EnableUIInput(true); }
+        }
+    }
+
+    VisibilityChange current;
+    bool releasingView;
+
+    protected virtual Action StartAnimation(bool showing, Action done) => null;
+
+    protected void SetAnimationDuration(float seconds)
+    {
+        if (current != null && seconds > 0 && !float.IsInfinity(seconds))
+            current.duration = seconds;
+    }
+
+    // Use real time: the game's timer or the animation itself may have stopped.
+    async STask WatchAnimation(VisibilityChange change)
+    {
+        const int graceMs = 1000;
+        int delay = (int)Math.Min(int.MaxValue, change.duration * 1000d + graceMs);
+        var token = change.timeout.Token;
+        try { await Task.Delay(delay, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        if (current == change) FinishAnimation(change, true);
+    }
+
+    void FinishAnimation(VisibilityChange change, bool timedOut)
+    {
+        if (current != change) return;
+        current = null;
+        try
+        {
+            change.EndAnimation(timedOut);
+            if (!change.showing && current == null) isShow = false;
+            change.task.TrySetResult();
+        }
+        catch (Exception error) { change.task.SetException(error); }
+    }
+
+    STask ChangeVisibility(bool showing, bool playAnimation)
+    {
+        if (showing && (releasingView || Disposed))
+        {
+            var canceled = new STask();
+            canceled.TryCancel();
+            return canceled;
+        }
+        var previous = current;
+        if (previous?.showing == showing) return previous.task;
+
+        // Install the new request first: cancellation can synchronously reopen the view.
+        var change = current = new VisibilityChange(showing);
+        if (previous != null)
+        {
+            previous.EndAnimation(true);
+            previous.task.TryCancel();
         }
 
-        UIConfig cfg = typeof(T).GetCustomAttribute<UIConfig>() ?? UIConfig.Default;
+        void Finish() => FinishAnimation(change, false);
 
-        ui = new();
-        this.AddChild(ui);
-        ui._paramObjects = data;
-        ui.LoadConfig(cfg, new STask<T>()).AddEvent(() =>
+        try
         {
-            ui.Show();
-            ui.onCompleted.TrySetResult(ui);
-        });
-
-        return ui;
-    }
-    public async STask<T> OpenAsync<T>(params object[] data) where T : UIBase, new()
-    {
-        T ui = this.GetChild<T>();
-        if (ui != null)
-        {
-            if (ui.onCompleted != null)
+            if (current != change) return change.task;
+            if (showing)
             {
-                await ui.onCompleted;
-                ui.Show();
+                isShow = true;
+                if (current == change) OnShow();
             }
-            this.GetChildren().Remove(ui);
-            this.GetChildren().Add(ui);
-            return ui;
-        }
-
-        using (await STaskLocker.Lock(this))
-        {
-            UIConfig cfg = typeof(T).GetCustomAttribute<UIConfig>() ?? UIConfig.Default;
-
-            SSetting.ViewSetting.EnableUIInput(false);
-            ui = new();
-            //在执行异步的过程中有可能会关闭这个UI
-            ui.onDispose.Add(() =>
+            else OnHide();
+            if (current == change)
             {
-                if (ui.uiStates < UIStatus.Success)
-                    SSetting.ViewSetting.EnableUIInput(true);
-            });
-            this.AddChild(ui);
-            ui._paramObjects = data;
-            await ui.LoadConfigAsync(cfg, new STask<T>());
-            if (ui.Disposed)
-                return ui;
+                if (showing) ShowChildren(playAnimation);
+                else HideChildren(playAnimation);
+            }
+            if (current != change) return change.task;
 
-            ui.Show();
-            SSetting.ViewSetting.EnableUIInput(true);
-
-            ui.onCompleted.TrySetResult(ui);
-            return ui;
+            var stop = playAnimation ? StartAnimation(showing, Finish) : null;
+            // FairyGUI can complete a transition inside Play().
+            if (current == change)
+            {
+                if (stop == null) Finish();
+                else
+                {
+                    change.stop = stop;
+                    change.timeout = new CancellationTokenSource();
+                    SSetting.ViewSetting.EnableUIInput(false);
+                    if (current == change) WatchAnimation(change).Forget();
+                }
+            }
         }
+        catch (Exception error)
+        {
+            if (current == change) current = null;
+            change.EndAnimation(true);
+            change.task.SetException(error);
+        }
+        return change.task;
     }
+
+    protected void HideForDispose(Action release)
+    {
+        if (releasingView) return;
+        releasingView = true;
+        var task = HideAsync();
+        ((System.Runtime.CompilerServices.INotifyCompletion)task).OnCompleted(release);
+        task.Forget();
+    }
+
     public virtual void Hide(bool playAnimation = true, Action callBack = null)
     {
-        var uis = this.GetChildren();
-        for (int i = uis.Count - 1; i >= 0; i--)
-        {
-            if (uis[i] is UIBase ui)
-                ui.Hide(playAnimation);
-        }
+        var task = HideAsync(playAnimation);
+        task.AddEvent(callBack);
+        task.Forget();
     }
-    public virtual STask HideAsync(bool playAnimation = true)
-    {
-        var uis = this.GetChildren();
-        for (int i = uis.Count - 1; i >= 0; i--)
-        {
-            if (uis[i] is UIBase ui)
-                ui.HideAsync(playAnimation);
-        }
-        return STask.Completed;
-    }
+
     public virtual void Show(bool playAnimation = true, Action callBack = null)
     {
-        var uis = this.GetChildren();
-        for (int i = uis.Count - 1; i >= 0; i--)
-        {
-            if (uis[i] is UIBase ui)
-                ui.Show(playAnimation);
-        }
-        this.OnView();
+        var task = ShowAsync(playAnimation);
+        task.AddEvent(callBack);
+        task.Forget();
     }
-    public virtual STask ShowAsync(bool playAnimation = true)
+
+    public virtual STask HideAsync(bool playAnimation = true) =>
+        ChangeVisibility(false, playAnimation);
+
+    public virtual STask ShowAsync(bool playAnimation = true) =>
+        ChangeVisibility(true, playAnimation);
+
+    void HideChildren(bool playAnimation)
     {
-        var uis = this.GetChildren();
-        for (int i = uis.Count - 1; i >= 0; i--)
-        {
-            if (uis[i] is UIBase ui)
-                ui.ShowAsync(playAnimation);
-        }
-        this.OnView();
-        return STask.Completed;
+        var children = GetChildren();
+        for (int i = children.Count - 1; i >= 0; i--)
+            if (children[i] is UIBase child) child.Hide(playAnimation);
     }
+
+    void ShowChildren(bool playAnimation)
+    {
+        var children = GetChildren();
+        for (int i = children.Count - 1; i >= 0; i--)
+            if (children[i] is UIBase child) child.Show(playAnimation);
+        OnView();
+    }
+
     public override void Dispose()
     {
         if (this.uiStates == UIStatus.Success)
@@ -162,9 +235,9 @@ public abstract class UIBase : STree
             {
                 for (int i = lst.Count - 2; i >= 0; i--)
                 {
-                    if (lst[i] is UIBase ui && !ui.Disposed)
+                    if (lst[i] is UIBase ui && !ui.Disposed && ui.onCompleted?.IsSucceeded == true)
                     {
-                        if (!ui.isShow)
+                        if (!ui.isShow || ui.current?.showing == false)
                             ui.Show();
                         break;
                     }
@@ -172,19 +245,16 @@ public abstract class UIBase : STree
             }
         }
 
-        base.Dispose();
+        try { base.Dispose(); }
+        finally
+        {
+            onCompleted?.TryCancel();
+            onTask?.TryCancel();
+        }
 
         //先执行退出逻辑
         if (this.uiStates >= UIStatus.Success)
             this.OnExit();
-    }
-    public void CloseUI(Func<UIBase, bool> test = null)
-    {
-        foreach (var ui in this.ToChildren().FindAll(t => t is UIBase u && (test == null || test(u))))
-        {
-            if (ui.Disposed) continue;
-            ui.Dispose();
-        }
     }
     public T GetParam<T>(int index)
     {
@@ -194,7 +264,8 @@ public abstract class UIBase : STree
     }
 
     protected virtual void OnAwake() { }//open 的时候立刻调用
-    protected virtual STask OnTask()//自定义何时界面可以打开
+    /// <summary>在加载资源前启动，和资源加载并行。此时控件尚未绑定，在 OnEnter 中使用控件。</summary>
+    protected virtual STask OnTask()
     {
         return STask.Completed;
     }

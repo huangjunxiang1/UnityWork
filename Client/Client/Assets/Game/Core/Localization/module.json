@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "displayName": "本地化",
+  "description": "导出并加载语言包，切换游戏文本并通过语言变更事件提供界面译文。",
+  "dependencies": [],
+  "collect": {"raw":[".bytes"]}
+}

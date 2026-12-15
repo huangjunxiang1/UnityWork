@@ -1,26 +1,21 @@
-﻿using FairyGUI;
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 public static partial class SSetting
 {
     public static partial class ViewSetting
     {
         public static Func<bool> isTouchUI;
+        public static Func<UnityEngine.Vector2, bool> isTouchUIAt;
 
         /// <summary>
         /// Loading...显示
         /// </summary>
-        public static string LoadingUrl;
+        public static Action<bool> LoadingChanged;
         public static int LoadingViewDelayBeginTimeMs = 1000;
         public static int LoadingViewTimeOutTimeMs = 10000;
         static HashSet<object> loadingCaller = new();
-#if FairyGUI
-        static FairyGUI.GComponent LoadingUI;
-#endif
+
 
         static UnityEngine.EventSystems.EventSystem eventSysCurrent;
         static int EnableCounter;
@@ -28,6 +23,9 @@ public static partial class SSetting
         {
             if (!enable) EnableCounter++;
             else EnableCounter--;
+#if TGUI
+            Game.UI?.SetTGUIInput(EnableCounter <= 0);
+#endif
 
 #if UGUI
             if (!eventSysCurrent)
@@ -40,6 +38,8 @@ public static partial class SSetting
 #endif
         }
 
+        internal static bool InputEnabled => EnableCounter <= 0;
+
         public static void LoadingView(object caller, bool view)
         {
             if (caller == null)
@@ -49,36 +49,10 @@ public static partial class SSetting
             }
             if (view)
             {
-                if (loadingCaller.Contains(caller))
-                    return;
-                loadingCaller.Add(caller);
-                if (loadingCaller.Count == 1)
-                {
-                    if (!string.IsNullOrEmpty(LoadingUrl))
-                    {
-#if FairyGUI
-                        LoadingUI = FairyGUI.UIPackage.CreateObjectFromURL(LoadingUrl).asCom;
-                        LoadingUI.sortingOrder = int.MaxValue - 2;
-                        FairyGUI.GRoot.inst.AddChild(LoadingUI);
-                        LoadingUI.MakeFullScreen();
-                        LoadingUI.AddRelation(FairyGUI.GRoot.inst, FairyGUI.RelationType.Size);
-#endif
-                    }
-                }
+                if (loadingCaller.Add(caller) && loadingCaller.Count == 1) LoadingChanged?.Invoke(true);
             }
-            else
-            {
-                if (!loadingCaller.Contains(caller))
-                    return;
-                loadingCaller.Remove(caller);
-                if (loadingCaller.Count == 0)
-                {
-#if FairyGUI
-                    LoadingUI?.Dispose();
-                    LoadingUI = null;
-#endif
-                }
-            }
+            else if (loadingCaller.Remove(caller) && loadingCaller.Count == 0)
+                LoadingChanged?.Invoke(false);
         }
     }
 }

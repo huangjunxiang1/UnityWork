@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -10,7 +10,6 @@ using FairyGUI;
 
 public abstract class FUI3D : FUIBase
 {
-    STask _task;
     UIStatus _states;
 
     public sealed override UIStatus uiStates => _states;
@@ -30,55 +29,51 @@ public abstract class FUI3D : FUIBase
                 this.goRoot.SetActive(value);
         }
     }
-    public sealed override STask onTask => _task;
     public GameObject goRoot { get; private set; }
     public UIPanel Panel { get; private set; }
 
-    public sealed override async STask LoadConfig(UIConfig config, STask completed)
+    public sealed override STask LoadConfig(UIConfig config, STask completed) =>
+        LoadView(config, completed, false);
+
+    public sealed override STask LoadConfigAsync(UIConfig config, STask completed) =>
+        LoadView(config, completed, true);
+
+    async STask LoadView(UIConfig config, STask completed, bool asyncLoad)
     {
-        await base.LoadConfig(config, completed);
+        await (asyncLoad ? base.LoadConfigAsync(config, completed) : base.LoadConfig(config, completed));
+        if (!BeginLoad(ref _states)) return;
 
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-        this.goRoot = Game.Scene.Loader.LoadGameObject(this.url, ReleaseMode.Destroy);
-        this.goRoot.transform.SetParent(Game.World.transform);
-        this.Panel = this.goRoot.GetComponentInChildren<UIPanel>();
-
-        this.Binding();
-        this._states = UIStatus.OnTask;
-        await (_task = this.OnTask());
-        if (this.Disposed) return;
-        this._states = UIStatus.Success;
-        this.goRoot.SetActive(this.isShow);
-        this.OnEnter();
+        var owner = Game.Scene.Loader;
+        var instance = asyncLoad
+            ? await owner.LoadGameObjectAsync(url, ReleaseMode.Destroy)
+            : owner.LoadGameObject(url, ReleaseMode.Destroy);
+        if (Disposed || Game.Scene?.Loader != owner)
+        {
+            SLoader.ReleaseOrDestroy(instance);
+            throw new OperationCanceledException();
+        }
+        goRoot = instance;
+        goRoot.transform.SetParent(Game.World.transform);
+        Panel = goRoot.GetComponentInChildren<UIPanel>();
+        Binding();
+        if (Disposed) return;
+        _states = UIStatus.OnTask;
+        await onTask;
+        if (Disposed) return;
+        if (Game.Scene?.Loader != owner) throw new OperationCanceledException();
+        _states = UIStatus.Success;
+        goRoot.SetActive(isShow);
+        OnEnter();
     }
-    public sealed override async STask LoadConfigAsync(UIConfig config, STask completed)
-    {
-        await base.LoadConfigAsync(config, completed);
 
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-        this.goRoot = await Game.Scene.Loader.LoadGameObjectAsync(this.url, ReleaseMode.Destroy);
-        if (this.Disposed) return;
-        this.goRoot.transform.SetParent(Game.World.transform);
-        this.Panel = this.goRoot.GetComponentInChildren<UIPanel>();
-
-        this.Binding();
-        this._states = UIStatus.OnTask;
-        await (_task = this.OnTask());
-        if (this.Disposed) return;
-        this._states = UIStatus.Success;
-        this.goRoot.SetActive(this.isShow);
-        this.OnEnter();
-    }
     public override void Dispose()
     {
         if (this.goRoot)
         {
             if (this.uiStates == UIStatus.Success)
-                this.Hide(true, () => Game.Scene.Loader.Release(this.goRoot));
+                HideForDispose(() => SLoader.ReleaseOrDestroy(this.goRoot));
             else
-                Game.Scene.Loader.Release(this.goRoot);
+                SLoader.ReleaseOrDestroy(this.goRoot);
         }
         base.Dispose();
     }

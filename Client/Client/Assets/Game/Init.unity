@@ -168,7 +168,6 @@ MonoBehaviour:
   Debug: 1
   Runtime: 0
   playMode: 1
-  loadingPackagePath: Loader/Loader
   resUrl: 
   fallBackResUrl: 
 --- !u!1 &212763084

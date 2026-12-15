@@ -16,8 +16,6 @@
   <string name="zvziziwik8hcu-n1_k8hc">连接中...sss</string>
   <!-- 原文：item.exported -->
   <string name="zvziziwioxwqn-n1_ntjl">item.exportedsss</string>
-  <!-- 原文：重新播放 -->
-  <string name="zvziziwibe98p-n3_pivy">重新播放sss</string>
   <!-- 原文：登录 -->
   <string name="zvziziwiqgu22-n2_qgu2">登录sss</string>
   <!-- 原文：请输入账号 -->

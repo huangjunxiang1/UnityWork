@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "name": "maths",
+  "name": "",
   "displayName": "通用数值",
   "description": "为玩法代码和着色器提供通用数学运算、噪声函数与六边形网格坐标换算。",
   "features": [

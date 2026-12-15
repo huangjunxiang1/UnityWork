@@ -6,6 +6,9 @@ using YooAsset.Editor;
 
 internal sealed class YooAssetModuleResources : ModuleResourceProvider
 {
+    protected override Dictionary<string, string> GenerateReferences() => YooAssetLocationGenerator.GenerateResReferences();
+    public override void ValidateCollection() => YooAssetCollectorValidation.Check();
+
     public override IEnumerable<ModuleAsset> DiscoverAssets()
     {
         foreach (var package in BundleCollectorSettingData.Setting.Packages)

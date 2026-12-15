@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "displayName": "UGUI 项目界面",
+  "description": "维护 UGUI 预制体、图集和控件生成器。",
+  "dependencies": [
+    "EditorTools"
+  ],
+  "collect": {"res":[".prefab",".spriteatlasv2"]}
+}

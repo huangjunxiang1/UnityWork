@@ -28,8 +28,6 @@ public static class AssetAddresses
             public const string FGUI_AtlasCoast = "Module_FGUI_AtlasCoast";
             /// <summary>Module_FGUI_ESCInput</summary>
             public const string FGUI_ESCInput = "Module_FGUI_ESCInput";
-            /// <summary>Module_FGUI_FUI3DHeader</summary>
-            public const string FGUI_FUI3DHeader = "Module_FGUI_FUI3DHeader";
             /// <summary>Module_FGUI_Items_fui</summary>
             public const string FGUI_Items_fui = "Module_FGUI_Items_fui";
             /// <summary>Module_FGUI_ResPkg_atlas0</summary>
@@ -42,22 +40,14 @@ public static class AssetAddresses
             public const string Kingdom_AtlasTerrain = "Module_Kingdom_AtlasTerrain";
             /// <summary>Module_Kingdom_KingdomUnits</summary>
             public const string Kingdom_KingdomUnits = "Module_Kingdom_KingdomUnits";
-            /// <summary>Module_PathFinding_AStarView_Mat</summary>
-            public const string PathFinding_AStarView_Mat = "Module_PathFinding_AStarView_Mat";
+            /// <summary>Module_Pathfinding_AStarView_Mat</summary>
+            public const string Pathfinding_AStarView_Mat = "Module_Pathfinding_AStarView_Mat";
             /// <summary>Module_UGUI_Items</summary>
             public const string UGUI_Items = "Module_UGUI_Items";
-            /// <summary>Module_UGUI_TestButton3</summary>
-            public const string UGUI_TestButton3 = "Module_UGUI_TestButton3";
             /// <summary>Module_UGUI_UIAtlas</summary>
             public const string UGUI_UIAtlas = "Module_UGUI_UIAtlas";
-            /// <summary>Module_UGUI_UUILoading</summary>
-            public const string UGUI_UUILoading = "Module_UGUI_UUILoading";
             /// <summary>Module_UGUI_UUILogin</summary>
             public const string UGUI_UUILogin = "Module_UGUI_UUILogin";
-            /// <summary>Module_UGUI__TestButton</summary>
-            public const string UGUI_TestButton = "Module_UGUI__TestButton";
-            /// <summary>Module_UGUI__TestButton2</summary>
-            public const string UGUI_TestButton2 = "Module_UGUI__TestButton2";
             /// <summary>Module_Virus_CultureField</summary>
             public const string Virus_CultureField = "Module_Virus_CultureField";
             /// <summary>Module_Virus_Specimen</summary>
@@ -107,10 +97,10 @@ public static class AssetAddresses
             public const string FGUI_ComPkg_fui = "Module_FGUI_ComPkg_fui";
             /// <summary>Module_GameStart_code</summary>
             public const string GameStart_code = "Module_GameStart_code";
-            /// <summary>Module_Language_Chinese</summary>
-            public const string Language_Chinese = "Module_Language_Chinese";
-            /// <summary>Module_Language_English</summary>
-            public const string Language_English = "Module_Language_English";
+            /// <summary>Module_Localization_Chinese</summary>
+            public const string Localization_Chinese = "Module_Localization_Chinese";
+            /// <summary>Module_Localization_English</summary>
+            public const string Localization_English = "Module_Localization_English";
             /// <summary>Module_Luban_Bytes_tbbycode</summary>
             public const string Luban_Bytes_tbbycode = "Module_Luban_Bytes_tbbycode";
             /// <summary>Module_Luban_Bytes_tbempty</summary>

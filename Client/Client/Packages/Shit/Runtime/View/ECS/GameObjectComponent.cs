@@ -1,4 +1,4 @@
-﻿using Core;
+using Core;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -101,7 +101,7 @@ public class GameObjectComponent : SComponent
                         res.transform.SetPositionAndRotation(this.gameObject.transform.position, this.gameObject.transform.rotation);
                     }
                     if (release)
-                        Game.Scene.Loader.Release(this.gameObject);
+                        SLoader.ReleaseOrDestroy(this.gameObject);
                     else
                         this.gameObject.transform.parent = Game.World.transform;
                 }
@@ -130,7 +130,7 @@ public class GameObjectComponent : SComponent
                 if (this.gameObject)
                 {
                     if (release)
-                        Game.Scene.Loader.Release(this.gameObject);
+                        SLoader.ReleaseOrDestroy(this.gameObject);
                     else
                         this.gameObject.transform.parent = Game.World.transform;
                 }
@@ -214,10 +214,18 @@ public class GameObjectComponent : SComponent
             return;
         _url = url;
         int ver = ++_resVersion;
-        GameObject res = await Game.Scene.Loader.LoadGameObjectAsync(_url, releaseMode);
-        if (ver != _resVersion)
+        var loader = Game.Scene.Loader;
+        GameObject res;
+        try { res = await loader.LoadGameObjectAsync(_url, releaseMode); }
+        catch (ObjectDisposedException) when (loader.isDisposed) { return; }
+        catch
         {
-            Game.Scene.Loader.Release(res);
+            if (ver == _resVersion) _url = null;
+            throw;
+        }
+        if (ver != _resVersion || Disposed || Game.Scene?.Loader != loader)
+        {
+            loader.Release(res);
             return;
         }
         _isSelfSet = true;
@@ -241,13 +249,13 @@ public class GameObjectComponent : SComponent
                     break;
                 case SGameObjectType.Resource:
                     if (t.gameObject)
-                        Game.Scene.Loader.Release(t.gameObject);
+                        SLoader.ReleaseOrDestroy(t.gameObject);
                     break;
                 case SGameObjectType.LogicRoot:
                     if (t.gameObject)
                     {
                         t.gameRoot.transform.localScale = Vector3.one;
-                        Game.Scene.Loader.Release(t.gameObject);
+                        SLoader.ReleaseOrDestroy(t.gameObject);
                     }
                     GameObject.Destroy(t.gameRoot);
                     break;

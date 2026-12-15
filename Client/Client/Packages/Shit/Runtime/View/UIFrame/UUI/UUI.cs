@@ -1,5 +1,4 @@
-﻿using System;
-using System.Threading.Tasks;
+using System;
 using UnityEngine;
 
 #if UGUI
@@ -7,68 +6,47 @@ public abstract class UUI : UUIBase
 {
     RectTransform _ui;
     Canvas _canvas;
-    STask _task;
     UIStatus _states;
-    bool _loadingView = false;
 
     public sealed override UIStatus uiStates => _states;
     public sealed override Canvas Canvas => this._canvas;
     public sealed override RectTransform ui => this._ui;
-    public sealed override STask onTask => _task;
 
-    public sealed override async STask LoadConfig(UIConfig config, STask completed)
+    public sealed override STask LoadConfig(UIConfig config, STask completed) =>
+        LoadView(config, completed, false);
+
+    public sealed override STask LoadConfigAsync(UIConfig config, STask completed) =>
+        LoadView(config, completed, true);
+
+    async STask LoadView(UIConfig config, STask completed, bool asyncLoad)
     {
-        await base.LoadConfig(config, completed);
+        await (asyncLoad ? base.LoadConfigAsync(config, completed) : base.LoadConfig(config, completed));
+        if (!BeginLoad(ref _states)) return;
 
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-        this._ui = (RectTransform)Game.Loader.LoadGameObject(this.url, ReleaseMode.Destroy).transform;
-        this._ui.gameObject.SetActive(false);
-        this._canvas = this._ui.GetComponent<Canvas>();
-        this.Binding();
-        this.setConfig();
-        this._states = UIStatus.OnTask;
-
-        this._task = this.OnTask() ?? STask.Completed;
-        if (!this._task.IsCompleted)
+        var owner = Game.Loader;
+        var instance = asyncLoad
+            ? await owner.LoadGameObjectAsync(url, ReleaseMode.Destroy)
+            : owner.LoadGameObject(url, ReleaseMode.Destroy);
+        if (Disposed)
         {
-            _delay1Handle();
-            _delay2Handle();
+            SLoader.ReleaseOrDestroy(instance);
+            return;
         }
-        await this._task;
-
-        if (this.Disposed) return;
-        _success();
-    }
-    public sealed override async STask LoadConfigAsync(UIConfig config, STask completed)
-    {
-        await base.LoadConfigAsync(config, completed);
-
-        this.OnAwake();
-        this._states = UIStatus.Loading;
-
-        var load = Game.Loader.LoadGameObjectAsync(this.url, ReleaseMode.Destroy);
-        load.AddEvent(() =>
+        _ui = instance.transform as RectTransform;
+        if (!_ui)
         {
-            this._ui = (RectTransform)load.GetResult().transform;
-            this._ui.gameObject.SetActive(false);
-            this._canvas = this._ui.GetComponent<Canvas>();
-            this.Binding();
-            this.setConfig();
-            this._states = UIStatus.OnTask;
-        });
-
-        this._task = this.OnTask() ?? STask.Completed;
-        if (!this._task.IsCompleted)
-        {
-            _delay1Handle();
-            _delay2Handle();
+            SLoader.ReleaseOrDestroy(instance);
+            throw new System.InvalidOperationException($"Expected a RectTransform at {url}.");
         }
-
-        await load;
-        await this._task;
-
-        if (this.Disposed) return;
+        instance.SetActive(false);
+        _canvas = instance.GetComponent<Canvas>();
+        Binding();
+        if (Disposed) return;
+        setConfig();
+        if (Disposed) return;
+        _states = UIStatus.OnTask;
+        await onTask;
+        if (Disposed) return;
         _success();
     }
 
@@ -89,22 +67,6 @@ public abstract class UUI : UUIBase
         this._states = UIStatus.Success;
         this._ui.gameObject.SetActive(this.isShow);
         this.OnEnter();
-        if (_loadingView)
-            SSetting.ViewSetting.LoadingView(this, false);
-    }
-    async void _delay1Handle()
-    {
-        await Task.Delay(SSetting.ViewSetting.LoadingViewDelayBeginTimeMs);
-        if (this.Disposed || this._states == UIStatus.Success) return;
-        _loadingView = true;
-        SSetting.ViewSetting.LoadingView(this, true);
-    }
-    async void _delay2Handle()
-    {
-        await Task.Delay(SSetting.ViewSetting.LoadingViewTimeOutTimeMs);
-        if (this.Disposed || this._states == UIStatus.Success) return;
-        SSetting.ViewSetting.LoadingView(this, false);
-        this.Dispose();
     }
 }
 #endif

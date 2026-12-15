@@ -6,7 +6,7 @@ public static class LubanTables
     [Event(-99)]
     static void OnGamePreview(EC_GamePreview e)
     {
-        Load((format, name) => AssetPackages.LoadRaw($"Module_Luban_{format}_{name}"));
+        Load((format, name) => Game.Loader.LoadRaw($"Module_Luban_{format}_{name}"));
     }
 
     public static void Load(Func<string, string, byte[]> readTable)

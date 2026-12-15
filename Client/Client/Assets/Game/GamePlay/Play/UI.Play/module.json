@@ -1,7 +1,0 @@
-{
-  "schemaVersion": 2,
-  "type": "group",
-  "name": "UI.Play",
-  "displayName": "UI.Play",
-  "description": "组织项目界面及其资源，按界面系统分组。"
-}

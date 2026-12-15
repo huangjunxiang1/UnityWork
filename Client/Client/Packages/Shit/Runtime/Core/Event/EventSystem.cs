@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -254,17 +254,17 @@ namespace Core
             if (actorId != 0)
             {
                 if (_evtMap.TryGetValue(new EventKey(typeof(T), actorId, 0, type), out var queue))
-                    queue.Run(data);
+                    queue.Run(data).Forget();
             }
             else if (gid != 0)
             {
                 if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, gid, type), out var queue))
-                    queue.Run(data);
+                    queue.Run(data).Forget();
             }
             else
             {
                 if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, 0, type), out var queue))
-                    queue.Run(data);
+                    queue.Run(data).Forget();
             }
         }
         public STask RunEventAsync<T>(T data, long actorId = 0, long gid = 0, int type = 0)
@@ -303,17 +303,17 @@ namespace Core
             if (actorId != 0)
             {
                 if (_evtMap.TryGetValue(new EventKey(data.GetType(), actorId, 0, type), out var queue))
-                    queue.Run(data);
+                    queue.Run(data).Forget();
             }
             else if (gid != 0)
             {
                 if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, gid, type), out var queue))
-                    queue.Run(data);
+                    queue.Run(data).Forget();
             }
             else
             {
                 if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, 0, type), out var queue))
-                    queue.Run(data);
+                    queue.Run(data).Forget();
             }
         }
         public STask RunEventAsync(object data, long actorId = 0, long gid = 0, int type = 0)
@@ -503,78 +503,74 @@ namespace Core
                 return false;
             }
             public void RemoveAll() => evts.RemoveAll(t => t.disposed || (t.target != null && t.target.Disposed));
-            public async void Run<T>(T data)
+            public STask Run<T>(T data) => Dispatch(data, false);
+            public STask RunAsync<T>(T data) => Dispatch(data, true);
+
+            async STask Dispatch<T>(T data, bool waitAll)
             {
-                ++counter;
-                int cnt = evts.Count;
-                EventHandler eh = new();
-                for (int i = 0; i < cnt && !eh.isBreak; ++i)
+                List<STask> tasks = null;
+                try
                 {
-                    EvtData e = evts[i];
-                    STask task = invoke(e, data, eh);
-                    if (task != null && e.Attribute.Queue) await task;
-                }
-                --counter;
-            }
-            public async STask RunAsync<T>(T data)
-            {
-                ++counter;
-                List<STask> ts = ObjectPool.Get<List<STask>>();
-                int cnt = evts.Count;
-                EventHandler eh = new();
-                for (int i = 0; i < cnt && !eh.isBreak; ++i)
-                {
-                    EvtData e = evts[i];
-                    STask task = invoke(e, data, eh);
-                    if (task != null)
+                    ++counter;
+                    try
                     {
-                        if (e.Attribute.Queue) await task;
-                        else ts.Add(task);
+                        int cnt = evts.Count;
+                        EventHandler eh = new();
+                        for (int i = 0; i < cnt && !eh.isBreak; ++i)
+                        {
+                            EvtData e = evts[i];
+                            var task = invoke(e, data, eh);
+                            if (task == null) continue;
+                            if (e.Attribute.Queue) await task;
+                            else if (waitAll) (tasks ??= ObjectPool.Get<List<STask>>()).Add(task);
+                            else task.Forget();
+                        }
+                    }
+                    finally { --counter; }
+                    if (tasks != null) await STask.All(tasks, false);
+                }
+                finally
+                {
+                    if (tasks != null)
+                    {
+                        tasks.Clear();
+                        ObjectPool.Return(tasks);
                     }
                 }
-                --counter;
-                if (ts.Count > 0)
-                {
-                    await STask.All(ts, false);
-                    ts.Clear();
-                    ObjectPool.Return(ts);
-                }
             }
-            public async void Run(object data)
+            public STask Run(object data) => Dispatch(data, false);
+            public STask RunAsync(object data) => Dispatch(data, true);
+
+            async STask Dispatch(object data, bool waitAll)
             {
-                ++counter;
-                int cnt = evts.Count;
-                EventHandler eh = new();
-                for (int i = 0; i < cnt && !eh.isBreak; ++i)
+                List<STask> tasks = null;
+                try
                 {
-                    EvtData e = evts[i];
-                    STask task = invoke(e, data, eh);
-                    if (task != null && e.Attribute.Queue) await task;
-                }
-                --counter;
-            }
-            public async STask RunAsync(object data)
-            {
-                ++counter;
-                List<STask> ts = ObjectPool.Get<List<STask>>();
-                int cnt = evts.Count;
-                EventHandler eh = new();
-                for (int i = 0; i < cnt && !eh.isBreak; ++i)
-                {
-                    EvtData e = evts[i];
-                    STask task = invoke(e, data, eh);
-                    if (task != null)
+                    ++counter;
+                    try
                     {
-                        if (e.Attribute.Queue) await task;
-                        else ts.Add(task);
+                        int cnt = evts.Count;
+                        EventHandler eh = new();
+                        for (int i = 0; i < cnt && !eh.isBreak; ++i)
+                        {
+                            EvtData e = evts[i];
+                            var task = invoke(e, data, eh);
+                            if (task == null) continue;
+                            if (e.Attribute.Queue) await task;
+                            else if (waitAll) (tasks ??= ObjectPool.Get<List<STask>>()).Add(task);
+                            else task.Forget();
+                        }
                     }
+                    finally { --counter; }
+                    if (tasks != null) await STask.All(tasks, false);
                 }
-                --counter;
-                if (ts.Count > 0)
+                finally
                 {
-                    await STask.All(ts, false);
-                    ts.Clear();
-                    ObjectPool.Return(ts);
+                    if (tasks != null)
+                    {
+                        tasks.Clear();
+                        ObjectPool.Return(tasks);
+                    }
                 }
             }
 
