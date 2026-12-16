@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.PackageManager;
+using PackageInfo = UnityEditor.PackageManager.PackageInfo;
+
+namespace Shit.Editor
+{
+    // Use Unity's registered packages, never arbitrary versions left in Library/PackageCache.
+    internal static class ModulePaths
+    {
+        private static Dictionary<string, PackageInfo> packages;
+        private static Dictionary<string, PackageInfo> Packages => packages ??=
+            PackageInfo.GetAllRegisteredPackages()
+                .Where(p => !string.IsNullOrEmpty(p.resolvedPath) && !string.IsNullOrEmpty(p.assetPath))
+                .ToDictionary(p => p.assetPath, StringComparer.Ordinal);
+
+        static ModulePaths()
+        {
+            Events.registeredPackages += _ =>
+            {
+                packages = null;
+                GameModuleCatalog.Invalidate();
+            };
+        }
+
+        internal static bool IsProject(string path) =>
+            path == "Assets" || path.StartsWith("Assets/", StringComparison.Ordinal);
+
+        private static PackageInfo Package(string path)
+        {
+            if (!path.StartsWith("Packages/", StringComparison.Ordinal)) return null;
+            int end = path.IndexOf('/', "Packages/".Length);
+            Packages.TryGetValue(end < 0 ? path : path.Substring(0, end), out var p);
+            return p;
+        }
+
+        internal static bool Writable(string path)
+        {
+            if (IsProject(path)) return true;
+            var package = Package(path);
+            return package != null && (package.source == PackageSource.Embedded || package.source == PackageSource.Local)
+                && !InCache(package.resolvedPath);
+        }
+
+        private static bool InCache(string path) => Path.GetFullPath(path).Replace('\\', '/')
+            .StartsWith(Path.GetFullPath("Library/PackageCache").Replace('\\', '/') + "/", StringComparison.OrdinalIgnoreCase);
+
+        internal static string Physical(string path)
+        {
+            if (IsProject(path)) return path;
+            var package = Package(path) ?? throw new DirectoryNotFoundException($"未注册的 Unity 包路径：{path}");
+            return Path.Combine(package.resolvedPath, path.Substring(package.assetPath.Length).TrimStart('/'));
+        }
+
+        internal static string Virtual(string source)
+        {
+            string path = source.Replace('\\', '/');
+            if (IsProject(path) || Package(path) != null) return path;
+            string full = Path.GetFullPath(path).Replace('\\', '/');
+            string relative = Path.GetRelativePath(".", full).Replace('\\', '/');
+            if (IsProject(relative) || Package(relative) != null) return relative;
+            foreach (var package in Packages.Values.OrderByDescending(p => p.resolvedPath.Length))
+            {
+                string root = package.resolvedPath.Replace('\\', '/').TrimEnd('/');
+                if (full.StartsWith(root + "/", StringComparison.OrdinalIgnoreCase))
+                    return package.assetPath + full.Substring(root.Length);
+            }
+            // Compiler path mapping may replace the physical project prefix.
+            foreach (string marker in new[] { "/Packages/", "/Assets/" })
+            {
+                int index = path.IndexOf(marker, StringComparison.Ordinal);
+                if (index < 0) continue;
+                string candidate = path.Substring(index + 1);
+                if ((IsProject(candidate) || Package(candidate) != null) && File.Exists(Physical(candidate)))
+                    return candidate;
+            }
+            throw new InvalidDataException($"无法定位 Unity 文件：{source}");
+        }
+
+        internal static IEnumerable<string> Manifests()
+        {
+            foreach (var path in AssetDatabase.GetAllAssetPaths())
+                if (path.EndsWith("/module.json", StringComparison.Ordinal) &&
+                    (IsProject(path) || Package(path) != null) && File.Exists(Physical(path)))
+                    yield return path;
+        }
+    }
+
+    internal sealed class ModuleManifestChanges : AssetPostprocessor
+    {
+        static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] previous)
+        {
+            if (imported.Concat(deleted).Concat(moved).Concat(previous).Any(path =>
+                path.EndsWith("/module.json", StringComparison.Ordinal) ||
+                path.EndsWith("/package.json", StringComparison.Ordinal) || !Path.HasExtension(path)))
+                GameModuleCatalog.Invalidate();
+        }
+    }
+}

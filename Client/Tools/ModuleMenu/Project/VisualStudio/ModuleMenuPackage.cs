@@ -116,7 +116,9 @@ namespace UnityWork.ModuleMenu
                     return;
                 }
             }
-            SetTestBuildAction(parent.ProjectItems.AddFromDirectory(modulePath));
+            var module = parent.ProjectItems.AddFromDirectory(modulePath);
+            SetBrowseOnly(module.ProjectItems.Item("test"));
+            SetBrowseOnly(module.ProjectItems.Item("runtime").ProjectItems.Item("core"));
         }
 
         private static void IncludeMissingParent(string projectPath, string modulePath)
@@ -142,11 +144,11 @@ namespace UnityWork.ModuleMenu
             }
         }
 
-        private static void SetTestBuildAction(ProjectItem module)
+        private static void SetBrowseOnly(ProjectItem folder)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            // Test sources are browse items here. Unity includes them in Game.Test for compilation.
-            foreach (ProjectItem file in module.ProjectItems.Item("test").ProjectItems)
+            // Unity compiles these files in Game.Test or Shit.Runtime.
+            foreach (ProjectItem file in folder.ProjectItems)
             {
                 if (string.Equals(Path.GetExtension(file.FileNames[1]), ".cs", StringComparison.OrdinalIgnoreCase))
                     file.Properties.Item("ItemType").Value = "None";

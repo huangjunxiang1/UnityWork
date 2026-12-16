@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "编辑器工具",
+  "description": "生成项目配置、输入操作和着色器绑定，提供界面代码生成的通用工具。",
+  "dependencies": ["Unity.Framework"]
+}

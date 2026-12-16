@@ -7,7 +7,7 @@ using Core;
 public class MyEvent { public int Id; }
 public class EventA { }
 public class EventB { }
-public class EC_Event { public string Data; }
+public class EC_TestEvent { public string Data; }
 
 // ========== 测试类：继承 Core.SObject ==========
 public class EventTestClass : Core.SObject
@@ -60,7 +60,7 @@ public class EventTestClass : Core.SObject
 
     // ---------- 其他事件类型（有参，无 EventType） ----------
     [Event(SortOrder = 20, Type = 20)]
-    public void OnECEvent(EC_Event e) => Log.Add($"OnECEvent: {e.Data}");
+    public void OnTestEvent(EC_TestEvent e) => Log.Add($"OnTestEvent: {e.Data}");
 
     // ---------- EventHandler 中断测试 (Type=30, 有参+无 EventType) ----------
     [Event(Type = 30, SortOrder = 5)]
@@ -137,9 +137,9 @@ internal static class EventTest
         testObj.InstanceProperty_Type4 = null;
 
         // ===== 注册阶段 =====
-        Game.World.AddChild(testObj);
-        Game.World.AddChild(new DerivedEventClass());
-        Game.World.AddChild(new ManualHandlerClass());
+        _main.Root.AddChild(testObj);
+        _main.Root.AddChild(new DerivedEventClass());
+        _main.Root.AddChild(new ManualHandlerClass());
 
         // 委托注册（默认 Type=0）
         Action<MyEvent> act = EventTestClass.DelegateTarget;
@@ -150,8 +150,8 @@ internal static class EventTest
         // 用于 ActorId/gid 测试的对象
         var obj1 = new EventTestClass { ActorId = 1001 };
         var obj2 = new EventTestClass { ActorId = 2002 };
-        Game.World.AddChild(obj1);
-        Game.World.AddChild(obj2);
+        _main.Root.AddChild(obj1);
+        _main.Root.AddChild(obj2);
 
         // ===== 触发事件 =====
         // 1. 触发字段/属性对应的 Type (1,2,3,4)
@@ -165,7 +165,7 @@ internal static class EventTest
         Game.Event.RunEvent(new EventA());   // 触发静态多事件（无Type，默认0）
         Game.Event.RunEvent(new EventB());
         Game.Event.RunEvent("hello");        // 触发静态字符串
-        Game.Event.RunEvent(new EC_Event { Data = "manual" }, type: 20); // EC_Event，Type=20
+        Game.Event.RunEvent(new EC_TestEvent { Data = "manual" }, type: 20); // EC_TestEvent，Type=20
 
         // 3. Type=30 中断测试
         Game.Event.RunEvent(new MyEvent { Id = 200 }, type: 30);
@@ -233,9 +233,9 @@ internal static class EventTest
         if (instance.InstanceProperty_Type4 == null || instance.InstanceProperty_Type4.Id != 100)
             throw new Exception("InstanceProperty_Type4 错误");
 
-        // ---------- EC_Event 测试 ----------
-        if (!log.Any(x => x == "OnECEvent: manual"))
-            throw new Exception("OnECEvent 未调用");
+        // ---------- EC_TestEvent 测试 ----------
+        if (!log.Any(x => x == "OnTestEvent: manual"))
+            throw new Exception("OnTestEvent 未调用");
 
         // ---------- EventHandler 中断 (Type=30) ----------
         if (!log.Any(x => x.Contains("BeforeBreak called")))

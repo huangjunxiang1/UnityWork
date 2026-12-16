@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using UnityEditor;
 using System.Text.RegularExpressions;
@@ -14,13 +15,21 @@ namespace Shit.Editor
     public static class GameModuleCatalog
     {
         public const string ResourceGroup = "Module";
-        public const string Root = "Assets/Game";
-        public const string SharedResourceGroup = "ShareRes";
-        public const string SharedResourceRoot = Root + "/" + SharedResourceGroup;
-        private static readonly string[] ModuleRoots = { Root + "/Core", Root + "/GamePlay" };
-        private const string FileName = "module.json";
+        public const string AssetsRoot = "Assets";
+        public const string GameRoot = AssetsRoot + "/Game";
+        public const string SharedResourceGroup = "ShareAssets";
+        public const string SharedAssetsRoot = AssetsRoot + "/" + SharedResourceGroup;
+        public static string SharedRoot(ResourcePackageName package) => SharedAssetsRoot + "/" + package.FolderName();
+        public static string SharedResourceRoot => SharedRoot(ResourcePackageName.Res);
+        public const string MapFolder = "Map";
+        public static string SharedMapRoot => SharedRoot(ResourcePackageName.Raw) + "/" + MapFolder;
+        public static bool IsSharedMap(string path) =>
+            path.StartsWith(SharedMapRoot + "/", StringComparison.Ordinal) &&
+            path.EndsWith(".bytes", StringComparison.OrdinalIgnoreCase) &&
+            path.IndexOf("/" + nameof(ModuleFolder.Resources) + "/", StringComparison.OrdinalIgnoreCase) < 0;
+        public static string SharedAddress(string type, string path) =>
+            $"{type}_{Path.GetFileNameWithoutExtension(path)}";
         private static Dictionary<string, GameModuleManifest> byPath;
-        private static uint catalogVersion;
 
         private static string Parent(string path)
         {
@@ -30,53 +39,77 @@ namespace Shit.Editor
 
         public static IEnumerable<string> ResourceFolders() => Discover().SelectMany(module => module.ResourceFolders);
 
+        internal static string ScriptPath([CallerFilePath] string source = "") => ModulePaths.Virtual(source);
+
+        public static string PhysicalPath(string path) => ModulePaths.Physical(path);
+        public static string OutputPath(string path)
+        {
+            if (!ModulePaths.Writable(path) || path.Split('/').Contains(".."))
+                throw new InvalidOperationException($"不允许向只读包生成文件：{path}");
+            return PhysicalPath(path);
+        }
+
+        public static string GetModuleDirectory(ResourcePackageName package, [CallerFilePath] string source = "") =>
+            package.In(GetModuleDirectory(source));
+
+        public static string GetModuleDirectory(ModuleFolder folder, [CallerFilePath] string source = "") =>
+            folder.In(GetModuleDirectory(source));
+
+        public static string GetModuleDirectory([CallerFilePath] string source = "")
+        {
+            string path = ScriptPath(source);
+            return FindModule(path)?.DirectoryPath ??
+                throw new InvalidDataException($"脚本未归属模块包：{path}");
+        }
+
+        public static GameModuleManifest FindProjectModule(string assetPath) =>
+            !string.IsNullOrEmpty(assetPath) && ModulePaths.IsProject(assetPath)
+                ? FindModule(assetPath) : null;
+
+        public static GameModuleManifest FindModule(string assetPath)
+        {
+            var modules = GetIndex();
+            for (string dir = Parent(assetPath); dir != null; dir = Parent(dir))
+                if (modules.TryGetValue(dir, out var module))
+                    return module.IsGroup ? null : module;
+            return null;
+        }
+
         public static GameModuleManifest FindResourceOwner(string assetPath) => FindResourceOwner(assetPath, out _);
 
         // Match against the nearest manifest so a nested module cannot leak into its parent.
         public static GameModuleManifest FindResourceOwner(string assetPath, out string packageFolder)
         {
             packageFolder = null;
-            if (!assetPath.StartsWith(Root + "/", StringComparison.Ordinal) ||
-                (!assetPath.Contains("/assets/res/") && !assetPath.Contains("/assets/raw/")) ||
-                assetPath.IndexOf("/Resources/", StringComparison.OrdinalIgnoreCase) >= 0) return null;
-            var modules = GetIndex();
-            for (string dir = Parent(assetPath); dir != null; dir = Parent(dir))
-                if (modules.TryGetValue(dir, out var module))
-                {
-                    if (module.IsGroup) return null;
-                    if (assetPath.StartsWith(dir + "/assets/res/", StringComparison.Ordinal)) packageFolder = "res";
-                    else if (assetPath.StartsWith(dir + "/assets/raw/", StringComparison.Ordinal)) packageFolder = "raw";
-                    else return null;
-                    return module;
-                }
+            if (assetPath.IndexOf("/" + nameof(ModuleFolder.Resources) + "/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                !assetPath.Contains("/" + ModuleFolders.Assets + "/")) return null;
+            var module = FindModule(assetPath);
+            if (module == null) return null;
+            foreach (var folder in ModuleFolders.Packages)
+            {
+                if (!assetPath.StartsWith(folder.In(module.DirectoryPath) + "/", StringComparison.Ordinal)) continue;
+                packageFolder = folder.FolderName();
+                return module;
+            }
             return null;
         }
 
-        public static GameModuleManifest[] Discover() => GetIndex(refresh: true).Values
+        public static GameModuleManifest[] Discover() => GetIndex().Values
             .OrderBy(module => module.ModulePath, StringComparer.Ordinal).ToArray();
 
-        public static IEnumerable<string> ManifestPaths()
-        {
-            foreach (string root in ModuleRoots)
-            {
-                if (!Directory.Exists(root)) continue;
-                foreach (string file in Directory.EnumerateFiles(root, FileName, SearchOption.AllDirectories))
-                    if (Path.GetFileName(file) == FileName) yield return file.Replace('\\', '/');
-            }
-        }
+        public static IEnumerable<string> ManifestPaths() => GetIndex().Values.Select(m => m.ManifestPath);
+        internal static void Invalidate() => byPath = null;
 
-        private static Dictionary<string, GameModuleManifest> GetIndex(bool refresh = false)
+        private static Dictionary<string, GameModuleManifest> GetIndex()
         {
-            uint version = AssetDatabase.GlobalArtifactDependencyVersion;
-            if (!refresh && byPath != null && catalogVersion == version) return byPath;
-            byPath = null;
+            if (byPath != null) return byPath;
             var modules = new Dictionary<string, GameModuleManifest>(StringComparer.Ordinal);
             var packages = new Dictionary<string, GameModuleManifest>(StringComparer.Ordinal);
-            foreach (string path in ManifestPaths())
+            foreach (string path in ModulePaths.Manifests())
             {
                 var module = Read(path, out _);
                 string folder = Parent(path);
-                module.ModulePath = folder.Substring(Root.Length + 1);
+                module.ModulePath = folder;
                 modules.Add(folder, module);
                 if (module.IsGroup) continue;
                 if (packages.TryGetValue(module.Name, out var other))
@@ -100,15 +133,17 @@ namespace Shit.Editor
                 }
             }
             byPath = modules;
-            catalogVersion = version;
+
             return modules;
         }
 
-        private static GameModuleManifest Read(string path, out JObject json)
+        private static GameModuleManifest Read(string path, out JObject json) => Parse(path, File.ReadAllText(PhysicalPath(path)), out json);
+
+        internal static GameModuleManifest Parse(string path, string content, out JObject json)
         {
             try
             {
-                json = JObject.Parse(File.ReadAllText(path), new JsonLoadSettings
+                json = JObject.Parse(content, new JsonLoadSettings
                 {
                     DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error
                 });
@@ -133,7 +168,7 @@ namespace Shit.Editor
             if ((int?)json["schemaVersion"] != 1)
             {
                 if (json["collect"] is JArray shared)
-                    json["collect"] = new JObject { ["res"] = shared.DeepClone(), ["raw"] = shared.DeepClone() };
+                    json["collect"] = new JObject(ModuleFolders.Packages.Select(folder => new JProperty(folder.FolderName(), shared.DeepClone())));
                 return;
             }
             if (json["collect"] is JObject sides)
@@ -141,7 +176,7 @@ namespace Shit.Editor
                 var byPackage = new JObject();
                 foreach (var side in sides.Properties())
                 {
-                    if ((side.Name != "Main" && side.Name != "HotFix") || side.Value is not JObject packages)
+                    if ((side.Name != nameof(ModuleFolder.Main) && side.Name != nameof(ModuleFolder.HotFix)) || side.Value is not JObject packages)
                         throw new InvalidDataException($"{path} 的旧版 collect 目录无效。");
                     foreach (var pack in packages.Properties())
                     {
@@ -162,6 +197,7 @@ namespace Shit.Editor
 
         internal static void SetExtension(string path, string bucket, string extension, bool selected)
         {
+            string physical = OutputPath(path);
             // Re-read on each edit so changes made outside the window are retained.
             var current = Read(path, out var json);
             if (current.IsGroup) throw new InvalidDataException($"{path} 是模块组，资源由组内的模块包收集。");
@@ -171,11 +207,11 @@ namespace Shit.Editor
             current.Validate(path);
             json["schemaVersion"] = 2;
             if (current.Collect.Count == 0) json.Remove("collect"); else json["collect"] = JObject.FromObject(current.Collect);
-            string temp = Path.Combine(Path.GetDirectoryName(path), "." + Guid.NewGuid().ToString("N") + ".tmp");
+            string temp = Path.Combine(Path.GetDirectoryName(physical), "." + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
                 File.WriteAllText(temp, json.ToString(Formatting.Indented) + "\n", new UTF8Encoding(false));
-                File.Replace(temp, path, null);
+                File.Replace(temp, physical, null);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
             byPath = null;
@@ -188,6 +224,7 @@ namespace Shit.Editor
         public int SchemaVersion { get; set; }
         public string Type { get; set; } = "module";
         [JsonProperty("name")] public string Name { get; private set; }
+        public string Version { get; set; }
         public string DisplayName { get; set; }
         public string Description { get; set; }
         public string[] Features { get; set; } = Array.Empty<string>();
@@ -195,26 +232,29 @@ namespace Shit.Editor
         public Dictionary<string, string[]> Collect { get; set; } = new();
 
         [JsonIgnore] public string ManifestPath { get; private set; }
+        [JsonIgnore] public string DirectoryPath => ManifestPath.Substring(0, ManifestPath.LastIndexOf('/'));
+        [JsonIgnore] public bool IsReadOnly => !ModulePaths.Writable(ManifestPath);
         [JsonIgnore] public bool IsGroup => Type == "group";
         [JsonIgnore] public string GroupPath { get; internal set; } = string.Empty;
         [JsonIgnore] public string ModulePath { get; internal set; }
-        [JsonIgnore] public IEnumerable<string> MainFolders => ExistingFolders("runtime/main");
-        [JsonIgnore] public IEnumerable<string> HotFixFolders => ExistingFolders("runtime/hotfix");
-        [JsonIgnore] public IEnumerable<string> EditorFolders => ExistingFolders("editor");
-        [JsonIgnore] public IEnumerable<string> TestFolders => ExistingFolders("test");
-        [JsonIgnore] public IEnumerable<string> ResourceFolders => ExistingFolders("assets/res").Concat(ExistingFolders("assets/raw"));
+        [JsonIgnore] public IEnumerable<string> CoreFolders => ExistingFolders(ModuleFolder.Core.RelativePath());
+        [JsonIgnore] public IEnumerable<string> MainFolders => ExistingFolders(ModuleFolder.Main.RelativePath());
+        [JsonIgnore] public IEnumerable<string> HotFixFolders => ExistingFolders(ModuleFolder.HotFix.RelativePath());
+        [JsonIgnore] public IEnumerable<string> EditorFolders => ExistingFolders(ModuleFolder.Editor.RelativePath());
+        [JsonIgnore] public IEnumerable<string> TestFolders => ExistingFolders(ModuleFolder.Test.RelativePath());
+        [JsonIgnore] public IEnumerable<string> ResourceFolders => ModuleFolders.Packages.SelectMany(folder => ExistingFolders(folder.RelativePath()));
 
         private IEnumerable<string> ExistingFolders(string directory)
         {
-            string path = ManifestPath.Substring(0, ManifestPath.LastIndexOf('/') + 1) + directory;
-            if (!IsGroup && Directory.Exists(path)) yield return path;
+            string path = DirectoryPath + "/" + directory;
+            if (!IsGroup && Directory.Exists(GameModuleCatalog.PhysicalPath(path))) yield return path;
         }
 
         [JsonIgnore] public IEnumerable<(string label, string path)> Folders
         {
             get
             {
-                foreach (string directory in new[] { "runtime/main", "runtime/hotfix", "editor", "test", "assets/res", "assets/raw", "assets/Resources" })
+                foreach (string directory in ModuleFolders.Paths)
                     foreach (string path in ExistingFolders(directory))
                         yield return (directory, path);
             }
@@ -230,6 +270,8 @@ namespace Shit.Editor
             if (SchemaVersion != 2 || string.IsNullOrWhiteSpace(Name) ||
                 string.IsNullOrWhiteSpace(DisplayName) || string.IsNullOrWhiteSpace(Description))
                 throw new InvalidDataException($"{path} 需要 schemaVersion 2、displayName 和 description。");
+            if (Version != null && !Regex.IsMatch(Version, @"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z"))
+                throw new InvalidDataException($"{path} 的 version 应为三段数字，例如 1.0.0。");
             if (Collect == null || Features == null || Dependencies == null ||
                 Features.Any(string.IsNullOrWhiteSpace) || Dependencies.Any(string.IsNullOrWhiteSpace))
                 throw new InvalidDataException($"{path} 的列表或说明包含空值。");
@@ -240,7 +282,7 @@ namespace Shit.Editor
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var pair in Collect)
             {
-                if ((pair.Key != "res" && pair.Key != "raw") || pair.Value == null)
+                if (!ModuleFolders.Packages.Any(folder => folder.FolderName() == pair.Key) || pair.Value == null)
                     throw new InvalidDataException($"{path} 的 collect 需要 res 或 raw 后缀数组。");
                 seen.Clear();
                 foreach (string extension in pair.Value)

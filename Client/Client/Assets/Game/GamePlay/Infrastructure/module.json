@@ -1,7 +1,0 @@
-{
-  "schemaVersion": 2,
-  "name": "",
-  "type": "group",
-  "displayName": "基础设施",
-  "description": "游戏启动、项目构建工具与远程构建服务。"
-}

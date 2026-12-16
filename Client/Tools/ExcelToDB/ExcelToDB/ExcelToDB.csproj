@@ -1,4 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../Repository.props" />
+  <ItemGroup>
+    <SerializationManifest Include="$(RepoClient)/Packages/shit.modules/**/Serialization/module.json" />
+    <LocalizationManifest Condition="'$(LocalizationDir)' != ''" Include="$(LocalizationDir)/module.json" />
+    <LocalizationManifest Condition="'$(LocalizationDir)' == ''" Include="$(RepoClient)/Assets/**/Localization/module.json"
+                          Exclude="$(RepoClient)/Assets/ShareAssets/**;$(RepoClient)/Assets/Art/**;$(RepoClient)/Assets/StreamingAssets/**" />
+  </ItemGroup>
+  <Target Name="ValidateModuleSources" BeforeTargets="PrepareForBuild">
+    <Error Condition="'@(SerializationManifest->Count())' != '1'" Text="Expected one Serialization/module.json under $(RepoClient)/Packages/shit.modules." />
+    <Error Condition="'@(LocalizationManifest->Count())' != '1'" Text="Expected one Localization/module.json under $(RepoClient)/Assets." />
+  </Target>
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -17,11 +28,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\..\Client\Assets\Game\Core\Localization\editor\CombineLanguage.cs" Link="CombineLanguage\CombineLanguage.cs" />
-    <Compile Include="..\..\..\Client\Assets\Game\Core\Localization\editor\LanguageCsv.cs" Link="Refrence\LanguageCsv.cs" />
-    <Compile Include="..\..\..\Client\Assets\Game\Core\Localization\editor\LubanTabToLanguage.cs" Link="LubanTabToLanguage\LubanTabToLanguage.cs" />
-    <Compile Include="..\..\..\Client\Packages\Shit\Runtime\Core\Util\SSetting.cs" Link="Refrence\SSetting.cs" />
-    <Compile Include="..\..\..\Client\Packages\Shit\Runtime\Game\Serialized\DBuffer.cs" Link="Refrence\DBuffer.cs" />
+    <Compile Include="$(RepoConfigSource)" Link="RepositoryConfig.cs" />
+    <Compile Include="@(LocalizationManifest->'%(RootDir)%(Directory)editor/CombineLanguage.cs')" Link="CombineLanguage\CombineLanguage.cs" />
+    <Compile Include="@(LocalizationManifest->'%(RootDir)%(Directory)editor/LanguageCsv.cs')" Link="Refrence\LanguageCsv.cs" />
+    <Compile Include="@(LocalizationManifest->'%(RootDir)%(Directory)editor/LubanTabToLanguage.cs')" Link="LubanTabToLanguage\LubanTabToLanguage.cs" />
+    <Compile Include="$(RepoShit)\Runtime\Util\SSetting.cs" Link="Refrence\SSetting.cs" />
+    <Compile Include="@(SerializationManifest->'%(RootDir)%(Directory)runtime/main/DBuffer.cs')" Link="Refrence\DBuffer.cs" />
   </ItemGroup>
 
   <ItemGroup>

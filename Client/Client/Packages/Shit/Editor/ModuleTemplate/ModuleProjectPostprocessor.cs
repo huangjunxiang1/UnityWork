@@ -29,7 +29,7 @@ namespace Shit.Editor.Templates
             {
                 string module = Path.Combine(projectFolder, root);
                 Add("None", root + "/module.json");
-                foreach (var directory in new[] { "runtime/main", "runtime/hotfix", "editor", "test", "assets/res", "assets/raw", "assets/Resources" })
+                foreach (var directory in ModuleFolders.Paths)
                 {
                     if (!Directory.Exists(Path.Combine(module, directory))) continue;
                     string folder = root + "/" + directory;

@@ -3,12 +3,9 @@
     "rootNamespace": "",
     "references": [
         "Unity.Mathematics",
-        "DOTween.Modules",
-        "Unity.TextMeshPro",
         "Animancer",
         "FairyGUI",
         "Unity.Collections",
-        "Unity.Burst",
         "UnityEngine.UI",
         "spine-csharp",
         "spine-unity"
@@ -60,11 +57,6 @@
             "name": "com.unity.collections",
             "expression": "1.0.0",
             "define": "Native"
-        },
-        {
-            "name": "com.unity.burst",
-            "expression": "1.0.0",
-            "define": "Burst"
         }
     ],
     "noEngineReferences": false

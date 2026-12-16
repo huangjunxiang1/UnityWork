@@ -1,10 +1,16 @@
 <Project>
+  <Import Project="../../Repository.props" />
   <PropertyGroup>
-    <TemplateModule>$(MSBuildThisFileDirectory)..\..\..\Client\Packages\Shit\Editor\ModuleTemplate</TemplateModule>
+    <TemplateModule>$(RepoShit)/Editor/ModuleTemplate</TemplateModule>
     <TemplateContent>$(MSBuildThisFileDirectory)..\ModuleTemplate</TemplateContent>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="$(RepoConfigSource)" Link="RepositoryConfig.cs" />
     <Compile Include="$(TemplateModule)\ModuleCreator.cs" Link="ModuleCreator.cs" />
+    <Compile Include="$(TemplateModule)\ModuleFolder.cs" Link="ModuleFolder.cs" />
+    <Compile Include="$(RepoShit)\Runtime\ResourcePackageName.cs" Link="ResourcePackageName.cs" />
+    <EmbeddedResource Include="$(TemplateContent)\runtime\core\Shit.Runtime.asmref" LogicalName="ModuleTemplate.runtime/core/Shit.Runtime.asmref" />
+    <EmbeddedResource Include="$(TemplateContent)\runtime\core\ModuleSeedCore.cs" LogicalName="ModuleTemplate.runtime/core/ModuleSeedCore.cs" />
     <EmbeddedResource Include="$(TemplateContent)\module.json" LogicalName="ModuleTemplate.module.json" />
     <EmbeddedResource Include="$(TemplateContent)\runtime\main\Game.Main.asmref" LogicalName="ModuleTemplate.runtime/main/Game.Main.asmref" />
     <EmbeddedResource Include="$(TemplateContent)\runtime\hotfix\Game.HotFix.asmref" LogicalName="ModuleTemplate.runtime/hotfix/Game.HotFix.asmref" />

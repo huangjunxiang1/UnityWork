@@ -1,4 +1,12 @@
 <Project>
+  <ItemGroup Condition="'$(AssemblyName)' == 'Shit.Runtime'">
+    <Compile Update="@(Compile)">
+      <Visible Condition="$([System.String]::Copy('%(Compile.Identity)').Replace('\','/').Contains('/runtime/core/'))">false</Visible>
+    </Compile>
+    <None Update="@(None)">
+      <Visible Condition="$([System.String]::Copy('%(None.Identity)').Replace('\','/').Contains('/runtime/core/'))">false</Visible>
+    </None>
+  </ItemGroup>
   <!-- Unity 7 beta runs ILPostProcessing after Compile even when VS only
        requests compiler arguments. There is no intermediate DLL in that case. -->
   <Target Name="GamePlaySkipDesignTimeILPostProcessing" BeforeTargets="Compile"

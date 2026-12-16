@@ -13,7 +13,7 @@ internal class UpdateCheck
         update_value2 = 0;
 
         var o = new SObject();
-        Game.World.AddChild(o);
+        _main.Root.AddChild(o);
 
         o.AddComponent<update_c1>();
         Game.Update();

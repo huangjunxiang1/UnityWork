@@ -11,8 +11,8 @@ internal class EventWatcher
     {
         SObject o = new() { ActorId = 5 };
         SObject o2 = new() { ActorId = 6 };
-        Game.World.AddChild(o);
-        Game.World.AddChild(o2);
+        _main.Root.AddChild(o);
+        _main.Root.AddChild(o2);
         Evt e = new();
 
         o.AddComponent<c1>();

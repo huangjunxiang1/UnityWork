@@ -6,14 +6,16 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEditor;
-using UnityEngine;
+
 
 internal class Tools
 {
     [MenuItem("Shit/生成SystemHandle")]
     static void genGroupsCode()
     {
-        string path = Application.dataPath + "/../Packages/Shit/Runtime/Core/ECS/Handle/";
+        var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Tools).Assembly);
+        if (package == null) throw new InvalidOperationException("无法定位 Shit 编辑器所在包。");
+        string path = Path.Combine(package.resolvedPath, "Runtime", "ECS", "Handle");
         foreach (var item in Directory.GetFiles(path, "*.cs"))
         {
             var fi = new FileInfo(item);
@@ -96,7 +98,7 @@ internal class Tools
                     }
                 }
             }
-            File.WriteAllText(path + "/_gen/gen_" + fi.Name, code.ToString());
+            File.WriteAllText(Path.Combine(path, "_gen", "gen_" + fi.Name), code.ToString());
         }
         AssetDatabase.Refresh();
     }

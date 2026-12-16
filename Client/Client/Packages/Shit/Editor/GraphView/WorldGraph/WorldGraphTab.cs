@@ -18,7 +18,7 @@ namespace Shit.Editor
             private readonly WorldGraphView graph = new WorldGraphView { name = "world-graph-view" };
             private readonly Label summary = new Label();
             private readonly ToolbarButton frame;
-            private World displayedWorld;
+            private STree displayedWorld;
             private bool refreshRequested;
 
             public Page()
@@ -63,20 +63,21 @@ namespace Shit.Editor
             // The game timer can stop as the World closes, before it dispatches an object change.
             private void CheckWorld()
             {
-                if (refreshRequested || !ReferenceEquals(CurrentWorld, displayedWorld))
+                if (refreshRequested || !ReferenceEquals(CurrentWorld.root, displayedWorld))
                     Refresh();
             }
 
-            private static World CurrentWorld => Game.World?.gameObject != null ? Game.World : null;
+            private static (STree root, IWorldGraphData data) CurrentWorld => WorldGraphAccessTrace.ReadRoot?.Invoke() ?? default;
 
             private void Refresh()
             {
                 refreshRequested = false;
-                displayedWorld = CurrentWorld;
+                var current = CurrentWorld;
+                displayedWorld = current.root;
                 if (displayedWorld == null)
                     graph.ClearGraph();
                 else
-                    graph.BuildFromRoot(new object[] { displayedWorld, Game.Data });
+                    graph.BuildFromRoot(new object[] { displayedWorld, current.data });
                 summary.text = displayedWorld == null ? "暂无 World 实例" : $"{graph.NodeCount} 个节点";
                 frame.SetEnabled(graph.NodeCount > 0);
             }

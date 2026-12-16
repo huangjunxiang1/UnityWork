@@ -1,6 +1,0 @@
-{
-  "schemaVersion": 2,
-  "name": "",
-  "displayName": "Protocol Buffers",
-  "description": "生成主程序集和热更程序集的消息类型，验证 protobuf-net 的序列化、回读和字段兼容性。"
-}

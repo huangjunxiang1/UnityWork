@@ -12,7 +12,7 @@ internal class Out
         v = 0;
 
         var o = new o1();
-        Game.World.AddChild(o);
+        _main.Root.AddChild(o);
 
         if (v != 0)
             throw new Exception();
@@ -21,7 +21,7 @@ internal class Out
             throw new Exception();
 
         o = new();
-        Game.World.AddChild(o);
+        _main.Root.AddChild(o);
 
         var c = o.AddComponent<c_1>();
         c.Dispose();

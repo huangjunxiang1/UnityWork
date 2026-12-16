@@ -1,11 +1,22 @@
 @echo off
 setlocal DisableDelayedExpansion
-set "ASSETS=%~dp0..\Client\Client\Assets"
-set "LUBAN_MODULE=%ASSETS%\Game\GamePlay\Plugins\Luban"
+for %%D in ("%~dp0.") do set "repo=%%~fD"
+:findRepo
+if exist "%repo%\.git" goto readPaths
+if exist "%repo%\.svn\" goto readPaths
+for %%D in ("%repo%\..") do (
+    if /i "%%~fD"=="%repo%" (echo Git/SVN root not found. 1>&2 & exit /b 1)
+    set "repo=%%~fD"
+)
+goto findRepo
+:readPaths
+call "%repo%\ReadRepository.cmd" Luban
+if errorlevel 1 exit /b 1
+set "LUBAN_MODULE=%Repo_Module%"
 set "EXPORT=%~dp0ps\Client_luban.ps1"
 
 rem Shared Luban settings
-set "LUBAN_DLL=%~dp0..\Client\Tools\Luban\Luban.dll"
+set "LUBAN_DLL=%Repo_Tools%\Luban\Luban.dll"
 set "LUBAN_CONFIG=%~dp0Client_luban.conf"
 set "LUBAN_CODE_FORMAT=cs-bin"
 set "LUBAN_DATA_FORMAT=bin"

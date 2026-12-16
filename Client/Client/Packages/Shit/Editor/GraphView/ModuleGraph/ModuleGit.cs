@@ -1,0 +1,158 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace Shit.Editor
+{
+    [Serializable]
+    internal sealed class ModuleSource
+    {
+        public bool Enabled = true;
+        public string Url = "";
+        public string Branch = "";
+        public string Root = "";
+    }
+
+    // Work with committed Git objects only. No checkout and no changes to the source repository.
+    internal sealed class ModuleGit
+    {
+        readonly string directory;
+        static readonly Encoding Utf8 = new UTF8Encoding(false);
+        public string Commit { get; private set; }
+        public readonly Dictionary<string,string> Manifests = new Dictionary<string,string>(StringComparer.Ordinal);
+
+        public static bool ValidUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url) || url.Any(char.IsControl) || url.Contains("\"")) return false;
+            if (Path.IsPathFullyQualified(url)) return true;
+            if (Regex.IsMatch(url,@"\A[\w.]+@[\w.-]+:[\w./-]+\z")) return true;
+            return Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Query == "" && u.Fragment == "" &&
+                ((u.Scheme == "https" && u.UserInfo.Length == 0) ||
+                 (u.Scheme == "ssh" && !u.UserInfo.Contains(":")) || (u.IsFile && u.IsLoopback && u.UserInfo.Length == 0));
+        }
+
+        public ModuleGit(string cache,ModuleSource source)
+        {
+            var url = source.Url.Trim();
+            if (!ValidUrl(url)) throw new ArgumentException("请使用本地仓库绝对路径、HTTPS 或 SSH 地址，地址中不能含密码。");
+            string branch = source.Branch.Trim();
+            if (branch.Length != 0 && (!Regex.IsMatch(branch,@"\A[\p{L}\p{N}_][\p{L}\p{N}_./-]*\z") || branch.Contains("..")))
+                throw new ArgumentException("请填写分支短名或留空。");
+            string root = source.Root.Trim().Replace('\\','/').Trim('/');
+            if (root.Split('/').Any(x=>x==".." || x==".") || root.Any(char.IsControl)) throw new ArgumentException("无效的仓库相对目录。");
+            string revision = branch.Length == 0 ? "HEAD" : "refs/heads/" + branch;
+            bool local = Path.IsPathFullyQualified(url);
+            if (local)
+            {
+                directory = url;
+                if (!Directory.Exists(directory)) throw new DirectoryNotFoundException(directory);
+                if (Run("rev-parse","--show-prefix").Trim().Length > 0) throw new Exception("请选择 Git 仓库根目录。");
+                Commit = Run("rev-parse","--verify",revision+"^{commit}").Trim();
+            }
+            else
+            {
+                using var hash = SHA256.Create();
+                string key = BitConverter.ToString(hash.ComputeHash(Utf8.GetBytes(url+"\n"+branch))).Replace("-","").Substring(0,24);
+                directory = Path.Combine(cache,key);
+                Directory.CreateDirectory(directory);
+                Run("init","--bare","--quiet",".");
+                Run("config","remote.origin.url",url);
+                Run("config","remote.origin.promisor","true");
+                Run("config","remote.origin.partialclonefilter","blob:none");
+                // Probe before fetching. Git otherwise silently downloads every blob on unsupported servers.
+                Execute(null,true,"-c","protocol.version=2","ls-remote","--exit-code","origin",revision);
+                Run("fetch","--no-tags","--depth=1","--filter=blob:none","--no-recurse-submodules","origin",revision);
+                Commit = Run("rev-parse","--verify","FETCH_HEAD^{commit}").Trim();
+            }
+            var files = new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach (var entry in Run("ls-tree","-r","-z",Commit).Split('\0'))
+            {
+                int tab = entry.IndexOf('\t');
+                if (tab < 0 || !entry.StartsWith("100",StringComparison.Ordinal)) continue;
+                string path = entry.Substring(tab+1);
+                if (!path.EndsWith("/module.json",StringComparison.Ordinal) || path.Any(char.IsControl)) continue;
+                if (root.Length > 0)
+                {
+                    if (!path.StartsWith(root+"/",StringComparison.Ordinal)) continue;
+                }
+                else if (!Regex.IsMatch(path,@"^(?:(?:[^/]+/)*(?:Packages/[^/]+|Assets)|Core|GamePlay)/")) continue;
+                files[path] = entry.Substring(0,tab).Split(' ')[2];
+            }
+            if (files.Count == 0) return;
+            var ids = files.Values.Distinct().ToArray();
+            var request = string.Join("\n",ids)+"\n";
+            if (!local)
+            {
+                var missing = Utf8.GetString(Execute(request,false,"cat-file","--batch-check"))
+                    .Split('\n').Where(l=>l.EndsWith(" missing",StringComparison.Ordinal)).Select(l=>l.Split(' ')[0]).ToArray();
+                if (missing.Length > 0)
+                    Execute(string.Join("\n",missing)+"\n",false,"fetch","--no-tags","--no-write-fetch-head",
+                        "--no-recurse-submodules","--filter=blob:none","--stdin","origin");
+            }
+            byte[] data = Execute(request,false,"cat-file","--batch");
+            var content = new Dictionary<string,string>();
+            int pos = 0;
+            foreach (string id in ids)
+            {
+                int newline = Array.IndexOf(data,(byte)10,pos);
+                if (newline < 0) throw new InvalidDataException("清单批量读取不完整。");
+                var header = Utf8.GetString(data,pos,newline-pos).Split(' ');
+                pos = newline+1;
+                if (header.Length != 3 || header[0]!=id || header[1]!="blob" || !int.TryParse(header[2],out int size) ||
+                    size<0 || size>=data.Length-pos) throw new InvalidDataException("无法获取清单 "+id);
+                content[id] = Utf8.GetString(data,pos,size).TrimStart('\uFEFF');
+                pos += size+1;
+            }
+            foreach (var pair in files) Manifests.Add(pair.Key,content[pair.Value]);
+        }
+
+        string Run(params string[] args) => Utf8.GetString(Execute(null,false,args));
+
+        byte[] Execute(string input,bool probe,params string[] args)
+        {
+            var info = new ProcessStartInfo("git",string.Join(" ",args.Select(a=>"\""+a+"\"")))
+            {
+                WorkingDirectory=directory, UseShellExecute=false, CreateNoWindow=true,
+                RedirectStandardInput=true, RedirectStandardOutput=true, RedirectStandardError=true,
+                StandardErrorEncoding=Utf8
+            };
+            foreach (string key in new[]{"GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_COMMON_DIR","GIT_OBJECT_DIRECTORY"})
+                info.EnvironmentVariables.Remove(key);
+            info.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
+            info.EnvironmentVariables["GIT_NO_LAZY_FETCH"]="1";
+            if (probe) info.EnvironmentVariables["GIT_TRACE_PACKET"]="1";
+            using var process = Process.Start(info);
+            using var bytes = new MemoryStream();
+            var output = process.StandardOutput.BaseStream.CopyToAsync(bytes);
+            var error = process.StandardError.ReadToEndAsync();
+            var writer = Task.Run(() =>
+            {
+                if (input != null)
+                {
+                    var request = Utf8.GetBytes(input);
+                    process.StandardInput.BaseStream.Write(request,0,request.Length);
+                }
+                process.StandardInput.Close();
+            });
+            if (!process.WaitForExit(90000))
+            {
+                process.Kill();
+                throw new TimeoutException("Git 超时 "+args[0]);
+            }
+            output.GetAwaiter().GetResult();
+            var message = error.Result;
+            if (process.ExitCode != 0)
+                throw new Exception(probe ? "Git 连接失败，请核对仓库、凭据和分支。" : message.Trim());
+            writer.GetAwaiter().GetResult();
+            if (probe && !Regex.IsMatch(message,@"< fetch=[^\r\n]*\bfilter\b"))
+                throw new Exception("远端未声明 Git 部分克隆支持，已停止以避免下载全部资源。");
+            return bytes.ToArray();
+        }
+    }
+}

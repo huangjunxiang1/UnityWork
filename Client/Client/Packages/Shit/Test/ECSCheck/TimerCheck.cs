@@ -12,7 +12,7 @@ internal class TimerCheck
         v = 0;
 
         SObject o = new();
-        Game.World.AddChild(o);
+        _main.Root.AddChild(o);
 
         o.AddComponent<c1>();
         Game.Update();

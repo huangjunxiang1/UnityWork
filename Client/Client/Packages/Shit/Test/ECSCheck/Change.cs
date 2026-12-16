@@ -11,7 +11,7 @@ internal class Change
     {
         v = 0;
         change_TestObj o = new();
-        Game.World.AddChild(o);
+        _main.Root.AddChild(o);
 
         o.AddComponent<c_1>();
         Game.Update();

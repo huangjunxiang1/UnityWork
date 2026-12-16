@@ -1,0 +1,8 @@
+{
+  "name": "shit.modules",
+  "displayName": "Shit Modules",
+  "version": "1.0.0",
+  "unity": "2022.3",
+  "description": "Reusable Game modules and their resources.",
+  "dependencies": { "com.shit.game": "1.0.0" }
+}

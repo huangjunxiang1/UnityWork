@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "type": "group",
+  "displayName": "插件组",
+  "description": "项目使用的配置、协议、资源管理与热更新插件。"
+}

@@ -16,16 +16,16 @@ class Program
             string excelPath = Environment.GetEnvironmentVariable(nameof(excelPath));
             string assetsPath = Environment.GetEnvironmentVariable(nameof(assetsPath));
 #if DEBUG
-            excelPath ??= Path.GetFullPath("../../../../../../../Excel/l10n", AppContext.BaseDirectory);
-            assetsPath ??= Path.GetFullPath("../../../../../../../Client/Client/Assets/Game/Core/Localization/assets/raw", AppContext.BaseDirectory);
+            excelPath ??= Path.Combine(Shit.Editor.RepositoryConfig.GetPath(AppContext.BaseDirectory, "Excel"), "l10n");
 #endif
+            ArgumentException.ThrowIfNullOrWhiteSpace(assetsPath);
             LubanTabToLanguage.Excute(excelPath, assetsPath);
         }
         if (type == "CombineLanguage")
         {
             string excelPath = Environment.GetEnvironmentVariable(nameof(excelPath));
 #if DEBUG
-            excelPath ??= Path.GetFullPath("../../../../../../../Excel/l10n", AppContext.BaseDirectory);
+            excelPath ??= Path.Combine(Shit.Editor.RepositoryConfig.GetPath(AppContext.BaseDirectory, "Excel"), "l10n");
 #endif
             CombineLanguage.Excute(excelPath);
         }

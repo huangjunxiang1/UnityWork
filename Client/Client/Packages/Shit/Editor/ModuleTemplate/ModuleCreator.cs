@@ -9,13 +9,14 @@ namespace Shit.Editor.Templates
     internal static class ModuleCreator
     {
         private const string Seed = "ModuleSeed";
-        private const string HotFixTemplate = "runtime/hotfix/" + Seed + "Module.cs";
+        private static readonly string HotFixTemplate = ModuleFolder.HotFix.RelativePath() + "/" + Seed + "Module.cs";
         private static readonly string[] TemplateFiles =
         {
-            "module.json", "runtime/main/Game.Main.asmref", "runtime/main/" + Seed + "Main.cs",
-            "runtime/hotfix/Game.HotFix.asmref", HotFixTemplate,
-            "editor/Game.Editor.asmref", "test/Game.Test.asmref", "test/" + Seed + "Tests.cs",
-            "assets/res/.gitkeep", "assets/raw/.gitkeep", "assets/Resources/.gitkeep"
+            "module.json", ModuleFolder.Core.RelativePath() + "/Shit.Runtime.asmref", ModuleFolder.Core.RelativePath() + "/" + Seed + "Core.cs",
+            ModuleFolder.Main.RelativePath() + "/Game.Main.asmref", ModuleFolder.Main.RelativePath() + "/" + Seed + "Main.cs",
+            ModuleFolder.HotFix.RelativePath() + "/Game.HotFix.asmref", HotFixTemplate,
+            ModuleFolder.Editor.RelativePath() + "/Game.Editor.asmref", ModuleFolder.Test.RelativePath() + "/Game.Test.asmref", ModuleFolder.Test.RelativePath() + "/" + Seed + "Tests.cs",
+            ResourcePackageName.Res.RelativePath() + "/.gitkeep", ResourcePackageName.Raw.RelativePath() + "/.gitkeep", ModuleFolder.Resources.RelativePath() + "/.gitkeep"
         };
 
         internal static bool CanCreateIn(string folder) => Directory.Exists(folder);
@@ -62,7 +63,7 @@ namespace Shit.Editor.Templates
         {
             string target = FindModule(folder, out string prefix);
             if (target == null)
-                throw new ArgumentException("请选择已有模块包或模板目录，如 runtime、runtime/main、editor、test 或 assets。");
+                throw new ArgumentException("请选择已有模块包或模板目录，如 runtime、runtime/core、runtime/main、editor、test 或 assets。");
             var files = TemplateFiles.Where(file => file != "module.json" &&
                 file.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
             WriteFiles(target, new DirectoryInfo(target).Name, files, true);
@@ -119,16 +120,15 @@ namespace Shit.Editor.Templates
 
         private static string FindTemplates(string folder)
         {
-            for (var current = new DirectoryInfo(folder); current != null; current = current.Parent)
-            {
-                string candidate = Path.Combine(current.FullName, "Tools", "ModuleMenu", "ModuleTemplate");
-                if (Directory.Exists(candidate)) return candidate;
-            }
+            string root = RepositoryConfig.FindRoot(folder);
 #if UNITY_EDITOR
-            // Local Unity packages can live outside the project tree.
-            return Path.Combine(UnityEngine.Application.dataPath, "../../Tools/ModuleMenu/ModuleTemplate");
+            if (root == null || !File.Exists(Path.Combine(root, "Repository.config")))
+                root = UnityEngine.Application.dataPath;
+            return Path.Combine(RepositoryConfig.GetPath(root, "Tools"), "ModuleMenu", "ModuleTemplate");
 #else
-            return null;
+            if (root == null || !File.Exists(Path.Combine(root, "Repository.config"))) return null;
+            string path = Path.Combine(RepositoryConfig.GetPath(root, "Tools"), "ModuleMenu", "ModuleTemplate");
+            return Directory.Exists(path) ? path : null;
 #endif
         }
 

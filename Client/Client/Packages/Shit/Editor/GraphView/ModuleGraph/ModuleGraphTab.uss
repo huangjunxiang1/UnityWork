@@ -118,3 +118,13 @@
 .folder-button, .relation-button { min-height: 24px; margin: 2px 4px 2px 0; }
 .manifest-button { min-height: 27px; margin: 6px 0 2px; }
 .module-details .unity-scroll-view__content-container { padding-bottom: 10px; }
+
+.module-sources { min-width: 235px; padding: 9px 10px; }
+.module-sources .source-row { flex-direction: row; align-items: center; margin: 4px 0; }
+.module-sources .source-card { flex-shrink: 0; background-color: var(--module-soft); border-radius: 5px; padding: 5px 7px 8px; margin: 3px 0; }
+.module-sources .unity-base-field__label { min-width: 34px; width: 34px; }
+.module-sources .source-message { white-space: normal; flex-shrink: 1; margin: 4px 0; font-size: 13px; }
+.module-sources .unity-foldout__text { white-space: normal; }
+.module-sources .source-folder { min-height: 25px; color: var(--module-ink); -unity-font-style: bold; }
+.module-sources .source-folder-icon { width: 16px; height: 16px; margin-right: 5px; }
+.module-sources .flat-view .unity-button { display: none; }

@@ -11,7 +11,7 @@ internal class KVWatcherTest
     {
         a = 0;
         SObject o = new();
-        Game.World.AddChild(o);
+        _main.Root.AddChild(o);
 
         Game.Update();
         if (a != 0) throw new Exception();

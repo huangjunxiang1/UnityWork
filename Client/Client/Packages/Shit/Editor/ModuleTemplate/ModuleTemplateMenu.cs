@@ -44,7 +44,7 @@ namespace Shit.Editor.Templates
 
         private static string PhysicalFolder(string path)
         {
-            if (!AssetDatabase.IsValidFolder(path))
+            if (!AssetDatabase.IsValidFolder(path) || !ModulePaths.Writable(path))
                 return null;
             if (path == "Assets" || path.StartsWith("Assets/", StringComparison.Ordinal))
                 return Path.GetFullPath(path);

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "UI 框架",
+  "dependencies": ["Unity.Framework"],
+  "description": "管理界面生命周期、层级、输入与加载状态，提供 UI Toolkit、FairyGUI 和 UGUI 的通用界面基类。"
+}

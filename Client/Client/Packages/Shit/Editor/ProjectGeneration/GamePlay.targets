@@ -51,20 +51,51 @@
             .Where(e => e.Name == "Reference" || e.Name == "UpmProjectReference")
             .GroupBy(e => e.ToString()).Select(g => g.First());
         view.Add(new XElement("ItemGroup", dependencies));
-        var items = new XElement("ItemGroup",
-            new XElement("Compile", new XAttribute("Include", "Assets/Game/**/*.cs"),
-                new XAttribute("Exclude", "Assets/Game/Assemblies/*/AssemblyInfo.cs")),
-            new XElement("None", new XAttribute("Include", "Assets/Game/**/*"),
-                new XAttribute("Exclude", "@(Compile);**/*.meta;**/.gitkeep;**/*.gen.csproj")));
-        foreach (var manifest in Directory.GetFiles(Path.Combine(Root, "Assets/Game"), "module.json", SearchOption.AllDirectories).OrderBy(p => p))
+        // Rebase Unity's actual assembly inputs. A package's own asmdef stays in its own project.
+        var items = new XElement("ItemGroup");
+        for (int i = 0; i < inputs.Length; i++)
         {
-            foreach (var child in new[] { "runtime/main", "runtime/hotfix", "editor", "test", "assets/res", "assets/raw", "assets/Resources" })
+            var origin = Path.GetDirectoryName(Path.Combine(Root, paths[i]));
+            Func<string,string> rebase = pattern =>
+            {
+                var slash = pattern.Replace('\\', '/');
+                int wildcard = slash.IndexOfAny(new[] { '*', '?' });
+                int split = wildcard < 0 ? slash.Length : slash.LastIndexOf('/', wildcard) + 1;
+                var full = Path.GetFullPath(Path.Combine(origin, slash.Substring(0, split)));
+                string prefix = full.StartsWith(Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    ? full.Substring(Root.Length + 1) : full;
+                return prefix.Replace('\\', '/').TrimEnd('/') + (wildcard < 0 ? "" : "/" + slash.Substring(split));
+            };
+            foreach (var compile in inputs[i].Elements("ItemGroup").Elements("Compile").Where(c => c.Attribute("Include") != null))
+            {
+                string include = string.Join(";", ((string)compile.Attribute("Include")).Split(';').Select(rebase));
+                var excludes = ((string)compile.Attribute("Exclude") ?? "").Split(';').Where(p => p.Length > 0).Select(rebase);
+                items.Add(new XElement("Compile", new XAttribute("Include", include),
+                    new XAttribute("Exclude", string.Join(";", excludes.Concat(new[] { "Assets/Game/Assemblies/*/AssemblyInfo.cs", "@(Compile)" })))));
+            }
+        }
+        var roots = new List<string> { "Assets/Game" };
+        var manifests = new[] { "Assets", "Packages" }.Select(p => Path.Combine(Root, p)).Where(Directory.Exists)
+            .SelectMany(p => Directory.GetFiles(p, "module.json", SearchOption.AllDirectories))
+            .OrderBy(p => p.Length).ThenBy(p => p, StringComparer.Ordinal);
+        foreach (var manifest in manifests)
+        {
+            var dir = Path.GetDirectoryName(manifest).Substring(Root.Length + 1).Replace('\\', '/');
+            if (!roots.Any(parent => dir == parent || dir.StartsWith(parent + "/", StringComparison.Ordinal)))
+                roots.Add(dir);
+            // Shit.Runtime owns the partial Game declaration. Only add browse items here.
+            if (Directory.Exists(Path.Combine(Path.GetDirectoryName(manifest), "runtime/core")))
+                items.Add(new XElement("None", new XAttribute("Include", dir + "/runtime/core/**/*.cs")));
+            foreach (var child in new[] { "runtime/core", "runtime/main", "runtime/hotfix", "editor", "test", "assets/res", "assets/raw", "assets/Resources" })
             {
                 var folder = Path.Combine(Path.GetDirectoryName(manifest), child);
                 if (Directory.Exists(folder))
                     items.Add(new XElement("Folder", new XAttribute("Include", folder.Substring(Root.Length + 1).Replace('\\', '/') + "/")));
             }
         }
+        items.Add(new XElement("None", new XAttribute("Include", string.Join(";", roots.Select(p => p + "/**/*"))),
+            new XAttribute("Exclude", "@(Compile);**/*.cs;**/*.meta;**/.gitkeep;**/*.gen.csproj")));
+        items.Add(new XElement("None", new XAttribute("Include", "Assets/Game/Assemblies/*/AssemblyInfo.cs")));
         view.Add(items);
         view.Add(new XElement("Import", new XAttribute("Project", "Sdk.targets"), new XAttribute("Sdk", sdk)));
         // Direct IDE builds must not write a second Game.HotFix.dll.

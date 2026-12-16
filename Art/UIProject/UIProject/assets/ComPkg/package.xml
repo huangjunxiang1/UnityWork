@@ -8,5 +8,5 @@
     <component id="qgu27" name="btn.xml" path="/Common/btn/"/>
     <component id="pivys" name="input.xml" path="/Common/labble/"/>
   </resources>
-  <publish name="" path="..\..\..\Client\Client\Assets\Game\GamePlay\Play\UI\FGUI\assets\raw\ComPkg" packageCount="2"/>
+  <publish name="" path="..\..\..\Client\Client\Assets\Game\GamePlay\UI\FGUI\assets\raw\ComPkg" packageCount="2"/>
 </packageDescription>

@@ -1,12 +1,7 @@
 {
     "name": "Shit.Editor",
     "rootNamespace": "",
-    "references": [
-        "Unity.InputSystem",
-        "Shit.Runtime",
-        "Unity.TextMeshPro",
-        "FairyGUI"
-    ],
+    "references": ["Shit.Runtime"],
     "includePlatforms": [
         "Editor"
     ],
@@ -18,22 +13,6 @@
     ],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [
-        {
-            "name": "com.unity.fairygui",
-            "expression": "1.0.0",
-            "define": "FairyGUI"
-        },
-        {
-            "name": "com.unity.inputsystem",
-            "expression": "1.0.0",
-            "define": "InputSystem"
-        },
-        {
-            "name": "com.unity.ugui",
-            "expression": "2.0.0",
-            "define": "UGUI"
-        }
-    ],
+    "versionDefines": [],
     "noEngineReferences": false
 }

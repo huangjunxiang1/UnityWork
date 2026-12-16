@@ -1,7 +1,19 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
+for %%D in ("%~dp0.") do set "repo=%%~fD"
+:findRepo
+if exist "%repo%\.git" goto readPaths
+if exist "%repo%\.svn\" goto readPaths
+for %%D in ("%repo%\..") do (
+    if /i "%%~fD"=="%repo%" (echo Git/SVN root not found. 1>&2 & exit /b 1)
+    set "repo=%%~fD"
+)
+goto findRepo
+:readPaths
+call "%repo%\ReadRepository.cmd" Protobuf
+if errorlevel 1 exit /b 1
 
-set "PB_MODULE=%~dp0..\Client\Client\Assets\Game\GamePlay\Plugins\Protobuf"
+set "PB_MODULE=%Repo_Module%"
 set "MAIN_PROTO=%~dp0main"
 set "MAIN_OUTPUT=%PB_MODULE%\runtime\main\_Gen\pb.cs"
 set "HOT_PROTO=%~dp0hot"

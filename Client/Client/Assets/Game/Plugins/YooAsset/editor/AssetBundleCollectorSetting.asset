@@ -1,0 +1,120 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 185f6993d5150494d98da50e26cb1c25, type: 3}
+  m_Name: AssetBundleCollectorSetting
+  m_EditorClassIdentifier: 
+  ShowPackageView: 1
+  ShowEditorAlias: 0
+  UniqueBundleName: 1
+  Packages:
+  - PackageName: Res
+    PackageDesc: 
+    EnableAddressable: 1
+    SupportExtensionless: 1
+    LocationToLower: 0
+    IncludeAssetGUID: 0
+    AutoCollectShaders: 1
+    IgnoreRuleName: NormalIgnoreRule
+    Groups:
+    - GroupName: ShareAssets
+      GroupDesc:
+      AssetTags:
+      ActiveRuleName: EnableGroup
+      Collectors:
+      - CollectPath: Assets/ShareAssets/res/UI
+        CollectorGUID: 47776f8c2c2a4da6846e15b4f17ecaa9
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackSeparately
+        FilterRuleName: CollectAll
+        AssetTags:
+        UserData: UI
+      - CollectPath: Assets/ShareAssets/res/Texture
+        CollectorGUID: b8722b893038da64eb6d48457d1dc523
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackSeparately
+        FilterRuleName: CollectAll
+        AssetTags:
+        UserData: Texture
+      - CollectPath: Assets/ShareAssets/res/Model
+        CollectorGUID: 2dc4639d2ef8cfe44b225826aabece4f
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackSeparately
+        FilterRuleName: CollectPrefab
+        AssetTags:
+        UserData: model
+      - CollectPath: Assets/ShareAssets/res/Config
+        CollectorGUID: f24d28a3283d6364e83925257fc378cc
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackSeparately
+        FilterRuleName: CollectAll
+        AssetTags:
+        UserData: config
+      - CollectPath: Assets/ShareAssets/res/Scene
+        CollectorGUID: d2546404247b0bb47a39110d2fcb6dcf
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackSeparately
+        FilterRuleName: CollectScene
+        AssetTags:
+        UserData: scene
+      - CollectPath: Assets/ShareAssets/res/Other
+        CollectorGUID: 95a35e0c67caa404889bc3b40c1cd2cb
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags:
+        UserData: other
+      - CollectPath: Assets/ShareAssets/res/Shader
+        CollectorGUID: 34e3d0b953521c5469f54927bc4718f2
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags:
+        UserData: shader
+    - GroupName: Module
+      GroupDesc: 
+      AssetTags: 
+      ActiveRuleName: UnityWorkModuleGroup
+      Collectors: []
+  - PackageName: Raw
+    PackageDesc: 
+    EnableAddressable: 1
+    SupportExtensionless: 1
+    LocationToLower: 0
+    IncludeAssetGUID: 0
+    AutoCollectShaders: 1
+    IgnoreRuleName: RawFileIgnoreRule
+    Groups:
+    - GroupName: ShareAssets
+      GroupDesc:
+      AssetTags:
+      ActiveRuleName: EnableGroup
+      Collectors:
+      - CollectPath: Assets/ShareAssets/raw/Map
+        CollectorGUID: 37f9f5360dd046cbbab866ec3dfc5523
+        CollectorType: 0
+        AddressRuleName: UnityWorkShareAssetsAddress
+        PackRuleName: PackRawFile
+        FilterRuleName: UnityWorkSharedMapFilter
+        AssetTags:
+        UserData: Map
+    - GroupName: Module
+      GroupDesc: 
+      AssetTags: 
+      ActiveRuleName: UnityWorkModuleGroup
+      Collectors: []

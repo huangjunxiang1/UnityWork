@@ -12,8 +12,9 @@ public class Tool
     {
         var modules = GameModuleCatalog.Discover();
         ModuleResourceProvider.Current?.ValidateCollection();
-        foreach (var module in modules.Where(m => !m.IsGroup))
+        foreach (var module in modules.Where(m => !m.IsGroup && !m.IsReadOnly))
         {
+            foreach (var folder in module.CoreFolders) CheckModuleReference(folder, "Shit.Runtime");
             foreach (var folder in module.MainFolders) CheckModuleReference(folder, "Game.Main");
             foreach (var folder in module.HotFixFolders)
             {
@@ -30,6 +31,7 @@ public class Tool
 
     private static void CheckModuleReference(string folder, string assembly)
     {
+        folder = GameModuleCatalog.PhysicalPath(folder);
         if (!Directory.Exists(folder)) return;
         var references = Directory.GetFiles(folder, "*.asmref");
         if (references.Length != 1)

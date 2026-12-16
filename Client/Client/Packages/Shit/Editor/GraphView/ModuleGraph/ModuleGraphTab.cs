@@ -289,10 +289,12 @@ namespace Shit.Editor
                 layoutRows = graph.schedule.Execute(LayoutRows);
                 AddToClassList("module-graph-page");
                 EnableInClassList("light", !EditorGUIUtility.isProSkin);
-                var styleSheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(AssetDatabase.GUIDToAssetPath("facdc03726a5457c8448cb4f27d52e0a"));
+                var styleSheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(Path.ChangeExtension(GameModuleCatalog.ScriptPath(), ".uss"));
                 if (styleSheet != null) styleSheets.Add(styleSheet);
                 style.flexGrow = 1;
                 var tools = new Toolbar();
+                var sourcesToggle = new ToolbarToggle { text = "模块来源", value = true };
+                tools.Add(sourcesToggle);
                 summary.AddToClassList("module-summary");
                 tools.style.flexShrink = 0;
                 summary.style.flexGrow = 1;
@@ -303,7 +305,7 @@ namespace Shit.Editor
                     var button = new ToolbarButton(action) { text = text };
                     tools.Add(button);
                 }
-                ToolButton("刷新", Refresh);
+                ToolButton("刷新", () => { GameModuleCatalog.Invalidate(); Refresh(); });
                 ToolButton("重置布局", () =>
                 {
                     File.Delete(LayoutPath);
@@ -315,9 +317,19 @@ namespace Shit.Editor
                 ToolButton("100%", ResetView);
                 ToolButton("适配画布", () => graph.FrameAll());
                 Add(tools);
+                var workspace = new TwoPaneSplitView(0, 320, TwoPaneSplitViewOrientation.Horizontal);
+                workspace.style.flexGrow = 1;
+                Add(workspace);
+                workspace.Add(new ModuleSourcesPanel());
                 var split = new TwoPaneSplitView(1, DetailWidth, TwoPaneSplitViewOrientation.Horizontal);
                 split.style.flexGrow = 1;
-                Add(split);
+                split.style.minWidth = 0;
+                workspace.Add(split);
+                sourcesToggle.RegisterValueChangedCallback(evt =>
+                {
+                    if (evt.newValue) workspace.UnCollapse();
+                    else workspace.CollapseChild(0);
+                });
                 details.AddToClassList("module-details");
                 graph.style.flexGrow = 1;
                 graph.SetupZoom(.25f, 3f);
@@ -535,7 +547,18 @@ namespace Shit.Editor
                 if (saved?.paths == null || saved.offsets == null || saved.paths.Count != saved.offsets.Count) return;
                 offsets.Clear();
                 for (int i = 0; i < saved.paths.Count; i++)
-                    if (!string.IsNullOrEmpty(saved.paths[i])) offsets[saved.paths[i]] = saved.offsets[i];
+                {
+                    string path = saved.paths[i];
+                    if (string.IsNullOrEmpty(path)) continue;
+                    // Layouts made before project-wide discovery used root-relative keys.
+                    if (!path.StartsWith("Assets/", StringComparison.Ordinal) && !path.StartsWith("Packages/", StringComparison.Ordinal))
+                    {
+                        var matches = modules.Where(m => m.ModulePath.EndsWith("/" + path, StringComparison.Ordinal)).Take(2).ToArray();
+                        if (matches.Length != 1) continue;
+                        path = matches[0].ModulePath;
+                    }
+                    offsets[path] = saved.offsets[i];
+                }
             }
 
             private void EnableDrag(VisualElement handle, GraphElement element, string path)
@@ -906,28 +929,29 @@ namespace Shit.Editor
             {
                 var files = assets?[module.Name].ToArray() ?? Array.Empty<ModuleAsset>();
                 if (assetError != null) parent.Add(new HelpBox(assetError, HelpBoxMessageType.Error));
-                foreach (string bucket in new[] { "raw", "res" })
+                foreach (var folder in ModuleFolders.Packages)
                 {
-                    string package = bucket == "raw" ? "Raw" : "Res";
+                    string bucket = folder.FolderName();
+                    string package = folder.ToString();
                     var collected = files.Where(a => string.Equals(a.Package, package, StringComparison.OrdinalIgnoreCase)).ToArray();
                     var region = new VisualElement();
                     var menu = CreateSuffixMenu(module, region, bucket);
                     var extensions = module.Extensions(bucket);
                     if (!menu.enabledSelf && extensions.Length == 0 && collected.Length == 0 &&
-                        !module.ResourceFolders.Any(folder => Path.GetFileName(folder) == bucket)) continue;
+                        !module.ResourceFolders.Any(path => Path.GetFileName(path) == bucket)) continue;
 
                     AddResourceRegion(parent, region, package, collected, module, inspector, menu, extensions);
                 }
 
-                foreach (var folder in module.Folders.Where(f => f.label == "assets/Resources"))
+                foreach (var folder in module.Folders.Where(f => f.label == ModuleFolder.Resources.RelativePath()))
                 {
                     var builtIn = AssetDatabase.FindAssets("", new[] { folder.path })
                         .Select(AssetDatabase.GUIDToAssetPath)
                         .Where(path => !AssetDatabase.IsValidFolder(path) && path.StartsWith(folder.path + "/", StringComparison.Ordinal))
                         .Distinct().OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                        .Select(path => new ModuleAsset(module.Name, path, "Resources",
+                        .Select(path => new ModuleAsset(module.Name, path, nameof(ModuleFolder.Resources),
                             Path.ChangeExtension(path.Substring(folder.path.Length + 1), null))).ToArray();
-                    AddResourceRegion(parent, new VisualElement(), "Resources", builtIn, module, inspector);
+                    AddResourceRegion(parent, new VisualElement(), nameof(ModuleFolder.Resources), builtIn, module, inspector);
                 }
             }
 
@@ -957,7 +981,7 @@ namespace Shit.Editor
                         return;
                     }
                 }
-                region.Add(Section(module, inspector, "assets/" + package, $"引用资源（{files.Length}）", content =>
+                region.Add(Section(module, inspector, ModuleFolders.Assets + "/" + package, $"引用资源（{files.Length}）", content =>
                 {
                     if (files.Length == 0) content.Add(StyledLabel("暂无资源", "muted"));
                     foreach (var group in files.GroupBy(a => Path.GetExtension(a.Path).ToLowerInvariant()).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -1005,7 +1029,9 @@ namespace Shit.Editor
                 details.Clear();
                 if (changed) details.scrollOffset = Vector2.zero;
                 details.Add(StyledLabel(module.DisplayName, "detail-title"));
+                if (module.IsReadOnly) details.Add(StyledLabel("只读包 · 可查看资源和依赖", "detail-id"));
                 details.Add(StyledLabel($"{(module.IsGroup ? "模块组" : "模块包")}   ·   {module.ModulePath}", "detail-id"));
+                if (!module.IsGroup) details.Add(StyledLabel("版本  " + (module.Version ?? "未设置"), "detail-text"));
                 details.Add(StyledLabel(module.Description, "detail-text"));
                 if (module.Features.Length > 0)
                 {
@@ -1050,14 +1076,14 @@ namespace Shit.Editor
 
             private ToolbarMenu CreateSuffixMenu(GameModuleManifest module, VisualElement parent, string bucket)
             {
-                var suffixes = new ToolbarMenu { text = "选择引用资源", tooltip = $"选择 assets/{bucket} 的收集后缀" };
+                var suffixes = new ToolbarMenu { text = "选择引用资源", tooltip = $"选择 {ModuleFolders.Assets}/{bucket} 的收集后缀" };
                 var present = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string folder in module.ResourceFolders.Where(path => Path.GetFileName(path) == bucket))
-                    foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                    foreach (var file in Directory.EnumerateFiles(ModulePaths.Physical(folder), "*", SearchOption.AllDirectories))
                     {
                         string ext = Path.GetExtension(file).ToLowerInvariant();
                         if (ext.Length > 1 && ext != ".meta" && !present.Contains(ext) &&
-                            GameModuleCatalog.FindResourceOwner(file.Replace('\\', '/'))?.ModulePath == module.ModulePath)
+                            GameModuleCatalog.FindResourceOwner(ModulePaths.Virtual(file))?.ModulePath == module.ModulePath)
                             present.Add(ext);
                     }
                 var available = new SortedSet<string>(present, StringComparer.OrdinalIgnoreCase);
@@ -1076,7 +1102,13 @@ namespace Shit.Editor
                 if (available.Count == 0)
                 {
                     suffixes.text = "暂无可选资源";
-                    suffixes.tooltip = $"assets/{bucket} 中暂无可选后缀";
+                    suffixes.tooltip = $"{ModuleFolders.Assets}/{bucket} 中暂无可选后缀";
+                    suffixes.SetEnabled(false);
+                }
+                if (module.IsReadOnly)
+                {
+                    suffixes.text = "只读包";
+                    suffixes.tooltip = module.ManifestPath;
                     suffixes.SetEnabled(false);
                 }
                 suffixes.AddToClassList("suffix-menu");

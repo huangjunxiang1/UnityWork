@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <RepoRoot>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'Repository.config'))</RepoRoot>
+    <RepoConfig Condition="Exists('$(RepoRoot)/.git') Or Exists('$(RepoRoot)/.svn')">$([System.IO.File]::ReadAllText('$(RepoRoot)/Repository.config'))</RepoConfig>
+    <RepoClient>$(RepoRoot)/$([System.Text.RegularExpressions.Regex]::Match('$(RepoConfig)', '(?m)(?&lt;=^Client=)[^\r\n]+').Value)</RepoClient>
+    <RepoShit>$(RepoClient)/Packages/Shit</RepoShit>
+    <RepoConfigSource>$(RepoShit)/Editor/Util/RepositoryConfig.cs</RepoConfigSource>
+  </PropertyGroup>
+  <Target Name="ValidateRepositoryConfig" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(RepoClient)/Assets')" Text="Check Client in Git/SVN root Repository.config" />
+  </Target>
+</Project>

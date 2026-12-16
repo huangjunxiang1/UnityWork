@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "寻路",
+  "description": "在矩形、六边形网格或场景节点图上规划路线，驱动角色沿路径移动。",
+  "features": [
+    "网格 A*、广度优先搜索和 Burst Job",
+    "场景节点连线、网格代价编辑与地图读写",
+    "GPU 寻路 Compute Shader"
+  ],
+  "dependencies": ["Unity.Framework", "Serialization", "maths", "Movement"],
+  "collect": {"res":[".mat"]}
+}

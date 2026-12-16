@@ -1,11 +1,36 @@
 @echo off
 setlocal DisableDelayedExpansion
+pushd "%~dp0" || goto startFailed
+call :run
+set "result=%errorlevel%"
+popd
+goto finish
+
+:startFailed
+set "result=1"
+:finish
+if not "%result%"=="0" echo [ERROR] %~nx0 failed with exit code %result%. 1>&2
+if /i not "%~1"=="--no-pause" pause
+exit /b %result%
+
+:run
+for %%D in ("%~dp0.") do set "repo=%%~fD"
+:findRepo
+if exist "%repo%\.git" goto readPaths
+if exist "%repo%\.svn\" goto readPaths
+for %%D in ("%repo%\..") do (
+    if /i "%%~fD"=="%repo%" (echo Git/SVN root not found. 1>&2 & exit /b 1)
+    set "repo=%%~fD"
+)
+goto findRepo
+:readPaths
+call "%repo%\ReadRepository.cmd"
+if errorlevel 1 exit /b 1
 set "type=CombineLanguage"
 set "excelPath=%~dp0"
-set "client=%~dp0..\..\Client"
-set "toolDir=%client%\Tools\ExcelToDB"
+set "toolDir=%Repo_Tools%\ExcelToDB"
 
 dotnet publish "%toolDir%\ExcelToDB\ExcelToDB.csproj" -c Release --nologo
-if errorlevel 1 exit /b %errorlevel%
+if not "%errorlevel%"=="0" exit /b %errorlevel%
 dotnet "%toolDir%\bin\ExcelToDB.dll"
 exit /b %errorlevel%

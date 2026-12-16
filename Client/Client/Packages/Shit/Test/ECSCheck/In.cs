@@ -13,7 +13,7 @@ internal static class In
             v = 0;
 
             var o = new o1();
-            Game.World.AddChild(o);
+            _main.Root.AddChild(o);
 
             if (v != 2)
                 throw new System.Exception();
@@ -48,7 +48,7 @@ internal static class In
             Game.Update();
             if (v != 7)
                 throw new System.Exception();
-            Game.World.AddChild(o);
+            _main.Root.AddChild(o);
             if (v != 10)
                 throw new System.Exception();
             o.Dispose();

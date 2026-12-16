@@ -14,9 +14,24 @@ internal sealed class GameModuleProjectPostprocessor : AssetPostprocessor
     internal static string OnGeneratedCSProject(string path, string content)
     {
         if (path.EndsWith(".gen.csproj", StringComparison.OrdinalIgnoreCase)) return content;
-        if (Path.GetFileNameWithoutExtension(path) == "Game.HotFix")
+        string projectName = Path.GetFileNameWithoutExtension(path);
+        if (projectName == "Shit.Runtime")
         {
-            var folders = GameModuleCatalog.ManifestPaths()
+            // Keep the compiler inputs intact. GamePlay already shows the module tree.
+            var project = XDocument.Parse(content, LoadOptions.PreserveWhitespace);
+            var ns = project.Root.Name.Namespace;
+            string core = "/" + ModuleFolder.Core.RelativePath() + "/";
+            foreach (var item in project.Root.Elements(ns + "ItemGroup").Elements())
+            {
+                var include = (string)item.Attribute("Include");
+                if (include != null && include.Replace('\\', '/').Contains(core))
+                    item.SetElementValue(ns + "Visible", "false");
+            }
+            content = project.ToString(SaveOptions.DisableFormatting);
+        }
+        if (projectName == "Game.HotFix")
+        {
+            var folders = GameModuleCatalog.ManifestPaths().Where(path => File.Exists(path))
                 .Select(manifest => Path.GetDirectoryName(manifest).Replace('\\', '/'));
             var indexedAssemblies = CompilationPipeline.GetAssemblies(AssembliesType.Editor)
                 .Where(assembly => GamePlayProjectName.IsBrowseOnlyAssembly(assembly.name))
@@ -24,7 +39,7 @@ internal sealed class GameModuleProjectPostprocessor : AssetPostprocessor
             var sources = indexedAssemblies.SelectMany(assembly => assembly.sourceFiles.Append(
                 CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name)));
             content = ModuleProjectPostprocessor.IncludeModuleFolders(path, content, folders,
-                sources.Prepend(GameModuleCatalog.Root + "/_Gen/**/*"));
+                sources.Prepend(GameModuleCatalog.GameRoot + "/_Gen/**/*"));
             content = IncludeDesignTimeSources(content, indexedAssemblies);
         }
         return GamePlayProjectName.OnGeneratedProject(path, content);
@@ -60,7 +75,7 @@ internal sealed class GameModuleProjectPostprocessor : AssetPostprocessor
             references.Add(assembly.name);
             items.Add(new XElement(ns + "Reference", new XAttribute("Remove", assembly.name)));
             // Assembly-level attributes belong to their original binary. Keep that file browsable.
-            string assemblyInfo = $"{GameModuleCatalog.Root}/Assemblies/{assembly.name}/AssemblyInfo.cs";
+            string assemblyInfo = $"{GameModuleCatalog.GameRoot}/Assemblies/{assembly.name}/AssemblyInfo.cs";
             foreach (string file in assembly.sourceFiles.Select(path => path.Replace('\\', '/')).OrderBy(path => path, StringComparer.Ordinal))
                 if (file != assemblyInfo)
                     sources.Add(new XElement(ns + indexedSource, new XAttribute("Include", file)));

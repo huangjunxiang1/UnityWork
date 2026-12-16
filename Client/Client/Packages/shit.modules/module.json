@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "type": "group",
+  "displayName": "通用模块包",
+  "description": "跨项目共享包"
+}

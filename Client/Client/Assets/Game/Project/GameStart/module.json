@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "游戏启动",
+  "description": "从启动场景显示加载界面，准备资源包并进入热更新代码。",
+  "features": [
+    "使用内置 TUI 启动界面显示加载进度和启动错误",
+    "在远端资源模式下检查开放状态和最低客户端版本",
+    "资源包就绪后调用 Game.HotFix 的 Program.Main，初始化框架并派发游戏准备和启动事件"
+  ],
+  "dependencies": ["Unity.Framework", "YooAsset", "HybridCLR"]
+}

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "移动与数值",
+  "description": "提供实体移动组件、移动属性和数值来源定义，支持按方向、路径或指定的 UTC 时间段移动。",
+  "dependencies": ["Unity.Framework"],
+  "features": [
+    "按方向和速度持续移动",
+    "沿折线或 Catmull–Rom 曲线移动，可等待完成或中止移动",
+    "根据 UTC 起止时间同步位置与朝向",
+    "定义移动速度、转向速度和数值来源，供各模块读写 KVComponent"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "二进制序列化",
+  "description": "通过 DBuffer 在流或字节数组中读写二进制数据。",
+  "features": [
+    "读写基础类型、向量和数组",
+    "对 int 和 long 使用变长整数编码"
+  ]
+}

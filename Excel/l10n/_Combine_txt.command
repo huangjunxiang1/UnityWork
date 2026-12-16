@@ -2,9 +2,18 @@
 set -eu
 type=CombineLanguage
 excelPath=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)
-client=$excelPath/../../Client
+repo=$excelPath
+while [ ! -e "$repo/.git" ] && [ ! -d "$repo/.svn" ]; do
+    [ "$repo" != / ] || { echo "Git/SVN root not found" >&2; exit 1; }
+    repo=$(dirname "$repo")
+done
+read_path() {
+    value=$(sed -n "s/^$1=//p" "$repo/Repository.config" | tr -d '\r')
+    [ -n "$value" ] || { echo "Missing $1 in $repo/Repository.config" >&2; exit 1; }
+    printf '%s/%s\n' "$repo" "$value"
+}
 export type excelPath
-toolDir=$client/Tools/ExcelToDB
+toolDir=$(read_path Tools)/ExcelToDB
 
 dotnet publish "$toolDir/ExcelToDB/ExcelToDB.csproj" -c Release --nologo
 exec dotnet "$toolDir/bin/ExcelToDB.dll"

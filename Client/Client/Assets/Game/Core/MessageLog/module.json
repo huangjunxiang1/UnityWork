@@ -1,6 +1,0 @@
-{
-  "schemaVersion": 2,
-  "name": "",
-  "displayName": "消息日志",
-  "description": "监听网络消息的发送和接收事件，在启用调试日志时输出消息类型与 JSON 内容。"
-}

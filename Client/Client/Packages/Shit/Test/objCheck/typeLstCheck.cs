@@ -13,13 +13,13 @@ internal class TypeLstCheck
         o1 v_o2 = new();
         o1 v_o3 = new() { Group = 2 };
 
-        Game.World.AddChild(v_o1);
-        Game.World.AddChild(v_o2);
-        Game.World.AddChild(v_o3);
+        _main.Root.AddChild(v_o1);
+        _main.Root.AddChild(v_o2);
+        _main.Root.AddChild(v_o3);
 
         o2 v2_o1 = new() { isCrucialRoot = true };
         {
-            Game.World.AddChild(v2_o1);
+            _main.Root.AddChild(v2_o1);
             v2_o1.AddChild(v_o1);
             v2_o1.AddChild(v_o2);
             v2_o1.AddChild(v_o3);

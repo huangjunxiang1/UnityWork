@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>unitywork.gameplay.module</id>
   <name>UnityWork Module</name>
-  <version>1.7.5</version>
+  <version>1.7.6</version>
   <vendor>UnityWork</vendor>
   <description>在选定文件夹下创建或补全模组，包含 runtime/main、runtime/hotfix、editor、test 及 assets 下的 res、raw、Resources。</description>
   <idea-version since-build="243"/>

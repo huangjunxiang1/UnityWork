@@ -1,7 +1,0 @@
-{
-  "schemaVersion": 2,
-  "name": "",
-  "type": "group",
-  "displayName": "Core",
-  "description": "组织跨项目复用的核心模块。"
-}

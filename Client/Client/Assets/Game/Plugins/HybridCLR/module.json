@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "热更新",
+  "description": "导出和加载热更程序集，管理 HybridCLR 的 AOT 补充元数据。",
+  "features": ["导出 Game.HotFix 和 AOT 元数据", "加载程序集并调用热更入口"],
+  "dependencies": ["Unity.Framework"],
+  "collect": {"raw":[".bytes"]}
+}

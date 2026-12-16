@@ -187,7 +187,7 @@ namespace Shit.Editor
         private Node MakeNode(string title, object userData)
         {
             var node = new AutoHeightNode { title = title, userData = userData };
-            StyleNode(node, userData is DataManager);
+            StyleNode(node, userData is IWorldGraphData);
             var details = new Foldout { text = "节点详情", value = false };
             var collapsedTint = new VisualElement { pickingMode = PickingMode.Ignore };
             collapsedTint.style.position = Position.Absolute;
@@ -200,7 +200,7 @@ namespace Shit.Editor
             {
                 var latest = GetLatestAccess(userData);
                 IDictionary members = userData is SObject entity ? entity._components :
-                    userData is DataManager manager ? manager._dataMap : null;
+                    userData is IWorldGraphData manager ? manager.Entries : null;
                 if (members != null)
                     foreach (DictionaryEntry member in members)
                         if (member.Value != null) latest = latest.Merge(GetLatestAccess(member.Value));
@@ -249,8 +249,8 @@ namespace Shit.Editor
         {
             if (value is SObject entity)
                 return $"GID {entity.gid}  ·  Actor {entity.ActorId}\n{entity._components?.Count ?? 0} 个组件";
-            if (value is DataManager data)
-                return $"{data._dataMap?.Count ?? 0} 项数据";
+            if (value is IWorldGraphData data)
+                return $"{data.Entries?.Count ?? 0} 项数据";
             return value.GetType().Name;
         }
 
@@ -307,8 +307,8 @@ namespace Shit.Editor
                 IDictionary entries = null;
                 if (userData is SObject s)
                     entries = s._components;
-                else if (userData is DataManager d)
-                    entries = d._dataMap;
+                else if (userData is IWorldGraphData d)
+                    entries = d.Entries;
 
                 if (entries == null || entries.Count == 0)
                 {
