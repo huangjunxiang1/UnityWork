@@ -1,4 +1,7 @@
-﻿using System;
+﻿#if UNITY_6000_7_OR_NEWER || Native
+#define PATHFINDING_NATIVE
+#endif
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -8,7 +11,7 @@ using Unity.Mathematics;
 using UnityEngine;
 
 
-#if Native
+#if PATHFINDING_NATIVE
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 #endif
@@ -57,7 +60,7 @@ public class AStarData
         this.hexParityType = hexParityType;
         this.hexFacingType = hexFacingType;
 
-#if Native
+#if PATHFINDING_NATIVE
         if (width > 0 && height > 0)
         {
             int len = width * height;
@@ -85,7 +88,7 @@ public class AStarData
         this.size = buffer.Readint2();
         buffer.Readint();
 
-#if Native
+#if PATHFINDING_NATIVE
         if (size.x > 0 && size.y > 0)
         {
             int len = size.x * size.y;
@@ -107,7 +110,7 @@ public class AStarData
     public static readonly AStarData Empty = new AStarData(0, 0, Array.Empty<byte>(), 0, 1);
 
     public int2 size { get; private set; }
-#if Native
+#if PATHFINDING_NATIVE
     public UnsafeList<AStarGrid> data;
 #else
     public AStarGrid[] data { get; private set; }
@@ -311,7 +314,7 @@ public class AStarData
 
     public void Dispose()
     {
-#if Native
+#if PATHFINDING_NATIVE
         data.Dispose();
 #endif
     }

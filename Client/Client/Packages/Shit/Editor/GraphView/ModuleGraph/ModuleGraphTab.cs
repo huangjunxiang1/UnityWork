@@ -330,7 +330,10 @@ namespace Shit.Editor
             private const float FramePadding = 36;
             private const float DetailWidth = 386;
             private readonly DependencyGraph graph = new DependencyGraph();
+            private readonly Label emptyGraph = new Label("尚未发现模块\n\n在 Project 窗口右键文件夹，选择「创建模组」\n或在左侧「Git 仓库」添加 Git 来源，再点击「刷新 Git」");
+#if UNITY_7000_0_OR_NEWER
             private Font moduleFont;
+#endif
             private readonly ScrollView details = new ScrollView();
             private readonly ModuleSourcesPanel sources;
             private readonly ToolbarToggle inspect = new ToolbarToggle { text = "模块详情", value = true };
@@ -401,7 +404,7 @@ namespace Shit.Editor
                     var button = new ToolbarButton(action) { text = text };
                     tools.Add(button);
                 }
-                ToolButton("刷新", () => { GameModuleCatalog.Invalidate(); Refresh(); });
+                ToolButton("刷新", RefreshCatalog);
                 ToolButton("重置布局", () =>
                 {
                     File.Delete(LayoutPath);
@@ -417,7 +420,9 @@ namespace Shit.Editor
                 var workspace = new TwoPaneSplitView(0, 320, TwoPaneSplitViewOrientation.Horizontal);
                 workspace.style.flexGrow = 1;
                 Add(workspace);
-                sources = new ModuleSourcesPanel(SelectModule);
+                sources = new ModuleSourcesPanel(SelectModule, QueueProjectRefresh);
+                // Unregistered downloads do not trigger Unity's projectChanged event.
+                schedule.Execute(CheckInstalledFiles).Every(1000);
                 workspace.Add(sources);
                 var split = new TwoPaneSplitView(1, DetailWidth, TwoPaneSplitViewOrientation.Horizontal);
                 split.style.flexGrow = 1;
@@ -444,6 +449,13 @@ namespace Shit.Editor
                 var grid = new GridBackground();
                 graph.Insert(0, grid);
                 grid.StretchToParentSize();
+                emptyGraph.pickingMode = PickingMode.Ignore;
+                emptyGraph.style.display = DisplayStyle.None;
+                emptyGraph.style.unityTextAlign = TextAnchor.MiddleCenter;
+                emptyGraph.style.whiteSpace = WhiteSpace.Normal;
+                emptyGraph.style.fontSize = 15;
+                emptyGraph.StretchToParentSize();
+                graph.hierarchy.Add(emptyGraph);
                 graph.RegisterCallback<GeometryChangedEvent>(_ =>
                 {
                     if (!initialViewSet) graph.schedule.Execute(SetInitialView);
@@ -468,16 +480,40 @@ namespace Shit.Editor
                 });
                 RegisterCallback<AttachToPanelEvent>(_ =>
                 {
+                    UnityEditor.PackageManager.Events.registeredPackages += PackagesChanged;
                     EditorApplication.projectChanged += QueueProjectRefresh;
                     RefreshProject();
                 });
                 RegisterCallback<DetachFromPanelEvent>(_ =>
                 {
+                    UnityEditor.PackageManager.Events.registeredPackages -= PackagesChanged;
                     SaveLayout();
                     EditorApplication.projectChanged -= QueueProjectRefresh;
                     EditorApplication.delayCall -= RefreshProject;
+#if UNITY_7000_0_OR_NEWER
                     ReleaseFont();
+#endif
                 });
+            }
+
+            private void PackagesChanged(UnityEditor.PackageManager.PackageRegistrationEventArgs _) => QueueProjectRefresh();
+
+            private DateTime installedRootTime;
+            private string[] installedFiles = Array.Empty<string>();
+
+            private void CheckInstalledFiles()
+            {
+                if (EditorApplication.isUpdating || EditorApplication.isCompiling || sources.Busy) return;
+                if (Directory.GetLastWriteTimeUtc(ModuleInstall.Root) != installedRootTime ||
+                    installedFiles.Any(path => !File.Exists(path)))
+                    RefreshCatalog();
+            }
+
+            private void RefreshCatalog()
+            {
+                GameModuleCatalog.Invalidate();
+                Refresh();
+                sources.RefreshInstalled();
             }
 
             private void QueueProjectRefresh()
@@ -486,12 +522,15 @@ namespace Shit.Editor
                 EditorApplication.delayCall += RefreshProject;
             }
 
+#if UNITY_7000_0_OR_NEWER
             private void ReleaseFont()
             {
                 style.unityFontDefinition = StyleKeyword.Null;
                 if (moduleFont != null) UnityEngine.Object.DestroyImmediate(moduleFont);
                 moduleFont = null;
             }
+
+#endif
 
             private void RefreshProject()
             {
@@ -501,6 +540,7 @@ namespace Shit.Editor
                     QueueProjectRefresh();
                     return;
                 }
+#if UNITY_7000_0_OR_NEWER
                 ReleaseFont();
                 // Use one CJK face for the page so Chinese glyphs share the primary font atlas.
                 string[] families = { "Microsoft YaHei", "微软雅黑", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC" };
@@ -512,7 +552,8 @@ namespace Shit.Editor
                     if (moduleFont != null)
                         style.unityFontDefinition = FontDefinition.FromFont(moduleFont);
                 }
-                Refresh();
+#endif
+                RefreshCatalog();
             }
 
             private void ResizeTitles()
@@ -771,6 +812,9 @@ namespace Shit.Editor
 
             private void Refresh()
             {
+                installedRootTime = Directory.GetLastWriteTimeUtc(ModuleInstall.Root);
+                installedFiles = Array.Empty<string>();
+                modules = Array.Empty<GameModuleManifest>();
                 graph.ClearSelection();
                 children = null;
                 traced = null;
@@ -788,7 +832,11 @@ namespace Shit.Editor
                 try
                 {
                     SaveLayout();
+                    emptyGraph.style.display = DisplayStyle.None;
                     modules = GameModuleCatalog.Discover();
+                    installedFiles = modules.Where(m => m.ManifestPath.StartsWith(ModuleInstall.Root, StringComparison.Ordinal))
+                        .Select(m => ModulePaths.Physical(m.ManifestPath)).ToArray();
+                    emptyGraph.style.display = modules.Length == 0 ? DisplayStyle.Flex : DisplayStyle.None;
                     RestoreLayout();
                     assetErrors.Clear();
                     collectionWarnings.Clear();
@@ -837,7 +885,7 @@ namespace Shit.Editor
                             node.Output.AddToClassList("module-title-port");
                             node.titleContainer.Add(node.Output);
                         }
-                        node.extensionContainer.Add(StyledLabel(module.ModulePath, "module-id"));
+                        node.extensionContainer.Add(StyledLabel(module.Name, "module-id"));
                         AddResources(node.extensionContainer, module, false);
                         node.RefreshExpandedState(); node.RefreshPorts();
                         node.SetPosition(new Rect(0, 0, NodeWidth, 0));
@@ -857,7 +905,11 @@ namespace Shit.Editor
                     summary.text = $"{modules.Length - packages.Count} 个模块组   ·   {packages.Count} 个模块包   ·   {packages.Values.Sum(m => m.Dependencies.Length)} 条依赖";
                     var current = modules.FirstOrDefault(m => m.ModulePath == selected) ?? modules.FirstOrDefault();
                     if (current != null) graph.AddToSelection(ElementFor(current));
-                    else details.Add(StyledLabel("尚未发现模块清单", "detail-heading"));
+                    else
+                    {
+                        selected = null;
+                        details.Add(StyledLabel("尚未发现模块清单", "detail-heading"));
+                    }
                     LayoutRows();
                 }
                 catch (Exception error)

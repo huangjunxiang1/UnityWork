@@ -6,6 +6,80 @@ using System.Xml.Linq;
 
 namespace Shit.Editor
 {
+    internal static class ModulesPackage
+    {
+        internal const string Manifest = "Packages/shit.modules/package.json";
+        const string Package = "Packages/shit.modules/";
+        const string Main = "Assets/Game/Assemblies/Game.Main/";
+
+        static string Json(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(value, Newtonsoft.Json.Formatting.Indented);
+
+        static string Assembly(string name, params string[] references)
+        {
+            bool test = name == "Game.Test";
+            var defines = new List<object>();
+            var assemblies = new List<string>(references);
+#if !UNITY_6000_7_OR_NEWER
+            if (name == "Game.Main" || name == "Game.HotFix")
+            {
+                assemblies.Add("Unity.Collections");
+                defines.Add(new { name = "com.unity.collections", expression = "1.0.0", define = "Native" });
+            }
+#endif
+#if !UNITY_6000_6_OR_NEWER
+            if (name == "Game.Main")
+            {
+                assemblies.Add("Unity.Burst");
+                defines.Add(new { name = "com.unity.burst", expression = "1.0.0", define = "Burst" });
+            }
+#endif
+#if UNITY_6000_5_OR_NEWER
+            assemblies.Remove("Unity.Mathematics");
+#endif
+            return Json(new
+            {
+                name, references = assemblies, versionDefines = defines,
+                includePlatforms = name == "Game.Main" ? Array.Empty<string>() : new[] { "Editor" },
+                allowUnsafeCode = !test, autoReferenced = !test,
+                overrideReferences = true,
+                precompiledReferences = test ? new[] { "Newtonsoft.Json.dll", "nunit.framework.dll" } : new[] { "Newtonsoft.Json.dll" }
+            });
+        }
+
+        static readonly Dictionary<string,string> files = new()
+        {
+            [Package+"Game.HotFix.asmref"] = Json(new { reference = "Game.HotFix" }),
+            [Main+"Game.Main.asmdef"] = Assembly("Game.Main", "Shit.Runtime", "Unity.Mathematics"),
+            [Package+"Assemblies/Game.HotFix/Game.HotFix.asmdef"] = Assembly("Game.HotFix", "Shit.Runtime", "Game.Main", "Unity.Mathematics"),
+            [Package+"Assemblies/Game.Editor/Game.Editor.asmdef"] = Assembly("Game.Editor", "Shit.Runtime", "Shit.Editor", "Game.Main", "Game.HotFix", "Unity.Mathematics"),
+            [Package+"Assemblies/Game.Test/Game.Test.asmdef"] = Assembly("Game.Test", "Shit.Runtime", "Game.Main", "Game.HotFix", "Unity.Mathematics", "UnityEngine.TestRunner", "UnityEditor.TestRunner"),
+            [Package+"AssemblyInfo/main/Game.Main.asmref"] = Json(new { reference = "Game.Main" }),
+            [Package+"AssemblyInfo/main/AssemblyInfo.cs"] = "[assembly: AssemblyInfoInShitRuntime]\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Game.Editor\")]\n",
+            [Package+"AssemblyInfo/hotfix/AssemblyInfo.cs"] = "[assembly: AssemblyInfoInShitRuntime(100)]\n",
+            [ModuleInstall.ConfigPath] = "<configuration>\n  <moduleSources />\n</configuration>\n",
+            [Manifest] = Json(new
+            {
+                name = "shit.modules", displayName = "Shit Modules", version = "1.0.0",
+                dependencies = new Dictionary<string,string> { ["com.shit.game"] = "1.0.0" }
+            })
+        };
+
+        internal static bool Complete => File.Exists(ModuleInstall.Root+"module.json") && files.Keys.All(File.Exists);
+
+        internal static void Install()
+        {
+            ModuleInstall.EnsureRoot();
+            foreach (var item in files)
+            {
+                if (File.Exists(item.Key)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(item.Key));
+                using var stream = new FileStream(item.Key, FileMode.CreateNew, FileAccess.Write);
+                using var writer = new StreamWriter(stream);
+                writer.Write(item.Value);
+            }
+        }
+    }
+
     internal sealed class ModuleInstall
     {
         internal const string Root = "Packages/shit.modules/Modules/";
@@ -18,7 +92,8 @@ namespace Shit.Editor
         readonly List<string> changes = new();
         readonly string staging = "Library/ModuleManager/Changes/"+Guid.NewGuid().ToString("N");
         readonly XElement next;
-        internal string Preview => string.Join("\n",changes);
+        internal IReadOnlyList<(GameModuleManifest module, ModuleGit git)> Downloads => downloads;
+        internal IReadOnlyList<string> Changes => changes;
         internal bool FilesChanged => downloads.Count+removals.Count > 0;
 
         internal ModuleInstall(XElement config,IEnumerable<GameModuleManifest> installed)
@@ -31,6 +106,10 @@ namespace Shit.Editor
         }
 
         internal bool Present(string id) => local.ContainsKey(id);
+        internal string Source(string id) => records.TryGetValue(id,out var entry) ? (string)entry.Attribute("source") : null;
+        internal string Commit(string id) => records.TryGetValue(id,out var entry) ? (string)entry.Attribute("commit") : null;
+        internal string Version(string id) => local.TryGetValue(id,out var m) ? m.Version : null;
+        internal string Replacement { get; private set; }
         internal bool Managed(string id) => Present(id) && local[id].ManifestPath.StartsWith(Root,StringComparison.Ordinal);
         // Existing source folders are kept until explicitly released by the operator.
         internal bool Direct(string id) => !Managed(id) || !records.TryGetValue(id,out var entry) ||
@@ -63,23 +142,33 @@ namespace Shit.Editor
         }
 
         internal void Install(GameModuleManifest selected,ModuleGit source,
-            List<(GameModuleManifest module,ModuleGit git)> available)
+            List<(GameModuleManifest module,ModuleGit git)> available, bool replace=false)
         {
+            bool switching = replace && Present(selected.Name);
+            if (switching)
+            {
+                var old = local[selected.Name];
+                if (!Managed(selected.Name) || old.DirectoryPath != Root+Folder(selected) ||
+                    Directory.EnumerateFiles(old.DirectoryPath,"module.json",SearchOption.AllDirectories).Skip(1).Any())
+                    throw new IOException("仅支持切换同目录且不含子模块的受管模块");
+                Replacement = old.DirectoryPath;
+                changes.Add($"将替换整个目录及本地修改  {old.Version} → {selected.Version}\n备份位置  {staging}/previous");
+            }
             var visited = new HashSet<string>(StringComparer.Ordinal);
             var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             void Resolve(GameModuleManifest module,ModuleGit git)
             {
                 if (!visited.Add(module.Name)) return;
-                if (local.TryGetValue(module.Name,out var existing)) module = existing;
+                bool replacing = switching && module.Name == selected.Name;
+                if (!replacing && local.TryGetValue(module.Name,out var existing)) module = existing;
                 else
                 {
                     if (git == null) throw new IOException("缺少来源 "+module.Name);
                     string folder = Folder(module);
                     if (!folders.Add(folder)) throw new IOException("安装目录重名 "+folder);
-                    CheckFree(Root+folder);
+                    if (!replacing) CheckFree(Root+folder);
                     downloads.Add((module,git));
-                    Record(module.Name,module.Name==selected.Name,git,module.ManifestPath);
-                    changes.Add("下载 "+module.Name+"  "+git.SourceUrl+" @ "+git.Commit.Substring(0,8));
+                    Record(module.Name,replacing ? Direct(module.Name) : module.Name==selected.Name,git,module.ManifestPath);
                 }
                 foreach (var id in module.Dependencies)
                 {
@@ -93,8 +182,7 @@ namespace Shit.Editor
                 }
             }
             if (Present(selected.Name) && !Managed(selected.Name)) throw new IOException("该模块由项目或其他包管理");
-            changes.Add("安装包  "+selected.Name);
-            Record(selected.Name,true);
+            if (!switching) Record(selected.Name,true);
             Resolve(selected,source);
         }
 
@@ -143,7 +231,7 @@ namespace Shit.Editor
         {
             foreach (var item in downloads)
             {
-                string dir = staging+"/"+Folder(item.module);
+                string dir = staging+"/incoming/"+Folder(item.module);
                 item.git.Export(item.module.ManifestPath,dir);
                 if (!File.Exists(dir+"/module.json")) throw new IOException("下载缺少清单 "+item.module.Name);
             }
@@ -151,7 +239,7 @@ namespace Shit.Editor
 
         internal static void EnsureRoot()
         {
-            if (Directory.Exists(Root)) return;
+            if (File.Exists(Root+"module.json")) return;
             Directory.CreateDirectory(Root);
             var group = new
             {
@@ -180,10 +268,11 @@ namespace Shit.Editor
             next.Save(temp);
             try
             {
+                if (Replacement != null) Move(Replacement,staging+"/previous");
                 foreach (var item in downloads)
                 {
                     string folder = Folder(item.module);
-                    Move(staging+"/"+folder,Root+folder);
+                    Move(staging+"/incoming/"+folder,Root+folder);
                 }
                 foreach (var dir in removals) Move(dir,staging+"/"+Path.GetFileName(dir));
                 if (File.Exists(ConfigPath)) File.Replace(temp,ConfigPath,staging+"/previous.config");

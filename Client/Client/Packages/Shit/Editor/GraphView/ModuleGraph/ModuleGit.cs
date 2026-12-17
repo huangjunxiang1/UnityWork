@@ -13,10 +13,32 @@ namespace Shit.Editor
     [Serializable]
     internal sealed class ModuleSource
     {
-        public bool Enabled = true;
-        public string Url = "";
-        public string Branch = "";
-        public string Root = "";
+        public string Address = "";
+
+        public static string FromConfig(string url, string root, string branch)
+        {
+            root = (root ?? "").Trim().Replace('\\','/').Trim('/');
+            branch = (branch ?? "").Trim();
+            return url.Trim() + (root.Length == 0 ? "" : "?path=/" + string.Join("/", root.Split('/').Select(Uri.EscapeDataString)))
+                + (branch.Length == 0 ? "" : "#" + branch);
+        }
+
+        public (string url, string root, string branch) Parse()
+        {
+            var parts = Address.Trim().Split('#');
+            var query = parts[0].Split('?');
+            if (parts.Length > 2 || query.Length > 2 || !ModuleGit.ValidUrl(query[0]))
+                throw new ArgumentException("请检查 Git 地址，勿包含密码或凭据。");
+            if (query.Length == 2 && (!query[1].StartsWith("path=", StringComparison.Ordinal) || query[1].Contains("&")))
+                throw new ArgumentException("目录请使用 ?path=/目录，分支放在最后。");
+            string root = query.Length == 1 ? "" : Uri.UnescapeDataString(query[1].Substring(5)).Replace('\\','/').Trim('/');
+            if (root.Split('/').Any(x=>x==".." || x==".") || root.Any(char.IsControl))
+                throw new ArgumentException("无效的仓库相对目录。");
+            string branch = parts.Length == 1 ? "" : parts[1];
+            if (parts.Length == 2 && (!Regex.IsMatch(branch,@"\A[\p{L}\p{N}_][\p{L}\p{N}_./-]*\z") || branch.Contains("..")))
+                throw new ArgumentException("请在 # 后填写分支短名。");
+            return (query[0], root, branch);
+        }
     }
 
     // Work with committed Git objects only. No checkout and no changes to the source repository.
@@ -27,6 +49,13 @@ namespace Shit.Editor
         static readonly Encoding Utf8 = new UTF8Encoding(false);
         public string SourceUrl { get; }
         public string Commit { get; private set; }
+        internal Dictionary<string,string> Versions { get; } = new Dictionary<string,string>();
+        internal ModuleGit At(string commit)
+        {
+            if (!Regex.IsMatch(commit, @"\A[0-9a-fA-F]{40}([0-9a-fA-F]{24})?\z"))
+                throw new ArgumentException("请输入完整的 Git 提交号");
+            return new ModuleGit(Path.GetDirectoryName(directory), new ModuleSource { Address=SourceUrl }, null, commit.ToLowerInvariant());
+        }
         public readonly Dictionary<string,string> Manifests = new Dictionary<string,string>(StringComparer.Ordinal);
 
         public static bool ValidUrl(string url)
@@ -39,38 +68,94 @@ namespace Shit.Editor
                  (u.Scheme == "ssh" && !u.UserInfo.Contains(":")) || (u.IsFile && u.IsLoopback && u.UserInfo.Length == 0));
         }
 
-        public ModuleGit(string cache,ModuleSource source)
+        sealed class Snapshot
         {
-            var url = SourceUrl = source.Url.Trim();
-            if (!ValidUrl(url)) throw new ArgumentException("请使用本地仓库绝对路径、HTTPS 或 SSH 地址，地址中不能含密码。");
-            string branch = source.Branch.Trim();
-            if (branch.Length != 0 && (!Regex.IsMatch(branch,@"\A[\p{L}\p{N}_][\p{L}\p{N}_./-]*\z") || branch.Contains("..")))
-                throw new ArgumentException("请填写分支短名或留空。");
-            string root = source.Root.Trim().Replace('\\','/').Trim('/');
-            if (root.Split('/').Any(x=>x==".." || x==".") || root.Any(char.IsControl)) throw new ArgumentException("无效的仓库相对目录。");
+            public string Commit;
+            public Dictionary<string,string> Versions;
+            public Dictionary<string,string> Manifests;
+        }
+
+        internal static ModuleGit Open(string cache, ModuleSource source, bool refresh)
+        {
+            source.Parse();
+            using var hash = SHA256.Create();
+            var key = BitConverter.ToString(hash.ComputeHash(Utf8.GetBytes(source.Address.Trim()))).Replace("-","");
+            var file = Path.Combine(cache, key + ".json");
+            if (!refresh)
+            {
+                if (!File.Exists(file)) return null;
+                var snapshot = Newtonsoft.Json.JsonConvert.DeserializeObject<Snapshot>(File.ReadAllText(file));
+                if (snapshot?.Manifests == null || !Regex.IsMatch(snapshot.Commit ?? "", @"\A[0-9a-f]{40}([0-9a-f]{24})?\z"))
+                    throw new InvalidDataException("目录缓存无效，请刷新 Git。");
+                return new ModuleGit(cache, source, snapshot);
+            }
+            var git = new ModuleGit(cache, source, null);
+            Directory.CreateDirectory(cache);
+            var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, Newtonsoft.Json.JsonConvert.SerializeObject(
+                    new Snapshot { Commit = git.Commit, Manifests = git.Manifests, Versions = git.Versions }), Utf8);
+                if (File.Exists(file)) File.Replace(temp, file, null);
+                else File.Move(temp, file);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+            return git;
+        }
+
+        ModuleGit(string cache,ModuleSource source, Snapshot snapshot, string pinned = null)
+        {
+            var (url, root, branch) = source.Parse();
+            SourceUrl = source.Address.Trim();
             string revision = branch.Length == 0 ? "HEAD" : "refs/heads/" + branch;
+            if (pinned != null) revision = pinned;
             local = Path.IsPathFullyQualified(url);
+            if (local) directory = url;
+            else
+            {
+                using var digest = SHA256.Create();
+                string repo = BitConverter.ToString(digest.ComputeHash(Utf8.GetBytes(url+"\n"+branch))).Replace("-","").Substring(0,24);
+                directory = Path.Combine(cache,repo);
+            }
+            if (snapshot != null)
+            {
+                Commit = snapshot.Commit;
+                if (snapshot.Versions != null)
+                    foreach (var pair in snapshot.Versions) Versions[pair.Key] = pair.Value;
+                foreach (var entry in snapshot.Manifests) Manifests.Add(entry.Key,entry.Value);
+                return;
+            }
             if (local)
             {
-                directory = url;
                 if (!Directory.Exists(directory)) throw new DirectoryNotFoundException(directory);
                 if (Run("rev-parse","--show-prefix").Trim().Length > 0) throw new Exception("请选择 Git 仓库根目录。");
                 Commit = Run("rev-parse","--verify",revision+"^{commit}").Trim();
             }
             else
             {
-                using var hash = SHA256.Create();
-                string key = BitConverter.ToString(hash.ComputeHash(Utf8.GetBytes(url+"\n"+branch))).Replace("-","").Substring(0,24);
-                directory = Path.Combine(cache,key);
                 Directory.CreateDirectory(directory);
                 Run("init","--bare","--quiet",".");
                 Run("config","remote.origin.url",url);
                 Run("config","remote.origin.promisor","true");
                 Run("config","remote.origin.partialclonefilter","blob:none");
                 // Probe before fetching. Git otherwise silently downloads every blob on unsupported servers.
-                Execute(null,true,"-c","protocol.version=2","ls-remote","--exit-code","origin",revision);
+                Execute(null,true,"-c","protocol.version=2","ls-remote","--exit-code","origin",pinned == null ? revision : "HEAD");
                 Run("fetch","--no-tags","--depth=1","--filter=blob:none","--no-recurse-submodules","origin",revision);
                 Commit = Run("rev-parse","--verify","FETCH_HEAD^{commit}").Trim();
+            }
+            if (pinned != null && Commit != pinned) throw new IOException("Git 提交与所选版本不一致");
+            if (pinned == null)
+            {
+                var refs = local
+                    ? Run("for-each-ref","--format=%(objectname)%09%(refname)%0a%(*objectname)%09%(refname)^{}","refs/heads","refs/tags")
+                    : Run("ls-remote","--heads","--tags","origin");
+                foreach (var line in refs.Split('\n'))
+                {
+                    var parts = line.TrimEnd('\r').Split('\t');
+                    if (parts.Length != 2 || parts[0].Length==0) continue;
+                    var key = parts[1].Replace("refs/tags/","标签  ").Replace("refs/heads/","分支  ").Replace("^{}","");
+                    Versions[key] = parts[0];
+                }
             }
             var files = new Dictionary<string,string>(StringComparer.Ordinal);
             foreach (var entry in Run("ls-tree","-r","-z",Commit).Split('\0'))

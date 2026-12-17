@@ -51,6 +51,8 @@ namespace Shit.Editor
         internal static string Physical(string path)
         {
             if (IsProject(path)) return path;
+            if (path.StartsWith(ModuleInstall.Root, StringComparison.Ordinal) && Package(path) == null &&
+                !path.Replace('\\','/').Split('/').Contains("..")) return path;
             var package = Package(path) ?? throw new DirectoryNotFoundException($"未注册的 Unity 包路径：{path}");
             return Path.Combine(package.resolvedPath, path.Substring(package.assetPath.Length).TrimStart('/'));
         }
@@ -80,10 +82,29 @@ namespace Shit.Editor
             throw new InvalidDataException($"无法定位 Unity 文件：{source}");
         }
 
+        internal static bool ManagedPackageRegistered => Package(ModuleInstall.Root) != null;
+
+        // Modules.config and the downloads can exist before Unity registers the embedded package.
+        internal static IEnumerable<string> InstalledManifests()
+        {
+            string root = Physical(ModuleInstall.Root);
+            if (!Directory.Exists(root)) yield break;
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden,
+                IgnoreInaccessible = false
+            };
+            foreach (var file in Directory.EnumerateFiles(root, "module.json", options))
+                yield return ModuleInstall.Root + Path.GetRelativePath(root, file).Replace('\\','/');
+        }
+
         internal static IEnumerable<string> Manifests()
         {
+            foreach (var path in InstalledManifests()) yield return path;
             foreach (var path in AssetDatabase.GetAllAssetPaths())
                 if (path.EndsWith("/module.json", StringComparison.Ordinal) &&
+                    !path.StartsWith(ModuleInstall.Root, StringComparison.Ordinal) &&
                     (IsProject(path) || Package(path) != null) && File.Exists(Physical(path)))
                     yield return path;
         }

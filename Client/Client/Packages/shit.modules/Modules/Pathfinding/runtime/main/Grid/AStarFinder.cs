@@ -1,6 +1,11 @@
+#if UNITY_6000_7_OR_NEWER || Native
+#define PATHFINDING_NATIVE
+#endif
 using Core;
 using System;
+#if PATHFINDING_NATIVE
 using Unity.Collections;
+#endif
 using Unity.Mathematics;
 
 public class AStarFinder
@@ -22,7 +27,7 @@ public class AStarFinder
     {
         this.astar = astar;
         job.data = astar.data;
-#if Native
+#if PATHFINDING_NATIVE
         if (!job.groups.IsCreated)
             job.groups = new(10, Unity.Collections.Allocator.Persistent);
         if (!job.nodes.IsCreated)
@@ -106,7 +111,7 @@ public class AStarFinder
         astar.isFinding = true;
         try
         {
-#if Native
+#if PATHFINDING_NATIVE
             Unity.Jobs.IJobExtensions.Schedule(job).Complete();
 #else
             job.Execute();
@@ -134,6 +139,7 @@ public class AStarFinder
         ret.Reverse(index, ret.Count - index);
     }
 
+#if PATHFINDING_NATIVE
     /// <summary>Appends the path to a caller-allocated list in start-to-goal order.</summary>
     public void GetGrids(NativeList<int2> ret)
     {
@@ -149,12 +155,13 @@ public class AStarFinder
             node = job.nodes[node.link];
         }
     }
+#endif
 
     public void Dispose()
     {
         job.groups.Dispose();
         job.nodes.Dispose();
-#if Native
+#if PATHFINDING_NATIVE
         job.targets.Dispose();
 #endif
     }

@@ -89,7 +89,7 @@ public sealed partial class Game
             await Awaitable.NextFrameAsync();
 #else
             int loadedFrame = Time.frameCount;
-            do { await System.Threading.Tasks.Task.Yield(); }
+            do { await global::System.Threading.Tasks.Task.Yield(); }
             while (Time.frameCount == loadedFrame && transition == request);
 #endif
             if (transition != request) return;

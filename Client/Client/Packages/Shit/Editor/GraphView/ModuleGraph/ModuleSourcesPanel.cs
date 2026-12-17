@@ -19,26 +19,63 @@ namespace Shit.Editor
         readonly ScrollView rows = new ScrollView();
         readonly ScrollView results = new ScrollView();
         readonly Label status = new Label();
-        readonly Button localTab = new Button { text="已安装" };
-        readonly Button remoteTab = new Button { text="Git 仓库" };
-        readonly List<string> report = new List<string>();
-        readonly DropdownField view = new DropdownField(new List<string> { "分组平铺", "目录树", "平铺列表" }, 0);
-        readonly List<Action> layouts = new List<Action>();
-        readonly List<Foldout> folders = new List<Foldout>();
 
-        public ModuleSourcesPanel(Action<GameModuleManifest> inspect)
+        readonly List<string> report = new List<string>();
+
+        readonly Dictionary<string,Foldout> folders = new(StringComparer.Ordinal);
+        readonly Action refreshGraph;
+        readonly Button installPackage = new Button();
+        internal bool Busy => busy;
+
+        void UpdatePackageButton()
         {
+            bool complete = ModulesPackage.Complete;
+            installPackage.style.display = complete && ModulePaths.ManagedPackageRegistered ? DisplayStyle.None : DisplayStyle.Flex;
+            installPackage.text = complete ? "重新注册 Modules" :
+                File.Exists(ModulesPackage.Manifest) ? "补全 Modules" : "安装 Modules";
+            installPackage.SetEnabled(!busy);
+        }
+
+        void InstallPackage()
+        {
+            if (busy) return;
+            try
+            {
+                ModulesPackage.Install();
+                saved = ReadConfig().Element("moduleSources");
+                GameModuleCatalog.Invalidate();
+                UnityEditor.PackageManager.Client.Resolve();
+                AssetDatabase.Refresh();
+                refreshGraph();
+            }
+            catch (Exception e) { status.text = "Modules 安装失败  " + e.Message; }
+            finally { UpdatePackageButton(); }
+        }
+
+        internal void RefreshInstalled()
+        {
+            UpdatePackageButton();
+            if (busy) return;
+            Scan();
+        }
+
+        public ModuleSourcesPanel(Action<GameModuleManifest> inspect, Action refreshGraph)
+        {
+            this.refreshGraph = refreshGraph;
             this.inspect=inspect;
             AddToClassList("module-sources");
+            installPackage.clicked += InstallPackage;
+            installPackage.tooltip = "创建本地 shit.modules 包和 Game 程序集，保留已有文件";
+            installPackage.AddToClassList("install-modules");
+            Add(installPackage);
+            UpdatePackageButton();
             try
             {
                 saved = ReadConfig().Element("moduleSources");
                 sources = saved?.Elements("add").Select(item => new ModuleSource
                 {
-                    Url = (string)item.Attribute("url") ?? throw new InvalidDataException("模块来源缺少 url。"),
-                    Branch = (string)item.Attribute("branch") ?? "",
-                    Root = (string)item.Attribute("root") ?? "",
-                    Enabled = (bool?)item.Attribute("enabled") ?? true
+                    Address = ModuleSource.FromConfig((string)item.Attribute("url") ?? throw new InvalidDataException("模块来源缺少 url。"),
+                        (string)item.Attribute("root"), (string)item.Attribute("branch"))
                 }).ToList() ?? new List<ModuleSource>();
             }
             catch (Exception e)
@@ -49,62 +86,55 @@ namespace Shit.Editor
 
             Add(controls);
             var settings = new VisualElement();
-            settings.style.display = sources.Count==0 ? DisplayStyle.Flex : DisplayStyle.None;
             settings.AddToClassList("source-settings");
 
-            var header = Row(settings);
-            header.Add(new Label("Git 模块来源") { style = { flexGrow=1, fontSize=16, unityFontStyleAndWeight=FontStyle.Bold } });
-            header.Add(new Button(() =>
+            controls.Add(settings);
+            var tools = Row(settings);
+            tools.AddToClassList("package-tools");
+            var repositories = new Button();
+            repositories.AddToClassList("repository-toggle");
+            tools.Add(repositories);
+            void Expand(bool show)
             {
+                rows.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+                repositories.text = show ? "Git 仓库  ·  收起" : "Git 仓库  ·  展开";
+            }
+            repositories.clicked += () => Expand(rows.style.display.value == DisplayStyle.None);
+            Expand(sources.Count == 0);
+            tools.Add(new Button(() =>
+            {
+                Expand(true);
                 var source = new ModuleSource();
                 sources.Add(source);
                 AddSource(source);
                 rows.schedule.Execute(()=>{if (rows.contentContainer.childCount>0) rows.ScrollTo(rows.contentContainer[rows.contentContainer.childCount-1]);});
             }) { text="＋ 添加" });
             rows.style.maxHeight = 260;
-            settings.Add(rows);
-            foreach (var source in sources) AddSource(source);
-            var actions = Row(controls);
-            actions.AddToClassList("package-tabs");
-            localTab.clicked += () => Scan(true);
-            remoteTab.clicked += () => Scan(false);
-            remoteTab.tooltip = "扫描已启用仓库";
-            actions.Add(localTab);
-            actions.Add(remoteTab);
-            var modes = Row(controls);
-            modes.AddToClassList("package-tools");
-            view.style.flexGrow = 1;
-            view.RegisterValueChangedCallback(_ =>
+            rows.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            rows.contentViewport.RegisterCallback<GeometryChangedEvent>(evt =>
             {
-                foreach (var layout in layouts) layout();
-                results.scrollOffset = Vector2.zero;
+                if (evt.newRect.width > 0 && evt.newRect.width != evt.oldRect.width)
+                    rows.contentContainer.style.width = evt.newRect.width;
             });
-            modes.Add(view);
-            var settingsButton = new Button(() => settings.style.display =
-                settings.style.display.value == DisplayStyle.None ? DisplayStyle.Flex : DisplayStyle.None)
-                { text="仓库设置" };
-            modes.Add(settingsButton);
+            settings.Add(rows);
+            if (sources.Count == 0) sources.Add(new ModuleSource());
+            foreach (var source in sources) AddSource(source);
             var more = new Button(() =>
             {
                 var menu = new GenericMenu();
-                if (view.index != 2)
-                {
-                    menu.AddItem(new GUIContent("全部展开"),false,()=>folders.ForEach(f=>f.value=true));
-                    menu.AddItem(new GUIContent("全部收起"),false,()=>folders.ForEach(f=>f.value=false));
-                    menu.AddSeparator("");
-                }
-                menu.AddItem(new GUIContent("刷新"),false,()=>Scan(localView));
+                menu.AddItem(new GUIContent("全部展开"),false,()=> { foreach (var f in folders.Values) f.value=true; });
+                menu.AddItem(new GUIContent("全部收起"),false,()=> { foreach (var f in folders.Values) f.value=false; });
+                menu.AddSeparator("");
                 menu.AddItem(new GUIContent("复制结果"),false,()=>EditorGUIUtility.systemCopyBuffer=string.Join("\n",report));
                 menu.ShowAsContext();
             }) { text="···", tooltip="更多操作" };
-            modes.Add(more);
-            controls.Add(settings);
+            tools.Add(more);
             status.AddToClassList("source-message");
             Add(status);
             results.style.flexGrow = 1;
             results.style.minHeight = 0;
             Add(results);
-            schedule.Execute(()=> { if (!busy && statuses.Count==0) Scan(true); });
+            schedule.Execute(()=> { if (!busy && statuses.Count==0) Scan(); });
         }
 
         static VisualElement Row(VisualElement parent)
@@ -134,12 +164,10 @@ namespace Shit.Editor
                 var entries = new XElement("moduleSources");
                 foreach (var source in sources)
                 {
-                    var url = source.Url.Trim();
+                    var url = source.Address.Trim();
                     if (url.Length == 0) continue;
-                    if (!ModuleGit.ValidUrl(url)) throw new InvalidDataException("请检查仓库地址，勿包含凭据。");
-                    entries.Add(new XElement("add", new XAttribute("url",url),
-                        new XAttribute("branch",source.Branch.Trim()), new XAttribute("root",source.Root.Trim()),
-                        new XAttribute("enabled",source.Enabled)));
+                    source.Parse();
+                    entries.Add(new XElement("add", new XAttribute("url",url)));
                 }
                 if (XNode.DeepEquals(entries,saved)) return;
                 if (current == null) config.Add(entries);
@@ -147,17 +175,7 @@ namespace Shit.Editor
                 ModuleInstall.EnsureRoot();
                 config.Save(ConfigPath);
                 saved = entries;
-                if (!localView)
-                {
-                    ResetInspector();
-                    results.Clear();
-                    available.Clear();
-                    statuses.Clear();
-                    layouts.Clear();
-                    folders.Clear();
-                    report.Clear();
-                }
-                status.text = localView ? "" : "仓库已保存，请重新扫描";
+                Scan();
             }
             catch (Exception e) { status.text = "未保存  "+e.Message; }
         }
@@ -168,19 +186,65 @@ namespace Shit.Editor
             box.AddToClassList("source-card");
             rows.Add(box);
             var header = Row(box);
-            var enabled = new Toggle("启用") { value=source.Enabled, style={ flexGrow=1 } };
-            enabled.RegisterValueChangedCallback(evt=>{source.Enabled=evt.newValue; Save();});
-            header.Add(enabled);
-            header.Add(new Button(()=>{sources.Remove(source); box.RemoveFromHierarchy(); Save();}) {text="移除"});
-            void Field(string label,string value,string tip,Action<string> set)
+            header.AddToClassList("repository-actions");
+            header.Add(new Label("Git 地址"));
+            var refresh = RepositoryButton("Refresh", "刷新此仓库的模块目录", () => Scan(source));
+            void UpdateRefresh() => refresh.SetEnabled(!string.IsNullOrWhiteSpace(source.Address));
+            UpdateRefresh();
+            header.Add(refresh);
+            var remove = RepositoryButton("TreeEditor.Trash", "移除此 Git 来源，保留已安装模块", ()=>
             {
-                var field = new TextField(label) { value=value, tooltip=tip, isDelayed=true };
-                field.RegisterValueChangedCallback(evt=>{set(evt.newValue); Save();});
-                box.Add(field);
+                if (!string.IsNullOrWhiteSpace(source.Address) &&
+                    !EditorUtility.DisplayDialog("移除 Git 来源",source.Address+"\n\n已安装的模块和本地文件将保留。","移除","取消")) return;
+                sources.Remove(source);
+                box.RemoveFromHierarchy();
+                if (sources.Count == 0)
+                {
+                    var blank = new ModuleSource();
+                    sources.Add(blank);
+                    AddSource(blank);
+                }
+                Save();
+            });
+            remove.AddToClassList("repository-remove");
+            header.Add(remove);
+            const string hint = "https://host/repo.git?path=/目录#分支";
+            var field = new TextField { value=source.Address, isDelayed=true, multiline=true };
+            field.style.whiteSpace = WhiteSpace.Normal;
+            field.style.minHeight = 36;
+            field.tooltip = source.Address.Length == 0 ? hint : source.Address;
+            field.RegisterValueChangedCallback(evt=>
+            {
+                source.Address=evt.newValue.Trim();
+                UpdateRefresh();
+                field.tooltip=source.Address.Length == 0 ? hint : source.Address;
+                Save();
+            });
+            field.RegisterCallback<KeyDownEvent>(evt =>
+            {
+                if (evt.keyCode != KeyCode.Return && evt.keyCode != KeyCode.KeypadEnter) return;
+                evt.StopImmediatePropagation();
+                field.Blur();
+            }, TrickleDown.TrickleDown);
+            box.Add(field);
+        }
+
+        static Button RepositoryButton(string icon, string hint, Action click)
+        {
+            var button = new Button(click) { tooltip = hint };
+            var texture = EditorGUIUtility.IconContent(icon).image as Texture2D;
+            if (texture != null && texture.width > 0 && texture.height > 0)
+            {
+                var glyph = new VisualElement { pickingMode = PickingMode.Ignore };
+                glyph.style.width = glyph.style.height = 16;
+                glyph.style.flexShrink = 0;
+                glyph.style.backgroundImage = new StyleBackground(texture);
+                glyph.style.unityBackgroundImageTintColor = Color.white;
+                button.Add(glyph);
             }
-            Field("地址",source.Url,"HTTPS、SSH 或本地仓库绝对路径",v=>source.Url=v);
-            Field("分支",source.Branch,"留空使用 HEAD",v=>source.Branch=v);
-            Field("目录",source.Root,"仓库相对路径，留空自动识别模块目录",v=>source.Root=v);
+            else
+                button.text = hint.Substring(0, 2);
+            return button;
         }
 
         void Line(VisualElement parent,string text)
@@ -194,7 +258,7 @@ namespace Shit.Editor
         readonly List<(GameModuleManifest module,ModuleGit git)> available = new();
         readonly List<Action<ModuleInstall>> statuses = new();
         bool busy;
-        bool localView;
+
 
         static ModuleInstall ReadInstalled()
         {
@@ -268,65 +332,51 @@ namespace Shit.Editor
             return label;
         }
 
-        // Draw installed states as vectors so they stay sharp on scaled editor displays.
         sealed class StateIcon : VisualElement
         {
-            string state;
+            // Keep the two original PNGs independent of the editor's texture importer.
+            static readonly Dictionary<string, Texture2D> textures = new();
+
+            static StateIcon()
+            {
+                AssemblyReloadEvents.beforeAssemblyReload += () =>
+                {
+                    foreach (var icon in textures.Values) UnityEngine.Object.DestroyImmediate(icon);
+                    textures.Clear();
+                };
+            }
+
+            static Texture2D LoadIcon(string file)
+            {
+                var folder = Path.GetDirectoryName(GameModuleCatalog.ScriptPath()).Replace('\\', '/');
+                string path = $"{folder}/Icons/{file}.png";
+                if (textures.TryGetValue(path, out var cached) && cached != null) return cached;
+                string physical = ModulePaths.Physical(path);
+                if (File.Exists(physical))
+                {
+                    var data = File.ReadAllBytes(physical);
+                    var icon = new Texture2D(2, 2, TextureFormat.RGBA32, false)
+                        { name = file, hideFlags = HideFlags.HideAndDontSave };
+                    if (icon.LoadImage(data, false)) return textures[path] = icon;
+                    UnityEngine.Object.DestroyImmediate(icon);
+                }
+                return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            }
+
             public StateIcon()
             {
                 AddToClassList("package-symbol");
-                pickingMode=PickingMode.Ignore;
-#if UNITY_2022_2_OR_NEWER
-                generateVisualContent+=Draw;
-#else
-                Add(new Label { style = { unityTextAlign = TextAnchor.MiddleCenter, flexGrow = 1 } });
-#endif
+                pickingMode = PickingMode.Ignore;
+                style.unityBackgroundImageTintColor = Color.white;
             }
-            public void Set(string value)
+
+            public void Set(string state)
             {
-                state=value;
-#if !UNITY_2022_2_OR_NEWER
-                this.Q<Label>().text = value == "primary" ? "装" : "依";
-#endif
-                style.display = value=="missing" ? DisplayStyle.None : DisplayStyle.Flex;
-                foreach (string key in new[]{"primary","dependency","missing"})
-                    EnableInClassList("source-"+key,key==value);
-                MarkDirtyRepaint();
+                style.visibility = state == "missing" ? Visibility.Hidden : Visibility.Visible;
+                if (state == "missing") return;
+                string file = state == "primary" ? "Installed" : "Dependency";
+                style.backgroundImage = new StyleBackground(LoadIcon(file));
             }
-#if UNITY_2022_2_OR_NEWER
-            void Draw(MeshGenerationContext context)
-            {
-                var p=context.painter2D;
-                p.strokeColor=resolvedStyle.color;
-                p.lineWidth=1.8f;
-                p.lineCap=LineCap.Round;
-                p.lineJoin=LineJoin.Round;
-                void Line(params Vector2[] points)
-                {
-                    p.BeginPath();
-                    p.MoveTo(points[0]);
-                    for (int i=1;i<points.Length;i++) p.LineTo(points[i]);
-                    p.Stroke();
-                }
-                void Ring(int x,int y,float radius)
-                {
-                    p.BeginPath();
-                    p.Arc(new Vector2(x,y),radius,0,360);
-                    p.Stroke();
-                }
-                if (state=="primary")
-                {
-                    Ring(13,13,8);
-                    Line(new Vector2(9,13),new Vector2(12,16),new Vector2(17,10));
-                }
-                else if (state=="dependency")
-                {
-                    Line(new Vector2(13,10),new Vector2(13,13));
-                    Line(new Vector2(7,16),new Vector2(7,13),new Vector2(19,13),new Vector2(19,16));
-                    Ring(13,7,2.5f); Ring(7,18,2.4f); Ring(19,18,2.4f);
-                }
-            }
-#endif
         }
 
         internal static void Relations(VisualElement parent,string title,string[] names)
@@ -348,7 +398,7 @@ namespace Shit.Editor
             copy.AddToClassList("package-copy");
             item.Add(copy);
             Text(copy,id,"package-name");
-            Text(item,module.Version ?? "—","package-version");
+            var versionLabel=Text(item,module.Version ?? "—","package-version");
 
             var page=new VisualElement();
             page.AddToClassList("package-inspector");
@@ -358,6 +408,8 @@ namespace Shit.Editor
             var badge=Text(top,"","source-state");
             if (git!=null) Text(top,"Git  "+(module.Version ?? "—"),"package-version");
             var action=Row(page);
+            var versions=new VisualElement();
+            page.Add(versions);
             var reason=Text(page,"","package-note");
             if (git!=null)
                 Text(page,git.SourceUrl+"  @ "+git.Commit.Substring(0,8),"detail-text");
@@ -371,6 +423,10 @@ namespace Shit.Editor
                 bool present=state.Present(id);
                 bool direct=present && state.Direct(id);
                 bool managed=state.Managed(id);
+                versionLabel.text=(present ? state.Version(id) : module.Version) ?? "—";
+                versions.Clear();
+                if (git!=null && (!present || managed))
+                    VersionPicker(versions,module,git,state);
                 var users=state.Users(id);
                 string key=!present ? "missing" : direct ? "primary" : "dependency";
                 icon.Set(key);
@@ -417,18 +473,66 @@ namespace Shit.Editor
             foreach (var update in statuses) update(state);
         }
 
-        async void Change(GameModuleManifest module,ModuleGit git,bool install)
+        void VersionPicker(VisualElement parent,GameModuleManifest module,ModuleGit git,ModuleInstall state)
+        {
+            var current=state.Commit(module.Name);
+            if (state.Present(module.Name))
+                Text(parent,"已安装  "+state.Version(module.Name)+"  ·  "+(current?.Substring(0,Math.Min(8,current.Length)) ?? "本地"),"package-note");
+            var refs=git.Versions.OrderBy(x=>x.Key,StringComparer.Ordinal).ToList();
+            var labels=new List<string>{"仓库快照  ·  "+git.Commit.Substring(0,8)};
+            labels.AddRange(refs.Select(x=>x.Key+"  ·  "+x.Value.Substring(0,8)));
+            labels.Add("指定提交号");
+            var picker=new DropdownField(labels,0);
+            parent.Add(picker);
+            var custom=new TextField { tooltip="输入完整 Git 提交号" };
+            parent.Add(custom);
+            var apply=new Button(()=>
+            {
+                var hash=picker.index==0 ? git.Commit : picker.index==labels.Count-1 ? custom.value.Trim() : refs[picker.index-1].Value;
+                Change(module,git,true,hash);
+            }) { text=state.Present(module.Name) ? "切换版本" : "安装所选版本" };
+            parent.Add(apply);
+            void UpdateChoice()
+            {
+                bool manual=picker.index==labels.Count-1;
+                custom.style.display=manual ? DisplayStyle.Flex : DisplayStyle.None;
+                apply.style.display=!state.Present(module.Name) && picker.index==0 ? DisplayStyle.None : DisplayStyle.Flex;
+                apply.SetEnabled(!state.Present(module.Name) || manual || current!=(picker.index==0 ? git.Commit : refs[picker.index-1].Value));
+            }
+            picker.RegisterValueChangedCallback(_=>UpdateChoice());
+            UpdateChoice();
+        }
+
+        async void Change(GameModuleManifest module,ModuleGit git,bool install,string revision=null)
         {
             if (busy) return;
+            if (install && (!ModulesPackage.Complete || !ModulePaths.ManagedPackageRegistered))
+            {
+                UpdatePackageButton();
+                status.text = "请先点击上方的「" + installPackage.text + "」。";
+                return;
+            }
             busy=true;
             controls.SetEnabled(false);
             results.SetEnabled(false);
             try
             {
                 var plan=ReadInstalled();
-                if (install) plan.Install(module,git,available);
+                if (revision!=null)
+                {
+                    status.text="正在读取目标版本  "+module.Name;
+                    var target=revision==git.Commit ? git : await Task.Run(()=>git.At(revision));
+                    if (panel==null) return;
+                    var choices=target.Manifests.Select(p=>(module:GameModuleCatalog.Parse(p.Key,p.Value,out _),git:target))
+                        .Where(x=>!x.module.IsGroup).ToList();
+                    var selected=choices.SingleOrDefault(x=>x.module.Name==module.Name).module;
+                    if (selected==null) throw new IOException("此版本不包含模块 "+module.Name);
+                    choices.AddRange(available.Where(x=>x.git.SourceUrl!=git.SourceUrl));
+                    plan.Install(selected,target,choices,true);
+                }
+                else if (install) plan.Install(module,git,available);
                 else plan.Release(module.Name);
-                if (!EditorUtility.DisplayDialog("确认模块变更",plan.Preview,"应用","取消")) return;
+                if (!ModuleChangeWindow.Confirm(plan,module.Name,install)) { status.text="已取消变更"; return; }
                 status.text="正在处理 "+module.Name;
                 await Task.Run(plan.Prepare);
                 if (panel==null) return;
@@ -437,17 +541,10 @@ namespace Shit.Editor
                 {
                     GameModuleCatalog.Invalidate();
                     AssetDatabase.Refresh();
+                    refreshGraph();
                 }
-                if (git == null && plan.FilesChanged)
-                {
-                    busy=false;
-                    Scan(true);
-                }
-                else
-                {
-                    UpdateStates();
-                    status.text="";
-                }
+                busy=false;
+                Scan();
             }
             catch (Exception e) { status.text="模块操作失败  "+e.Message; }
             finally { busy=false; controls.SetEnabled(true); results.SetEnabled(true); }
@@ -455,7 +552,10 @@ namespace Shit.Editor
 
         static void Header(Foldout fold)
         {
+            fold.contentContainer.style.marginLeft = 0;
+            fold.contentContainer.style.paddingLeft = 18;
             var toggle = fold.Q<Toggle>();
+            toggle.style.marginLeft = 0;
             toggle.AddToClassList("source-folder");
             var caption = toggle.Q<Label>();
             if (caption == null) return;
@@ -468,77 +568,85 @@ namespace Shit.Editor
             row.Insert(row.IndexOf(caption),icon);
         }
 
-        async void Scan(bool localOnly)
+        async void Scan(ModuleSource refreshSource = null)
         {
             if (busy) return;
-            localTab.text="已安装";
-            remoteTab.text="Git 仓库";
-            var active = sources.Where(s=>s.Enabled && !string.IsNullOrWhiteSpace(s.Url)).ToArray();
+            var active = sources.Where(s=>!string.IsNullOrWhiteSpace(s.Address)).ToList();
+            active.Add(null);
             ResetInspector();
-            localView = localOnly;
-            localTab.EnableInClassList("tab-active",localOnly);
-            remoteTab.EnableInClassList("tab-active",!localOnly);
-            if (localOnly) active = new[]{new ModuleSource()};
             results.Clear();
             report.Clear();
-            layouts.Clear();
+            var collapsed = new HashSet<string>(folders.Where(p => !p.Value.value).Select(p => p.Key), StringComparer.Ordinal);
             folders.Clear();
             statuses.Clear();
             available.Clear();
-            if (active.Length==0) { status.text="请填写并启用仓库"; return; }
             controls.SetEnabled(false);
             var found = new List<(GameModuleManifest module,int source)>();
-            int failed = 0;
+            int failed = 0, missing = 0;
+            var installedNames = new HashSet<string>(StringComparer.Ordinal);
+            var listed = new HashSet<string>(StringComparer.Ordinal);
             try
             {
                 busy=true;
+                var localState=ReadInstalled();
                 results.SetEnabled(false);
                 string cache = Path.GetFullPath("Library/ModuleManager/Repositories");
-                for (int i=0;i<active.Length;i++)
+                var tree = new VisualElement();
+                var counts = new Dictionary<string,int>(StringComparer.Ordinal);
+                var items = new List<(string name, Button item, string parent)>();
+                results.Add(tree);
+                for (int i=0;i<active.Count;i++)
                 {
                     var source = active[i];
-                    status.text = $"正在扫描  {i+1} / {active.Length}";
-                    var box = new VisualElement();
-                    box.AddToClassList("source-card");
-                    results.Add(box);
-                    if (!localOnly && !ModuleGit.ValidUrl(source.Url.Trim()))
-                    {
-                        Line(box,$"[{i+1}] 地址无效，请检查路径或移除凭据。");
-                        failed++;
-                        continue;
-                    }
-                    if (!localOnly)
-                    {
-                        report.Add(source.Url+"  "+source.Branch+"  "+source.Root);
-                        Text(box,$"[{i+1}]  {source.Url.TrimEnd('/').Split('/').Last()}   /   {(source.Branch.Length==0 ? "HEAD" : source.Branch)}","source-origin").tooltip=source.Url;
-                    }
+                    bool localOnly = source == null;
+                    bool refresh = !localOnly && source == refreshSource;
+                    int sourceNumber = i;
+                    status.text = localOnly ? "正在读取已安装模块" : $"正在读取仓库  {i+1} / {active.Count-1}";
+                    var box = results;
                     try
                     {
-                        ModuleGit git = localOnly ? null : await Task.Run(()=>new ModuleGit(cache,source));
+                        if (!localOnly)
+                        {
+                            source.Parse();
+                            report.Add(source.Address);
+                        }
+                        ModuleGit git = null;
+                        if (!localOnly)
+                        {
+                            try
+                            {
+                                git = refresh ? await Task.Run(()=>ModuleGit.Open(cache,source,true)) : ModuleGit.Open(cache,source,false);
+                            }
+                            catch (Exception e) when (refresh)
+                            {
+                                failed++;
+                                Line(box,"刷新失败  "+e.Message);
+                                git = ModuleGit.Open(cache,source,false);
+                                if (git != null) Line(box,"显示上次缓存");
+                            }
+                            if (panel == null) return;
+                            if (git == null) { missing++; continue; }
+
+                        }
                         var manifests = localOnly
-                            ? ModulePaths.Manifests().Where(path=>path.StartsWith(ModuleInstall.Root,StringComparison.Ordinal))
+                            ? ModulePaths.InstalledManifests()
                                 .ToDictionary(path=>path,path=>File.ReadAllText(GameModuleCatalog.PhysicalPath(path)))
                             : git.Manifests;
                         if (panel == null) return;
                         if (!localOnly) report.Add("提交 "+git.Commit);
+                        string rootKey=localOnly ? "local" : "git:"+git.SourceUrl;
+                        if (folders.ContainsKey(rootKey)) continue;
+                        var titleParts=localOnly ? null : git.SourceUrl.Split('?','#')[0].TrimEnd('/','\\').Replace('\\','/').Split('/');
+                        string rootName=localOnly ? "本地" : string.Join("/",titleParts.Skip(Math.Max(0,titleParts.Length-2)));
+                        if (rootName.EndsWith(".git",StringComparison.OrdinalIgnoreCase)) rootName=rootName.Substring(0,rootName.Length-4);
+                        if (!localOnly && active.Count(s=>s!=null && s.Address.Split('?','#')[0]==git.SourceUrl.Split('?','#')[0])>1)
+                            rootName+="  ·  "+(i+1);
+                        var root=new Foldout { text=rootName, value=!collapsed.Contains(rootKey), tooltip=git?.SourceUrl ?? "本地模块" };
+                        Header(root);
+                        tree.Add(root);
+                        folders.Add(rootKey,root);
+                        counts.Add(rootKey,0);
                         var groups = new Dictionary<string,string>();
-                        var containers = new Dictionary<string,Foldout>();
-                        var headers = new List<(Foldout group, Toggle toggle, int depth)>();
-                        var direct = new Dictionary<string,VisualElement>();
-                        var depths = new Dictionary<string,int>();
-                        var counts = new Dictionary<string,int>();
-                        var loose = new VisualElement();
-                        var looseTitle = new Label();
-                        looseTitle.AddToClassList("source-loose");
-                        loose.Add(looseTitle);
-                        var tree = new VisualElement();
-                        var flat = new VisualElement();
-                        var items = new List<(string name, Button item, VisualElement parent)>();
-                        var summary = new Label {tooltip=git?.Commit ?? ModuleInstall.Root};
-                        summary.AddToClassList("detail-id");
-                        if (!localOnly) box.Add(summary);
-                        box.Add(tree);
-                        box.Add(flat);
                         foreach (var entry in manifests
                             // A child folder can sort before its parent's module.json.
                             .OrderBy(p => p.Key.Count(c => c == '/'))
@@ -550,36 +658,44 @@ namespace Shit.Editor
                                 string dir = entry.Key.Substring(0,entry.Key.LastIndexOf('/'));
                                 var parent = groups.Keys.Where(k=>dir.StartsWith(k+"/",StringComparison.Ordinal)).OrderByDescending(k=>k.Length).FirstOrDefault();
                                 m.GroupPath = parent ?? "";
-                                string prefix = parent == null ? "" : groups[parent]+" / ";
-                                int depth = parent == null ? 0 : depths[parent] + 1;
-                                VisualElement container = parent == null ? tree : containers[parent];
+                                string prefix = (parent == null ? rootKey : groups[parent])+" / ";
                                 if (m.IsGroup)
                                 {
-                                    groups[dir] = prefix+m.Name;
-                                    var group = new Foldout { text=m.Name, value=true, tooltip=dir+"\n"+m.Description };
+                                    string key = prefix + m.Name;
+                                    groups[dir] = key;
+                                    if (folders.ContainsKey(key)) continue;
+                                    var group = new Foldout { text=m.Name, value=!collapsed.Contains(key), tooltip=dir+"\n"+m.Description };
                                     Header(group);
                                     var toggle = group.Q<Toggle>();
                                     entries.Add((m,git,toggle,null));
                                     toggle.RegisterCallback<MouseDownEvent>(evt=> { if (evt.button==0) Select(m); },TrickleDown.TrickleDown);
+                                    VisualElement container = parent == null ? root : folders[groups[parent]];
                                     container.Add(group);
-                                    containers.Add(dir,group);
-                                    var members = new VisualElement();
-                                    group.Add(members);
-                                    direct.Add(dir,members);
-                                    depths.Add(dir,depth);
-                                    counts.Add(dir,0);
-                                    headers.Add((group,toggle,depth));
-                                    folders.Add(group);
+                                    folders.Add(key,group);
+                                    counts.Add(key,0);
                                     continue;
                                 }
-                                found.Add((m,i+1));
+                                if (localOnly)
+                                {
+                                    installedNames.Add(m.Name);
+                                    if (listed.Contains(m.Name)) continue;
+                                }
+                                else
+                                {
+                                    available.Add((m,git));
+                                    var origin=localState.Source(m.Name);
+                                    if (localState.Present(m.Name) && (!localState.Managed(m.Name) ||
+                                        (!string.IsNullOrEmpty(origin) && origin!=git.SourceUrl) || listed.Contains(m.Name))) continue;
+                                    listed.Add(m.Name);
+                                }
+                                counts[rootKey]++;
+                                found.Add((m,sourceNumber));
                                 string title = m.Name+"   "+(m.Version ?? "未标版本");
-                                if (!localOnly) available.Add((m,git));
                                 var item = PackageRow(m,git,prefix+m.Name);
-                                items.Add((m.Name,item,parent == null ? loose : direct[parent]));
+                                items.Add((m.Name,item,parent == null ? rootKey : groups[parent]));
                                 for (var path = dir; path.Length > 0;)
                                 {
-                                    if (counts.ContainsKey(path)) counts[path]++;
+                                    if (groups.TryGetValue(path, out var key)) counts[key]++;
                                     int slash = path.LastIndexOf('/');
                                     if (slash < 0) break;
                                     path = path.Substring(0,slash);
@@ -591,53 +707,32 @@ namespace Shit.Editor
                             }
                             catch (Exception e) { Line(box,entry.Key+"  "+e.Message); }
                         }
-                        foreach (var pair in containers)
-                            pair.Value.text += "   ·   " + counts[pair.Key];
-                        int looseCount = items.Count(row => row.parent == loose);
-                        looseTitle.text = $"未分组   ·   {looseCount}";
-                        if (looseCount > 0) tree.Add(loose);
-                        var sorted = items.OrderBy(row => row.name,StringComparer.OrdinalIgnoreCase).ToArray();
-                        int memberIndent = 18 + 16 * Math.Min(6,depths.Values.DefaultIfEmpty(0).Max());
-                        void Layout()
-                        {
-                            bool combined = view.index == 0;
-                            bool grouped = view.index != 2;
-                            tree.style.display = grouped ? DisplayStyle.Flex : DisplayStyle.None;
-                            flat.style.display = grouped ? DisplayStyle.None : DisplayStyle.Flex;
-                            looseTitle.style.display = combined && groups.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-                            foreach (var members in direct.Values)
-                                members.style.marginLeft = combined ? new StyleLength(memberIndent) : new StyleLength(StyleKeyword.Null);
-                            foreach (var header in headers)
-                            {
-                                header.group.contentContainer.EnableInClassList("source-aligned",combined);
-                                header.toggle.style.marginLeft = combined
-                                    ? new StyleLength(Math.Min(header.depth,6) * 16)
-                                    : new StyleLength(StyleKeyword.Null);
-                            }
-                            foreach (var row in sorted)
-                            {
-                                var target = grouped ? row.parent : flat;
-                                if (row.item.parent != target.contentContainer)
-                                    target.Add(row.item);
-                            }
-                        }
-                        layouts.Add(Layout);
-                        Layout();
-                        summary.text=$"{groups.Count} 组  ·  {found.Count(p=>p.source==i+1)} 个模块"+(localOnly ? "" : "  ·  "+git.Commit.Substring(0,8));
-                        report.Add(summary.text);
+
                     }
                     catch (Exception e) { failed++; Line(box,"扫描失败  "+e.Message); }
+                }
+                foreach (var pair in folders)
+                {
+                    pair.Value.text += "   ·   " + counts[pair.Key];
+                    if (counts[pair.Key] == 0) pair.Value.style.display = DisplayStyle.None;
+                }
+                foreach (var row in items.OrderBy(r => r.name, StringComparer.OrdinalIgnoreCase))
+                {
+                    VisualElement parent = row.parent == null ? tree : folders[row.parent];
+                    parent.Add(row.item);
                 }
                 UpdateStates();
                 inspect(null);
                 foreach (var group in found.GroupBy(p=>p.module.Name).Where(g=>g.Count()>1))
                     Line(results,"同名模块  "+group.Key+"  "+string.Join("、",group.Select(p=>$"[{p.source}] {p.module.ManifestPath}")));
-                localTab.text=localOnly ? $"已安装  {found.Count}" : "已安装";
-                remoteTab.text=localOnly ? "Git 仓库" : $"Git 仓库  {found.Count}";
-                status.text=failed>0 ? $"{failed} 个仓库扫描失败" : found.Count==0 ? "未发现模块" : "";
+                status.text = $"{found.Count} 个模块";
+                if (failed > 0) status.text += $"  ·  {failed} 个仓库扫描失败";
+                if (missing > 0) status.text += "  ·  点击仓库刷新图标获取目录";
+                if (installedNames.Count > 0 && !ModulePaths.ManagedPackageRegistered)
+                    status.text += "  ·  Unity 尚未注册 shit.modules";
             }
             catch (Exception e) { status.text="读取模块状态失败  "+e.Message; }
-            finally { busy=false; controls.SetEnabled(true); results.SetEnabled(true); }
+            finally { busy=false; controls.SetEnabled(true); results.SetEnabled(true); UpdatePackageButton(); }
         }
     }
 }

@@ -1,18 +1,21 @@
+#if UNITY_6000_7_OR_NEWER || Native
+#define PATHFINDING_NATIVE
+#endif
 using Core;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Unity.Mathematics;
 
-#if Native
+#if PATHFINDING_NATIVE
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 #endif
 
-#if Native && Burst
+#if PATHFINDING_NATIVE && (UNITY_6000_6_OR_NEWER || Burst)
 [Unity.Burst.BurstCompile]
 #endif
 public struct AStarFinderJob
-#if Native
+#if PATHFINDING_NATIVE
     : Unity.Jobs.IJob
 #endif
 {
@@ -26,7 +29,7 @@ public struct AStarFinderJob
         public int step;
     }
 
-#if Native
+#if PATHFINDING_NATIVE
     public UnsafeList<AStarGrid> data;
 #else
     public AStarGrid[] data;
@@ -34,7 +37,7 @@ public struct AStarFinderJob
 
     public int2 size;
 
-#if Native
+#if PATHFINDING_NATIVE
     internal NativeList<int> groups;
     internal NativeList<AData> nodes;
     internal NativeHashSet<int2> targets;
@@ -55,7 +58,7 @@ public struct AStarFinderJob
     public HexParityType hexParityType;
     public HexFacingType hexFacingType;
 
-#if Native && Burst
+#if PATHFINDING_NATIVE && (UNITY_6000_6_OR_NEWER || Burst)
     [Unity.Burst.BurstCompile]
 #endif
     public void Execute()
@@ -199,7 +202,7 @@ public struct AStarFinderJob
             : math.cmax(delta);
     }
 
-#if Native && Burst
+#if PATHFINDING_NATIVE && (UNITY_6000_6_OR_NEWER || Burst)
     [Unity.Burst.BurstCompile]
 #endif
     void EnqueueNeighbor(int2 xy, int nowIdx)

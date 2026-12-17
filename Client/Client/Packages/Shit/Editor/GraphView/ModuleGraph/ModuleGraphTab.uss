@@ -120,20 +120,31 @@
 .module-details .unity-scroll-view__content-container { padding-bottom: 10px; }
 
 .module-sources { min-width: 235px; padding: 9px 10px; }
+.module-sources .install-modules {
+    min-height: 32px;
+    flex-shrink: 0;
+    margin: 4px 2px 8px;
+    background-color: #32577a;
+    color: #eef7ff;
+    -unity-font-style: bold;
+    border-radius: 5px;
+}
+.module-sources .install-modules:hover { background-color: #406d98; }
 .module-sources .source-row { flex-direction: row; align-items: center; margin: 4px 0; }
 .module-sources .source-card { flex-shrink: 0; background-color: var(--module-soft); border-radius: 5px; padding: 5px 7px 8px; margin: 3px 0; }
 .module-sources .unity-base-field__label { min-width: 34px; width: 34px; }
 .module-sources .source-message { white-space: normal; flex-shrink: 1; margin: 4px 0; font-size: 13px; }
 .module-sources .unity-foldout__text { white-space: normal; }
 .module-sources .source-folder { min-height: 25px; color: var(--module-ink); -unity-font-style: bold; }
-.module-sources .source-caption-row { flex-direction: row; align-items: center; flex-grow: 1; min-width: 0; }
+.module-sources .source-caption-row { flex-direction: row; align-items: center; flex-grow: 1; min-width: 0; height: 24px; padding: 0; margin: 0; }
+.module-sources .source-folder .unity-toggle__checkmark,
+.module-sources .source-folder .unity-foldout__checkmark,
+.module-sources .source-folder #unity-checkmark { align-self: center; margin-top: 0; margin-bottom: 0; }
+.module-sources .source-folder .source-caption { height: 24px; -unity-text-align: middle-left; }
 .module-sources .source-caption { flex-grow: 1; flex-shrink: 1; min-width: 0; margin: 0 0 0 4px; padding: 0; -unity-text-align: middle-left; white-space: normal; }
 .module-sources .source-folder-icon { width: 16px; height: 16px; flex-shrink: 0; align-self: center; margin: 0 1px 0 4px; }
-.module-sources .source-aligned { margin-left: 0; padding-left: 0; }
-.module-sources .source-loose { color: var(--module-ink); -unity-font-style: bold; margin: 7px 0 4px 3px; }
 .module-sources .unity-toggle__text { white-space: normal; flex-shrink: 1; }
 .module-sources .source-settings { margin-bottom: 5px; }
-.module-sources .source-origin { font-size: 14px; -unity-font-style: bold; margin: 5px 0; white-space: normal; }
 .module-sources .package-row {
     flex-direction: row;
     flex-shrink: 0;
@@ -156,7 +167,8 @@
 .module-sources .package-copy { flex-grow: 1; flex-shrink: 1; min-width: 0; }
 .module-sources .package-name { font-size: 14px; -unity-font-style: bold; white-space: normal; margin: 0; padding: 0; }
 .package-version { font-size: 11px; color: var(--module-ink); margin-left: 6px; flex-shrink: 0; }
-.package-symbol { width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0; margin-right: 9px; }
+.package-symbol { width: 23px; height: 23px; flex-shrink: 0; margin: 0 8px 0 6px; }
+.module-sources .package-row .package-symbol { margin-left: 12px; }
 .package-inspector .source-row { flex-direction: row; align-items: center; flex-wrap: wrap; margin: 5px 0 10px 0; }
 .package-inspector .source-state { font-size: 12px; padding: 3px 9px; border-radius: 10px; -unity-font-style: bold; }
 .module-graph-page .source-primary { background-color: #16493e; color: #80f0c6; }
@@ -173,29 +185,19 @@
 .package-inspector .package-release { background-color: #643439; color: #ffdddd; }
 .package-inspector .package-release:hover { background-color: #8a434a; }
 .module-card #title .module-card-title { -unity-text-align: middle-left; overflow: visible; }
-.module-sources .package-tabs {
-    padding: 3px;
-    border-radius: 7px;
-    background-color: rgba(0,0,0,0.16);
-}
-.package-tabs .unity-button {
-    flex-grow: 1;
-    flex-basis: 0;
-    height: 29px;
-    margin: 0;
-    border-width: 0;
-    border-radius: 5px;
-    background-image: none;
-    background-color: transparent;
-}
-.package-tabs .unity-button:hover { background-color: rgba(125,165,218,0.12); }
-.package-tabs .unity-button.tab-active { background-color: #32577a; color: #eef7ff; -unity-font-style: bold; }
-.module-graph-page.light .package-tabs .unity-button.tab-active { background-color: #e7f2ff; color: #153c66; }
 .package-tools .unity-button { height: 24px; margin: 0 0 0 4px; border-width: 0; background-color: var(--module-soft); border-radius: 4px; }
 .package-tools .unity-button:hover { background-color: rgba(100,170,244,0.25); }
-.package-tools .unity-base-field { margin: 0; min-width: 0; }
-.package-tools .unity-base-field__input { min-height: 24px; border-radius: 4px; }
 .module-sources .source-settings { padding: 6px; border-radius: 6px; background-color: rgba(0,0,0,0.08); }
+.module-sources .source-settings .source-card { min-width: 0; align-self: stretch; }
+.module-sources .source-settings .source-row { flex-wrap: wrap; }
+.package-tools .repository-toggle { flex-grow: 1; min-width: 90px; margin-left: 0; -unity-font-style: bold; }
+.source-card .unity-text-field { min-width: 0; margin: 4px 0; }
+.source-card .unity-text-field__input { min-width: 0; white-space: normal; }
+.module-sources .source-settings .repository-actions { flex-wrap: nowrap; margin: 0; }
+.repository-actions > Label { flex-grow: 1; margin: 0; -unity-font-style: bold; }
+.repository-actions .unity-button { width: 28px; height: 24px; flex-shrink: 0; margin: 0 0 0 4px; padding: 0; align-items: center; justify-content: center; border-width: 0; border-radius: 5px; background-color: transparent; }
+.repository-actions .unity-button:hover { background-color: rgba(84,164,255,0.3); }
+.repository-actions .repository-remove:hover { background-color: rgba(244,86,86,0.35); }
 .package-inspector .package-release { flex-direction: row; justify-content: center; align-items: center; }
 .package-release .package-symbol { margin-right: 3px; background-color: transparent; color: #ffdddd; }
 .package-release .release-label { color: #ffdddd; -unity-font-style: bold; margin: 0; padding: 0; }
@@ -213,3 +215,27 @@
 .module-details .relation-caption { margin: 4px 0; color: var(--module-ink); }
 .module-details .relation-button:hover { background-color: rgba(100,170,244,0.25); }
 .module-sources .source-folder.package-selected { background-color: rgba(156,103,221,0.32); border-radius: 4px; }
+
+.change-window { padding: 18px 20px 14px; background-color: #23272e; color: #e5ebf3; --muted: #a5b5c6; --row: #2e3540; }
+.change-window.light { background-color: #f4f6fa; color: #233246; --muted: #536579; --row: #e5ebf3; }
+.change-window .unity-label { margin: 0; padding: 0; }
+.change-window .change-title { font-size: 19px; -unity-font-style: bold; margin-bottom: 6px; }
+.change-window .change-muted { font-size: 12px; color: var(--muted); }
+.change-window .unity-scroll-view { margin-top: 12px; }
+.change-window .change-row {
+    flex-direction: row; align-items: center; flex-shrink: 0;
+    background-color: var(--row); padding: 6px 10px; border-radius: 6px; margin-bottom: 4px; min-height: 34px;
+}
+.change-window .change-primary, .change-window .change-dependency {
+    color: #9bf4d7; background-color: #185549; border-radius: 4px; padding: 3px 7px; font-size: 11px; flex-shrink: 0;
+}
+.change-window .change-dependency { color: #c3e1ff; background-color: #294d75; }
+.change-window .change-name { margin: 0 10px; flex-grow: 1; font-size: 13px; -unity-font-style: bold; white-space: normal; }
+.change-window .change-note { white-space: normal; padding: 10px; margin-bottom: 4px; border-radius: 5px; background-color: var(--row); }
+.change-window .change-source { font-size: 12px; -unity-font-style: bold; margin: 10px 0 4px; }
+.change-window .change-url { color: var(--muted); font-size: 12px; white-space: normal; }
+.change-window .change-footer { flex-direction: row; flex-shrink: 0; justify-content: flex-end; margin-top: 12px; }
+.change-footer .unity-button { min-width: 84px; height: 30px; margin: 0 0 0 8px; border-radius: 5px; border-width: 0; background-color: var(--row); }
+.change-footer .change-confirm { background-color: #2767b1; color: white; }
+.change-footer .change-remove { background-color: #b44348; color: white; }
+.change-footer .unity-button:hover { opacity: 0.84; }

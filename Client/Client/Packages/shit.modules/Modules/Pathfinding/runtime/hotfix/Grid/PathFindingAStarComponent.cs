@@ -1,8 +1,13 @@
+#if UNITY_6000_7_OR_NEWER || Native
+#define PATHFINDING_NATIVE
+#endif
 using Core;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+#if PATHFINDING_NATIVE
 using Unity.Collections;
+#endif
 using Unity.Mathematics;
 
 public enum PathFindingColliderHandle
@@ -277,6 +282,7 @@ public class PathFindingAStarComponent : SComponent
             ret[ret.Count - 1] = this.finalPoint;
     }
 
+#if PATHFINDING_NATIVE
     /// <summary>Appends world-space waypoints to a caller-allocated list.</summary>
     public void GetFindingPoints(NativeList<float3> ret)
     {
@@ -298,6 +304,7 @@ public class PathFindingAStarComponent : SComponent
         if ((finalPointMask & 1) != 0)
             ret[end] = finalPoint;
     }
+#endif
 
     public void SetPoint(float3 point, bool setPosition = true)
     {
