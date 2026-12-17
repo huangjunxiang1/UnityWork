@@ -1,7 +1,7 @@
 {
     "name": "Shit.Editor",
     "rootNamespace": "",
-    "references": ["Shit.Runtime"],
+    "references": ["Shit.Runtime", "Unity.Mathematics"],
     "includePlatforms": [
         "Editor"
     ],

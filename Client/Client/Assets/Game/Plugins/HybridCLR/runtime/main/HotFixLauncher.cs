@@ -1,6 +1,8 @@
 using System.Reflection;
 using UnityEngine;
+#if UNITY_7000_0_OR_NEWER && ENABLE_CORECLR
 using UnityEngine.Assemblies;
+#endif
 
 public enum CodeRuntime
 {
@@ -25,7 +27,7 @@ internal static class HotFixLauncher
         if (Application.isEditor || runtime == CodeRuntime.Native)
         {
             assembly = null;
-            foreach (var candidate in CurrentAssemblies.GetLoadedAssemblies())
+            foreach (var candidate in Types.GetLoadedAssemblies())
             {
                 if (candidate.GetName().Name != "Game.HotFix") continue;
                 assembly = candidate;
@@ -40,7 +42,7 @@ internal static class HotFixLauncher
         else
         {
             var bytes = SLoader.DefaultProvider.LoadRaw("Module_HybridCLR_code");
-#if ENABLE_CORECLR
+#if UNITY_7000_0_OR_NEWER && ENABLE_CORECLR
             assembly = CurrentAssemblies.LoadFromBytes(bytes);
 #else
             assembly = Assembly.Load(bytes);

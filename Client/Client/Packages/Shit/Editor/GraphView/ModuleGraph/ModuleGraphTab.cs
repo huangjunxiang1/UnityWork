@@ -233,14 +233,21 @@ namespace Shit.Editor
                 accent = target is GroupFrame ? new Color32(213,150,255,255) : new Color32(62,222,244,255);
                 pickingMode = PickingMode.Ignore;
                 this.StretchToParentSize();
+#if UNITY_2022_2_OR_NEWER
                 generateVisualContent += Draw;
                 schedule.Execute(() =>
                 {
                     if (!target.selected) RemoveFromHierarchy();
                     else MarkDirtyRepaint();
                 }).Every(33);
+#else
+                style.borderLeftColor = style.borderRightColor = style.borderTopColor = style.borderBottomColor = accent;
+                style.borderLeftWidth = style.borderRightWidth = style.borderTopWidth = style.borderBottomWidth = 3;
+                schedule.Execute(() => { if (!target.selected) RemoveFromHierarchy(); }).Every(100);
+#endif
             }
 
+#if UNITY_2022_2_OR_NEWER
             void Draw(MeshGenerationContext context)
             {
                 float zoom = Mathf.Max(.25f, Mathf.Abs(worldTransform.m00));
@@ -287,6 +294,7 @@ namespace Shit.Editor
                     Stroke(Mathf.Repeat(start+perimeter*.5f,perimeter),step,4,color);
                 }
             }
+#endif
         }
 
 

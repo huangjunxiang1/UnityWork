@@ -276,16 +276,24 @@ namespace Shit.Editor
             {
                 AddToClassList("package-symbol");
                 pickingMode=PickingMode.Ignore;
+#if UNITY_2022_2_OR_NEWER
                 generateVisualContent+=Draw;
+#else
+                Add(new Label { style = { unityTextAlign = TextAnchor.MiddleCenter, flexGrow = 1 } });
+#endif
             }
             public void Set(string value)
             {
                 state=value;
+#if !UNITY_2022_2_OR_NEWER
+                this.Q<Label>().text = value == "primary" ? "装" : "依";
+#endif
                 style.display = value=="missing" ? DisplayStyle.None : DisplayStyle.Flex;
                 foreach (string key in new[]{"primary","dependency","missing"})
                     EnableInClassList("source-"+key,key==value);
                 MarkDirtyRepaint();
             }
+#if UNITY_2022_2_OR_NEWER
             void Draw(MeshGenerationContext context)
             {
                 var p=context.painter2D;
@@ -318,6 +326,7 @@ namespace Shit.Editor
                     Ring(13,7,2.5f); Ring(7,18,2.4f); Ring(19,18,2.4f);
                 }
             }
+#endif
         }
 
         internal static void Relations(VisualElement parent,string title,string[] names)

@@ -6,6 +6,7 @@
 Assets/AssetStoreTools*
 Client/Client/*.csproj
 Client/Client/**/*.gen.csproj
+Client/Client/**/*.gen.csproj.meta
 Client/Client/global.json
 Client/Client/NuGet.config
 Client/Client/*.sln

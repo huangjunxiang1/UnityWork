@@ -9,6 +9,9 @@ using UnityEditor;
 using UnityEditor.Experimental.GraphView;
 using UnityEngine;
 using UnityEngine.UIElements;
+#if !UNITY_2023_1_OR_NEWER
+using UnityEditor.UIElements;
+#endif
 using UnityTrace;
 using static Shit.Editor.GraphViewStyle;
 

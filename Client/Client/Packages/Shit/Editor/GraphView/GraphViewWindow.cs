@@ -38,10 +38,18 @@ namespace Shit.Editor
         public void CreateGUI()
         {
             rootVisualElement.Clear();
+#if UNITY_6000_0_OR_NEWER
             var tabs = new TabView { viewDataKey = "GraphView.Tabs" };
             tabs.style.flexGrow = 1;
             tabs.contentContainer.style.flexGrow = 1;
             rootVisualElement.Add(tabs);
+#else
+            var header = new UnityEditor.UIElements.Toolbar();
+            var body = new VisualElement { style = { flexGrow = 1 } };
+            rootVisualElement.Add(header);
+            rootVisualElement.Add(body);
+            UnityEditor.UIElements.ToolbarToggle active = null;
+#endif
 
             var pages = TypeCache.GetTypesDerivedFrom<IGraphViewTab>()
                 .Where(type => !type.IsAbstract && !type.ContainsGenericParameters)
@@ -50,6 +58,7 @@ namespace Shit.Editor
             foreach (var type in pages)
             {
                 var page = (IGraphViewTab)Activator.CreateInstance(type, true);
+#if UNITY_6000_0_OR_NEWER
                 var tab = new Tab(page.Title) { viewDataKey = type.FullName };
                 tab.style.flexGrow = 1;
                 tab.contentContainer.style.flexGrow = 1;
@@ -58,6 +67,24 @@ namespace Shit.Editor
                 tab.tabHeader.style.minHeight = 32;
                 var label = tab.tabHeader.Q<Label>();
                 if (label != null) label.style.fontSize = 16;
+#else
+                var tab = new UnityEditor.UIElements.ToolbarToggle { text = page.Title };
+                var content = page.CreateContent();
+                content.style.flexGrow = 1;
+                void Activate()
+                {
+                    active?.SetValueWithoutNotify(false);
+                    tab.SetValueWithoutNotify(true);
+                    active = tab;
+                    foreach (var child in body.Children())
+                        child.style.display = child == content ? DisplayStyle.Flex : DisplayStyle.None;
+                }
+                header.Add(tab);
+                body.Add(content);
+                tab.RegisterValueChangedCallback(_ => Activate());
+                if (active == null) Activate();
+                else content.style.display = DisplayStyle.None;
+#endif
             }
         }
     }

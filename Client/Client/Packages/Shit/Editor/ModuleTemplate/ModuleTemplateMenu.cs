@@ -6,6 +6,11 @@ using UnityEditor.ProjectWindowCallback;
 using UnityEngine;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
+#if !UNITY_7000_0_OR_NEWER
+using AssetCreationEndAction = UnityEditor.ProjectWindowCallback.EndNameEditAction;
+using EntityId = System.Int32;
+#endif
+
 namespace Shit.Editor.Templates
 {
     internal sealed class ModuleTemplateMenu : AssetCreationEndAction

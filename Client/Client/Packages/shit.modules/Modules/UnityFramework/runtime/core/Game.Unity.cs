@@ -85,7 +85,13 @@ public sealed partial class Game
             if (transition != request) return;
 
             var loaded = await Loader.LoadSceneAsync(attr.AssetPath);
+#if UNITY_2023_1_OR_NEWER
             await Awaitable.NextFrameAsync();
+#else
+            int loadedFrame = Time.frameCount;
+            do { await System.Threading.Tasks.Task.Yield(); }
+            while (Time.frameCount == loadedFrame && transition == request);
+#endif
             if (transition != request) return;
             if (!loaded.IsValid() || !loaded.isLoaded)
                 throw new InvalidOperationException($"Scene not ready: {attr.AssetPath}");

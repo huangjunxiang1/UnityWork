@@ -4,7 +4,9 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Core;
+#if UNITY_7000_0_OR_NEWER
 using UnityEngine.Assemblies;
+#endif
 
 public class Types
 {
@@ -14,12 +16,20 @@ public class Types
     //static Dictionary<Type, bool> _asyncNeedCancel = new();
     static Dictionary<Type, MethodParseData[]> methodAttributeCache = new();
 
+    public static IEnumerable<Assembly> GetLoadedAssemblies()
+    {
+#if UNITY_7000_0_OR_NEWER
+        return CurrentAssemblies.GetLoadedAssemblies();
+#else
+        return AppDomain.CurrentDomain.GetAssemblies();
+#endif
+    }
+
     public static List<Type> ReflectionAllTypes()
     {
         List<Assembly> assemblies = new();
 
-        string name = typeof(Types).Assembly.GetName().Name;
-        foreach (var item in CurrentAssemblies.GetLoadedAssemblies())
+        foreach (var item in GetLoadedAssemblies())
         {
             var n = item.GetName().Name;
             if (n.Contains("Editor") || n.Contains("Test") || n == "Assembly-CSharp")
