@@ -56,6 +56,10 @@ public static class AssetAddresses
             public const string Virus_VirusParticles = "Module_Virus_VirusParticles";
             /// <summary>Module_Virus_VirusSurface</summary>
             public const string Virus_VirusSurface = "Module_Virus_VirusSurface";
+            /// <summary>Module_World_Fortification_Tower_Corner</summary>
+            public const string World_Fortification_Tower_Corner = "Module_World_Fortification_Tower_Corner";
+            /// <summary>Module_World_Fortification_Wall_Wood</summary>
+            public const string World_Fortification_Wall_Wood = "Module_World_Fortification_Wall_Wood";
             /// <summary>Module_World_GridCulling</summary>
             public const string World_GridCulling = "Module_World_GridCulling";
             /// <summary>Module_World_PlayerControl</summary>
@@ -64,8 +68,22 @@ public static class AssetAddresses
             public const string World_SurveySurface = "Module_World_SurveySurface";
             /// <summary>Module_World_WorldVolume</summary>
             public const string World_WorldVolume = "Module_World_WorldVolume";
+            /// <summary>Module_World_body</summary>
+            public const string World_body = "Module_World_body";
             /// <summary>Module_World_chan</summary>
             public const string World_chan = "Module_World_chan";
+            /// <summary>Module_World_eye_L1</summary>
+            public const string World_eye_L1 = "Module_World_eye_L1";
+            /// <summary>Module_World_eye_R1</summary>
+            public const string World_eye_R1 = "Module_World_eye_R1";
+            /// <summary>Module_World_eyebase</summary>
+            public const string World_eyebase = "Module_World_eyebase";
+            /// <summary>Module_World_eyeline</summary>
+            public const string World_eyeline = "Module_World_eyeline";
+            /// <summary>Module_World_face</summary>
+            public const string World_face = "Module_World_face";
+            /// <summary>Module_World_hair</summary>
+            public const string World_hair = "Module_World_hair";
             /// <summary>Module_World_hex</summary>
             public const string World_hex = "Module_World_hex";
             /// <summary>Module_World_hex2</summary>
@@ -76,6 +94,10 @@ public static class AssetAddresses
             public const string World_hex_mat = "Module_World_hex_mat";
             /// <summary>Module_World_mat</summary>
             public const string World_mat = "Module_World_mat";
+            /// <summary>Module_World_mat_cheek</summary>
+            public const string World_mat_cheek = "Module_World_mat_cheek";
+            /// <summary>Module_World_skin1</summary>
+            public const string World_skin1 = "Module_World_skin1";
             /// <summary>Module_World_tower_Corner</summary>
             public const string World_tower_Corner = "Module_World_tower_Corner";
             /// <summary>Module_World_wall</summary>

@@ -32,7 +32,7 @@ namespace Shit.Editor
             (Current ?? throw new InvalidOperationException("未注册模块资源收集器。")).GenerateReferences();
         protected abstract Dictionary<string, string> GenerateReferences();
         public abstract void ValidateCollection();
-        public abstract IEnumerable<ModuleAsset> DiscoverAssets();
+        public abstract IEnumerable<ModuleAsset> DiscoverAssets(Action<string, string> report = null);
         public abstract bool IsIgnoredExtension(string extension);
         public abstract bool IsPackageName(string name);
     }
@@ -221,6 +221,75 @@ namespace Shit.Editor
             }
         }
 
+        // A single non-interactive overlay follows the active node without affecting layout.
+        private sealed class SelectionGlow : VisualElement
+        {
+            readonly GraphElement target;
+            readonly Color accent;
+
+            internal SelectionGlow(GraphElement target)
+            {
+                this.target = target;
+                accent = target is GroupFrame ? new Color32(213,150,255,255) : new Color32(62,222,244,255);
+                pickingMode = PickingMode.Ignore;
+                this.StretchToParentSize();
+                generateVisualContent += Draw;
+                schedule.Execute(() =>
+                {
+                    if (!target.selected) RemoveFromHierarchy();
+                    else MarkDirtyRepaint();
+                }).Every(33);
+            }
+
+            void Draw(MeshGenerationContext context)
+            {
+                float zoom = Mathf.Max(.25f, Mathf.Abs(worldTransform.m00));
+                float inset = 2f / zoom;
+                float w = contentRect.width - 2*inset, h = contentRect.height - 2*inset;
+                if (!(w > 0 && h > 0)) return;
+                float perimeter = 2*(w+h);
+                Vector2 Point(float offset)
+                {
+                    float d = Mathf.Repeat(offset,perimeter);
+                    if (d <= w) return new Vector2(inset+d,inset);
+                    if (d <= w+h) return new Vector2(inset+w,inset+d-w);
+                    if (d <= 2*w+h) return new Vector2(inset+2*w+h-d,inset+h);
+                    return new Vector2(inset,inset+perimeter-d);
+                }
+                var pen = context.painter2D;
+                pen.lineCap = LineCap.Round;
+                pen.lineJoin = LineJoin.Round;
+                void Stroke(float start,float length,float width,Color color)
+                {
+                    pen.strokeColor = color;
+                    pen.lineWidth = width / zoom;
+                    pen.BeginPath();
+                    pen.MoveTo(Point(start));
+                    float end = start + length;
+                    void Corner(float pos) { if (pos > start && pos < end) pen.LineTo(Point(pos)); }
+                    Corner(w); Corner(w+h); Corner(2*w+h); Corner(perimeter);
+                    Corner(perimeter+w); Corner(perimeter+w+h); Corner(perimeter+2*w+h);
+                    pen.LineTo(Point(end));
+                    pen.Stroke();
+                }
+                Color tint = accent;
+                tint.a = .18f;
+                Stroke(0,perimeter,10,tint);
+                Stroke(0,perimeter,2,accent);
+                float head = (float)(EditorApplication.timeSinceStartup % 3.6 / 3.6)*perimeter;
+                float step = Mathf.Min(150/zoom,perimeter*.22f)/16;
+                for (int i=0;i<16;i++)
+                {
+                    float start = Mathf.Repeat(head+(i-16)*step,perimeter);
+                    var color = Color.Lerp(accent,Color.white,i/15f);
+                    color.a = (i+1)/16f;
+                    Stroke(start,step,4,color);
+                    Stroke(Mathf.Repeat(start+perimeter*.5f,perimeter),step,4,color);
+                }
+            }
+        }
+
+
         private sealed class DependencyGraph : GraphView
         {
             public override List<Port> GetCompatiblePorts(Port startPort, NodeAdapter adapter) => new List<Port>();
@@ -255,6 +324,11 @@ namespace Shit.Editor
             private readonly DependencyGraph graph = new DependencyGraph();
             private Font moduleFont;
             private readonly ScrollView details = new ScrollView();
+            private readonly ModuleSourcesPanel sources;
+            private readonly ToolbarToggle inspect = new ToolbarToggle { text = "模块详情", value = true };
+            private SelectionGlow glow;
+            private readonly List<(Label label, int size)> titles = new();
+            private float titleScale;
             private readonly Label summary = new Label();
             private readonly HashSet<(string module, bool inspector, string section)> expanded = new();
             private readonly Dictionary<string, ModuleNode> cards = new(StringComparer.Ordinal);
@@ -279,7 +353,21 @@ namespace Shit.Editor
             private Dictionary<string, int> dependencyColumns;
             private readonly IVisualElementScheduledItem layoutRows;
             private ILookup<string, ModuleAsset> assets;
-            private string assetError;
+            private readonly Dictionary<string, HashSet<string>> assetErrors = new();
+            private readonly VisualElement collectionWarnings = new();
+
+            private void ReportCollectionError(string path, string message)
+            {
+                var owner = string.IsNullOrEmpty(path) ? null : GameModuleCatalog.FindModule(path);
+                if (owner == null)
+                {
+                    collectionWarnings.Add(new HelpBox(message, HelpBoxMessageType.Error));
+                    return;
+                }
+                if (!assetErrors.TryGetValue(owner.Name, out var errors))
+                    assetErrors[owner.Name] = errors = new HashSet<string>();
+                errors.Add(message);
+            }
             private bool initialViewSet;
             private string selected;
             private GameModuleManifest[] modules = Array.Empty<GameModuleManifest>();
@@ -317,10 +405,12 @@ namespace Shit.Editor
                 ToolButton("100%", ResetView);
                 ToolButton("适配画布", () => graph.FrameAll());
                 Add(tools);
+                Add(collectionWarnings);
                 var workspace = new TwoPaneSplitView(0, 320, TwoPaneSplitViewOrientation.Horizontal);
                 workspace.style.flexGrow = 1;
                 Add(workspace);
-                workspace.Add(new ModuleSourcesPanel());
+                sources = new ModuleSourcesPanel(SelectModule);
+                workspace.Add(sources);
                 var split = new TwoPaneSplitView(1, DetailWidth, TwoPaneSplitViewOrientation.Horizontal);
                 split.style.flexGrow = 1;
                 split.style.minWidth = 0;
@@ -333,6 +423,7 @@ namespace Shit.Editor
                 details.AddToClassList("module-details");
                 graph.style.flexGrow = 1;
                 graph.SetupZoom(.25f, 3f);
+                graph.viewTransformChanged += _ => ResizeTitles();
                 ResetView();
                 graph.AddManipulator(new ContentDragger());
                 graph.RegisterCallback<KeyDownEvent>(evt =>
@@ -353,7 +444,6 @@ namespace Shit.Editor
                 details.style.paddingLeft = details.style.paddingRight = 16;
                 details.style.paddingTop = details.style.paddingBottom = 12;
                 split.Add(details);
-                var inspect = new ToolbarToggle { text = "模块详情", value = true };
                 inspect.RegisterValueChangedCallback(evt =>
                 {
                     if (evt.newValue) split.UnCollapse();
@@ -415,6 +505,18 @@ namespace Shit.Editor
                         style.unityFontDefinition = FontDefinition.FromFont(moduleFont);
                 }
                 Refresh();
+            }
+
+            private void ResizeTitles()
+            {
+                float scale = Mathf.Max(.25f, graph.viewTransform.scale.x);
+                if (Mathf.Approximately(titleScale, scale)) return;
+                titleScale = scale;
+                foreach (var (label, size) in titles)
+                {
+                    float pixels = Mathf.Clamp(size * scale, size - 4, size + 5);
+                    label.style.fontSize = Mathf.RoundToInt(pixels / scale);
+                }
             }
 
             private void ResetView() => graph.UpdateViewTransform(new Vector3(24, 24, 0), Vector3.one);
@@ -550,6 +652,13 @@ namespace Shit.Editor
                 {
                     string path = saved.paths[i];
                     if (string.IsNullOrEmpty(path)) continue;
+                    // Preserve offsets saved before the module tree moved under Modules/.
+                    const string previousRoot = "Packages/shit.modules";
+                    if (path == previousRoot) path = ModuleInstall.Root.TrimEnd('/');
+                    else if (path.StartsWith(previousRoot + "/",StringComparison.Ordinal) &&
+                             !path.StartsWith(ModuleInstall.Root,StringComparison.Ordinal) &&
+                             path != ModuleInstall.Root.TrimEnd('/'))
+                        path = ModuleInstall.Root + path.Substring(previousRoot.Length + 1);
                     // Layouts made before project-wide discovery used root-relative keys.
                     if (!path.StartsWith("Assets/", StringComparison.Ordinal) && !path.StartsWith("Packages/", StringComparison.Ordinal))
                     {
@@ -664,15 +773,19 @@ namespace Shit.Editor
                 foreach (var frame in frames.Values) graph.RemoveElement(frame);
                 cards.Clear();
                 frames.Clear();
+                sources.ClearSelection();
+                titles.Clear();
+                titleScale = 0;
                 details.Clear();
                 try
                 {
                     SaveLayout();
                     modules = GameModuleCatalog.Discover();
                     RestoreLayout();
-                    assetError = null;
-                    try { assets = ModuleResourceProvider.Current?.DiscoverAssets().OrderBy(a => a.Path, StringComparer.OrdinalIgnoreCase).ToLookup(a => a.Module); }
-                    catch (Exception e) { assetError = e.Message; assets = null; }
+                    assetErrors.Clear();
+                    collectionWarnings.Clear();
+                    try { assets = ModuleResourceProvider.Current?.DiscoverAssets(ReportCollectionError).OrderBy(a => a.Path, StringComparer.OrdinalIgnoreCase).ToLookup(a => a.Module); }
+                    catch (Exception e) { ReportCollectionError(null, e.Message); assets = null; }
                     packages = modules.Where(m => !m.IsGroup).ToDictionary(m => m.Name, StringComparer.Ordinal);
                     dependencyColumns = BuildDependencyColumns();
                     children = modules.OrderBy(m => m.ModulePath, StringComparer.Ordinal)
@@ -688,6 +801,7 @@ namespace Shit.Editor
                         if (subgroups > 0) count += $" · {subgroups} 个子组";
                         var frame = new GroupFrame(group, count, () => Show(group), () => layoutRows.ExecuteLater(0));
                         frames.Add(group.ModulePath, frame);
+                        titles.Add((frame.Header.Q<Label>(className: "module-group-title"),20));
                         EnableDrag(frame.Header, frame, group.ModulePath);
                         graph.AddElement(frame);
                     }
@@ -702,6 +816,7 @@ namespace Shit.Editor
                         node.capabilities = Capabilities.Selectable;
                         var titleLabel = node.titleContainer.Q<Label>();
                         titleLabel?.AddToClassList("module-card-title");
+                        if (titleLabel != null) titles.Add((titleLabel,17));
                         if (module.Dependencies.Length > 0)
                         {
                             node.Input = MakePort(Direction.Input, "输入 · 本模块直接依赖的模块");
@@ -727,6 +842,7 @@ namespace Shit.Editor
                         });
                         graph.AddElement(node);
                     }
+                    ResizeTitles();
                     var ends = new List<RouteEnd>();
                     foreach (var route in ModuleDependencyRoute.Build(modules)) DrawRoute(route, ends);
                     DrawEnds(ends);
@@ -928,7 +1044,8 @@ namespace Shit.Editor
             private void AddResources(VisualElement parent, GameModuleManifest module, bool inspector)
             {
                 var files = assets?[module.Name].ToArray() ?? Array.Empty<ModuleAsset>();
-                if (assetError != null) parent.Add(new HelpBox(assetError, HelpBoxMessageType.Error));
+                if (assetErrors.TryGetValue(module.Name, out var errors))
+                    foreach (var error in errors) parent.Add(new HelpBox(error, HelpBoxMessageType.Error));
                 foreach (var folder in ModuleFolders.Packages)
                 {
                     string bucket = folder.FolderName();
@@ -974,7 +1091,7 @@ namespace Shit.Editor
                     if (extensions.Length == 0 && menu.enabledSelf)
                         chips.Add(StyledLabel("尚未选择后缀", "muted"));
                     if (chips.childCount > 0) region.Add(chips);
-                    if (assetError != null) return;
+                    if (assets == null && collectionWarnings.childCount > 0) return;
                     if (assets == null)
                     {
                         region.Add(StyledLabel("项目未配置资源收集器", "muted"));
@@ -1022,56 +1139,97 @@ namespace Shit.Editor
                 }
             }
 
-            private void Show(GameModuleManifest module)
+            private void SelectModule(GameModuleManifest entry)
             {
+                if (entry == null)
+                {
+                    var current = modules.FirstOrDefault(m => m.ModulePath == selected);
+                    if (current != null && children != null && pinned == null && ElementFor(current).selected) Show(current);
+                    else if (children != null && current == null) details.Clear();
+                    return;
+                }
+                inspect.value = true;
+                var local = children == null ? null : modules.FirstOrDefault(m => m.IsGroup == entry.IsGroup &&
+                    (entry.IsGroup ? m.ManifestPath == entry.ManifestPath || entry.ManifestPath?.EndsWith("/" + m.ManifestPath, StringComparison.Ordinal) == true : m.Name == entry.Name));
+                graph.ClearSelection();
+                if (local == null)
+                {
+                    Show(entry, false);
+                    return;
+                }
+                var target = ElementFor(local);
+                graph.AddToSelection(target);
+                var scale = graph.contentViewContainer.resolvedStyle.scale.value;
+
+                var bounds = target.GetPosition();
+                var viewport = graph.layout.size;
+                if (local.IsGroup && bounds.width > 0 && bounds.height > 0 && viewport.x > 48 && viewport.y > 48)
+                {
+                    float fit = Mathf.Min((viewport.x - 48) / bounds.width, (viewport.y - 48) / bounds.height);
+                    scale.x = scale.y = Mathf.Clamp(fit, graph.minScale, scale.x);
+                }
+                graph.UpdateViewTransform(viewport / 2 - bounds.center * scale.x, scale);
+            }
+
+            private void Show(GameModuleManifest module, bool local = true)
+            {
+                if (glow?.parent != null) glow.RemoveFromHierarchy();
+                glow = null;
+                if (local)
+                {
+                    pinned = null;
+                    Trace(null);
+                    var target = ElementFor(module);
+                    glow = new SelectionGlow(target);
+                    target.hierarchy.Add(glow);
+                }
+                var actions = sources.SelectRow(module);
                 bool changed = selected != module.ModulePath;
-                selected = module.ModulePath;
+                selected = local ? module.ModulePath : null;
                 details.Clear();
-                if (changed) details.scrollOffset = Vector2.zero;
+                if (changed || !local) details.scrollOffset = Vector2.zero;
                 details.Add(StyledLabel(module.DisplayName, "detail-title"));
-                if (module.IsReadOnly) details.Add(StyledLabel("只读包 · 可查看资源和依赖", "detail-id"));
-                details.Add(StyledLabel($"{(module.IsGroup ? "模块组" : "模块包")}   ·   {module.ModulePath}", "detail-id"));
-                if (!module.IsGroup) details.Add(StyledLabel("版本  " + (module.Version ?? "未设置"), "detail-text"));
+                details.Add(StyledLabel(module.Name + (module.IsGroup ? "   ·   模块组" :
+                    "   ·   " + (module.Version ?? "未标版本")), "detail-id"));
+                if (local)
+                {
+                    var locate = new Button(() => Ping(module.DirectoryPath))
+                        { text = "定位根目录", tooltip = module.DirectoryPath };
+                    locate.AddToClassList("manifest-button");
+                    details.Add(locate);
+                }
+                if (actions != null) details.Add(actions);
+                if (local && module.IsReadOnly) details.Add(StyledLabel("只读包 · 可查看资源和依赖", "detail-id"));
                 details.Add(StyledLabel(module.Description, "detail-text"));
                 if (module.Features.Length > 0)
                 {
                     details.Add(StyledLabel("功能", "detail-heading"));
                     foreach (string feature in module.Features) details.Add(StyledLabel("•  " + feature, "detail-text"));
                 }
-                if (!string.IsNullOrEmpty(module.GroupPath))
+                if (local && !string.IsNullOrEmpty(module.GroupPath))
                     Relations("所属组", new[] { frames[module.GroupPath].Entry });
                 if (module.IsGroup)
                 {
-                    details.Add(StyledLabel("组内成员", "detail-heading"));
-                    var members = children[module.ModulePath];
+                    var members = local ? children[module.ModulePath] : sources.Members(module);
                     if (members.Any(m => m.IsGroup)) Relations("子组", members.Where(m => m.IsGroup));
                     Relations("模块包", members.Where(m => !m.IsGroup));
+                    return;
+                }
+                if (local)
+                {
+                    Relations("依赖", module.Dependencies.Select(name => packages[name]));
+                    Relations("被依赖", dependents[module.Name]);
+                    details.Add(StyledLabel("模块资源", "detail-heading"));
+                    AddResources(details, module, true);
                 }
                 else
                 {
-                    details.Add(StyledLabel("模块关系", "detail-heading"));
-                    Relations("输入 · 本模块依赖", module.Dependencies.Select(name => packages[name]));
-                    Relations("输出 · 依赖本模块", dependents[module.Name]);
-                    details.Add(StyledLabel("模块资源", "detail-heading"));
-                    AddResources(details, module, true);
-                    details.Add(StyledLabel("项目目录", "detail-heading"));
-                    foreach (var group in module.Folders.GroupBy(folder => Path.GetDirectoryName(folder.label)))
-                    {
-                        var row = new VisualElement();
-                        row.AddToClassList("relation-row");
-                        if (!string.IsNullOrEmpty(group.Key)) row.Add(StyledLabel(group.Key, "relation-caption"));
-                        foreach (var folder in group)
-                        {
-                            var button = new Button(() => Ping(folder.path)) { text = Path.GetFileName(folder.label), tooltip = folder.path };
-                            button.AddToClassList("folder-button");
-                            row.Add(button);
-                        }
-                        details.Add(row);
-                    }
+                    ModuleSourcesPanel.Relations(details,"依赖",module.Dependencies);
+                    ModuleSourcesPanel.Relations(details,"被依赖",sources.Users(module.Name));
+                    if (module.Collect.Count>0) details.Add(StyledLabel("资源收集","detail-heading"));
+                    foreach (var pair in module.Collect)
+                        details.Add(StyledLabel(pair.Key+"   "+string.Join("  ",pair.Value),"detail-text"));
                 }
-                var locate = new Button(() => Ping(module.ManifestPath)) { text = "定位 module.json", tooltip = module.ManifestPath };
-                locate.AddToClassList("manifest-button");
-                details.Add(locate);
             }
 
             private ToolbarMenu CreateSuffixMenu(GameModuleManifest module, VisualElement parent, string bucket)
@@ -1135,14 +1293,8 @@ namespace Shit.Editor
                 foreach (var entry in entries)
                 {
                     any = true;
-                    var target = ElementFor(entry);
-                    var button = new Button(() =>
-                    {
-                        graph.ClearSelection();
-                        graph.AddToSelection(target);
-                        var scale = graph.contentViewContainer.resolvedStyle.scale.value;
-                        graph.UpdateViewTransform(graph.layout.size / 2 - target.GetPosition().center * scale.x, scale);
-                    }) { text = entry.DisplayName, tooltip = entry.ModulePath };
+                    var button = new Button(() => SelectModule(entry))
+                        { text = entry.Name, tooltip = entry.DisplayName+"  ·  "+entry.DirectoryPath };
                     button.AddToClassList("relation-button");
                     row.Add(button);
                 }

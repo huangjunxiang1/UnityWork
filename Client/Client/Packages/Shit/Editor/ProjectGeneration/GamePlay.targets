@@ -25,7 +25,7 @@
         if (Path.GetExtension(slnx) != ".slnx") return true;
         var solution = XDocument.Load(slnx);
         var paths = new[] { "HotFix", "Main", "Editor", "Test" }
-            .Select(n => "Assets/Game/Assemblies/Game." + n + "/Game." + n + ".gen.csproj").ToArray();
+            .Select(n => "Packages/shit.modules/Assemblies/Game." + n + "/Game." + n + ".gen.csproj").ToArray();
         var projects = solution.Descendants("Project").ToArray();
         var originals = projects.Where(p => paths.Contains(((string)p.Attribute("Path") ?? "").Replace('\\', '/'))).ToArray();
         var existing = projects.Any(p => (string)p.Attribute("Path") == "GamePlay.csproj");
@@ -49,6 +49,7 @@
         }
         var dependencies = inputs.SelectMany(p => p.Elements("ItemGroup").Elements())
             .Where(e => e.Name == "Reference" || e.Name == "UpmProjectReference")
+            .Where(e => !paths.Any(path => Path.GetFileName(path) == Path.GetFileName((string)e.Attribute("Include"))))
             .GroupBy(e => e.ToString()).Select(g => g.First());
         view.Add(new XElement("ItemGroup", dependencies));
         // Rebase Unity's actual assembly inputs. A package's own asmdef stays in its own project.
@@ -71,10 +72,10 @@
                 string include = string.Join(";", ((string)compile.Attribute("Include")).Split(';').Select(rebase));
                 var excludes = ((string)compile.Attribute("Exclude") ?? "").Split(';').Where(p => p.Length > 0).Select(rebase);
                 items.Add(new XElement("Compile", new XAttribute("Include", include),
-                    new XAttribute("Exclude", string.Join(";", excludes.Concat(new[] { "Assets/Game/Assemblies/*/AssemblyInfo.cs", "@(Compile)" })))));
+                    new XAttribute("Exclude", string.Join(";", excludes.Concat(new[] { "Packages/shit.modules/AssemblyInfo/*/AssemblyInfo.cs", "@(Compile)" })))));
             }
         }
-        var roots = new List<string> { "Assets/Game" };
+        var roots = new List<string> { "Assets/Game", "Packages/shit.modules" };
         var manifests = new[] { "Assets", "Packages" }.Select(p => Path.Combine(Root, p)).Where(Directory.Exists)
             .SelectMany(p => Directory.GetFiles(p, "module.json", SearchOption.AllDirectories))
             .OrderBy(p => p.Length).ThenBy(p => p, StringComparer.Ordinal);
@@ -95,7 +96,7 @@
         }
         items.Add(new XElement("None", new XAttribute("Include", string.Join(";", roots.Select(p => p + "/**/*"))),
             new XAttribute("Exclude", "@(Compile);**/*.cs;**/*.meta;**/.gitkeep;**/*.gen.csproj")));
-        items.Add(new XElement("None", new XAttribute("Include", "Assets/Game/Assemblies/*/AssemblyInfo.cs")));
+        items.Add(new XElement("None", new XAttribute("Include", "Packages/shit.modules/AssemblyInfo/*/AssemblyInfo.cs")));
         view.Add(items);
         view.Add(new XElement("Import", new XAttribute("Project", "Sdk.targets"), new XAttribute("Sdk", sdk)));
         // Direct IDE builds must not write a second Game.HotFix.dll.
@@ -114,7 +115,7 @@
         if (originals.Length > 0)
         {
             if (!existing)
-                originals[0].AddBeforeSelf(new XElement("Project", new XAttribute("Path", "GamePlay.csproj"),
+                solution.Root.Add(new XElement("Project", new XAttribute("Path", "GamePlay.csproj"),
                     new XElement("Build", new XAttribute("Project", "false"))));
             originals.Remove();
             solution.Save(slnx);

@@ -75,9 +75,8 @@ internal sealed class GameModuleProjectPostprocessor : AssetPostprocessor
             references.Add(assembly.name);
             items.Add(new XElement(ns + "Reference", new XAttribute("Remove", assembly.name)));
             // Assembly-level attributes belong to their original binary. Keep that file browsable.
-            string assemblyInfo = $"{GameModuleCatalog.GameRoot}/Assemblies/{assembly.name}/AssemblyInfo.cs";
             foreach (string file in assembly.sourceFiles.Select(path => path.Replace('\\', '/')).OrderBy(path => path, StringComparer.Ordinal))
-                if (file != assemblyInfo)
+                if (!string.Equals(Path.GetFileName(file), "AssemblyInfo.cs", StringComparison.OrdinalIgnoreCase))
                     sources.Add(new XElement(ns + indexedSource, new XAttribute("Include", file)));
         }
         sources.Add(new XElement(ns + "Compile", new XAttribute("Include", $"@({indexedSource})"), new XAttribute("Exclude", "@(Compile)")),

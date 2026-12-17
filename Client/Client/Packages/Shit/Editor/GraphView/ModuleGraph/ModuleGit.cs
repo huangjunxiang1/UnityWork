@@ -23,7 +23,9 @@ namespace Shit.Editor
     internal sealed class ModuleGit
     {
         readonly string directory;
+        readonly bool local;
         static readonly Encoding Utf8 = new UTF8Encoding(false);
+        public string SourceUrl { get; }
         public string Commit { get; private set; }
         public readonly Dictionary<string,string> Manifests = new Dictionary<string,string>(StringComparer.Ordinal);
 
@@ -39,7 +41,7 @@ namespace Shit.Editor
 
         public ModuleGit(string cache,ModuleSource source)
         {
-            var url = source.Url.Trim();
+            var url = SourceUrl = source.Url.Trim();
             if (!ValidUrl(url)) throw new ArgumentException("请使用本地仓库绝对路径、HTTPS 或 SSH 地址，地址中不能含密码。");
             string branch = source.Branch.Trim();
             if (branch.Length != 0 && (!Regex.IsMatch(branch,@"\A[\p{L}\p{N}_][\p{L}\p{N}_./-]*\z") || branch.Contains("..")))
@@ -47,7 +49,7 @@ namespace Shit.Editor
             string root = source.Root.Trim().Replace('\\','/').Trim('/');
             if (root.Split('/').Any(x=>x==".." || x==".") || root.Any(char.IsControl)) throw new ArgumentException("无效的仓库相对目录。");
             string revision = branch.Length == 0 ? "HEAD" : "refs/heads/" + branch;
-            bool local = Path.IsPathFullyQualified(url);
+            local = Path.IsPathFullyQualified(url);
             if (local)
             {
                 directory = url;
@@ -85,7 +87,61 @@ namespace Shit.Editor
                 files[path] = entry.Substring(0,tab).Split(' ')[2];
             }
             if (files.Count == 0) return;
-            var ids = files.Values.Distinct().ToArray();
+            var content = new Dictionary<string,string>();
+            ReadBlobs(files.Values.Distinct().ToArray(),(id,data,pos,size)=>
+                content[id] = Utf8.GetString(data,pos,size).TrimStart('\uFEFF'));
+            foreach (var pair in files) Manifests.Add(pair.Key,content[pair.Value]);
+        }
+
+        internal static void CheckPath(string relative)
+        {
+            foreach (var part in relative.Split('/'))
+                if (part.Length == 0 || part == "." || part == ".." || part.EndsWith(".") || part.EndsWith(" ") ||
+                    part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || part.Contains("\\") || part.Contains(":") ||
+                    part.Any(char.IsControl) || part.Equals(".git",StringComparison.OrdinalIgnoreCase) ||
+                    Regex.IsMatch(part,@"^(con|prn|aux|nul|com\d|lpt\d)(\.|$)",RegexOptions.IgnoreCase))
+                    throw new InvalidDataException("不安全的 Git 路径 "+relative);
+        }
+
+        // Export regular blobs from the exact tree used by the preview. Never check out the repository.
+        internal void Export(string manifest,string target)
+        {
+            if (!Manifests.ContainsKey(manifest)) throw new IOException("请重新扫描模块");
+            string root = manifest.Substring(0,manifest.LastIndexOf('/'));
+            CheckPath(root);
+            var files = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in Run("ls-tree","-r","-z",Commit).Split('\0'))
+            {
+                int tab = entry.IndexOf('\t');
+                if (tab < 0) continue;
+                string path = entry.Substring(tab+1);
+                bool meta = path == root+".meta";
+                if (!meta && !path.StartsWith(root+"/",StringComparison.Ordinal)) continue;
+                if (!entry.StartsWith("100",StringComparison.Ordinal))
+                    throw new IOException("不支持符号链接或子仓库 "+path);
+                string relative = meta ? null : path.Substring(root.Length+1);
+                if (!meta)
+                {
+                    CheckPath(relative);
+                    if (relative.EndsWith("/module.json",StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("模块内含其他模块，不能整体安装 "+root);
+                }
+                files.Add(meta ? target+".meta" : Path.Combine(target,relative),entry.Substring(0,tab).Split(' ')[2]);
+            }
+            var byId = files.ToLookup(p=>p.Value,p=>p.Key);
+            ReadBlobs(byId.Select(g=>g.Key).ToArray(),(id,data,start,length)=>
+            {
+                foreach (var file in byId[id])
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file));
+                    using var stream = new FileStream(file,FileMode.CreateNew,FileAccess.Write);
+                    stream.Write(data,start,length);
+                }
+            });
+        }
+
+        void ReadBlobs(string[] ids,Action<string,byte[],int,int> consume)
+        {
             var request = string.Join("\n",ids)+"\n";
             if (!local)
             {
@@ -96,7 +152,6 @@ namespace Shit.Editor
                         "--no-recurse-submodules","--filter=blob:none","--stdin","origin");
             }
             byte[] data = Execute(request,false,"cat-file","--batch");
-            var content = new Dictionary<string,string>();
             int pos = 0;
             foreach (string id in ids)
             {
@@ -106,10 +161,9 @@ namespace Shit.Editor
                 pos = newline+1;
                 if (header.Length != 3 || header[0]!=id || header[1]!="blob" || !int.TryParse(header[2],out int size) ||
                     size<0 || size>=data.Length-pos) throw new InvalidDataException("无法获取清单 "+id);
-                content[id] = Utf8.GetString(data,pos,size).TrimStart('\uFEFF');
+                consume(id,data,pos,size);
                 pos += size+1;
             }
-            foreach (var pair in files) Manifests.Add(pair.Key,content[pair.Value]);
         }
 
         string Run(params string[] args) => Utf8.GetString(Execute(null,false,args));

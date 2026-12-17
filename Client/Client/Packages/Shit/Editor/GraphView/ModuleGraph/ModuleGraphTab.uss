@@ -115,7 +115,7 @@
 .detail-heading { border-top-color: var(--module-rule); border-top-width: 1px; padding-top: 9px; margin: 10px 0 4px; font-size: 15px; -unity-font-style: bold; }
 .relation-row { min-height: 24px; }
 .relation-caption { min-width: 58px; }
-.folder-button, .relation-button { min-height: 24px; margin: 2px 4px 2px 0; }
+.relation-button { min-height: 24px; margin: 2px 4px 2px 0; }
 .manifest-button { min-height: 27px; margin: 6px 0 2px; }
 .module-details .unity-scroll-view__content-container { padding-bottom: 10px; }
 
@@ -126,5 +126,90 @@
 .module-sources .source-message { white-space: normal; flex-shrink: 1; margin: 4px 0; font-size: 13px; }
 .module-sources .unity-foldout__text { white-space: normal; }
 .module-sources .source-folder { min-height: 25px; color: var(--module-ink); -unity-font-style: bold; }
-.module-sources .source-folder-icon { width: 16px; height: 16px; margin-right: 5px; }
-.module-sources .flat-view .unity-button { display: none; }
+.module-sources .source-caption-row { flex-direction: row; align-items: center; flex-grow: 1; min-width: 0; }
+.module-sources .source-caption { flex-grow: 1; flex-shrink: 1; min-width: 0; margin: 0 0 0 4px; padding: 0; -unity-text-align: middle-left; white-space: normal; }
+.module-sources .source-folder-icon { width: 16px; height: 16px; flex-shrink: 0; align-self: center; margin: 0 1px 0 4px; }
+.module-sources .source-aligned { margin-left: 0; padding-left: 0; }
+.module-sources .source-loose { color: var(--module-ink); -unity-font-style: bold; margin: 7px 0 4px 3px; }
+.module-sources .unity-toggle__text { white-space: normal; flex-shrink: 1; }
+.module-sources .source-settings { margin-bottom: 5px; }
+.module-sources .source-origin { font-size: 14px; -unity-font-style: bold; margin: 5px 0; white-space: normal; }
+.module-sources .package-row {
+    flex-direction: row;
+    flex-shrink: 0;
+    justify-content: flex-start;
+    align-items: center;
+    min-height: 38px;
+    height: auto;
+    margin: 2px 0;
+    padding: 4px 7px;
+    background-image: none;
+    background-color: rgba(0,0,0,0.1);
+    border-width: 0;
+    border-left-width: 3px;
+    border-left-color: transparent;
+    border-radius: 6px;
+    -unity-text-align: middle-left;
+}
+.module-sources .package-row:hover { background-color: rgba(114,163,216,0.16); }
+.module-sources .package-row.package-selected { background-color: rgba(83,153,248,0.23); border-left-color: #64baff; }
+.module-sources .package-copy { flex-grow: 1; flex-shrink: 1; min-width: 0; }
+.module-sources .package-name { font-size: 14px; -unity-font-style: bold; white-space: normal; margin: 0; padding: 0; }
+.package-version { font-size: 11px; color: var(--module-ink); margin-left: 6px; flex-shrink: 0; }
+.package-symbol { width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0; margin-right: 9px; }
+.package-inspector .source-row { flex-direction: row; align-items: center; flex-wrap: wrap; margin: 5px 0 10px 0; }
+.package-inspector .source-state { font-size: 12px; padding: 3px 9px; border-radius: 10px; -unity-font-style: bold; }
+.module-graph-page .source-primary { background-color: #16493e; color: #80f0c6; }
+.module-graph-page .source-dependency { background-color: #243e66; color: #99ccff; }
+.module-graph-page .source-missing { background-color: #444450; color: #e1e2ed; }
+.module-graph-page.light .source-primary { background-color: #d3f3e5; color: #12634e; }
+.module-graph-page.light .source-dependency { background-color: #d6e8ff; color: #224e8a; }
+.module-graph-page.light .source-missing { background-color: #e8e8ee; color: #424353; }
+.package-inspector .package-note { white-space: normal; margin: 0 0 6px; opacity: .8; }
+.package-inspector .detail-id { white-space: normal; }
+.package-inspector .unity-button { min-height: 32px; flex-grow: 1; border-width: 0; border-radius: 6px; -unity-font-style: bold; }
+.package-inspector .package-add { background-color: #2262ac; color: white; }
+.package-inspector .package-add:hover { background-color: #2878d5; }
+.package-inspector .package-release { background-color: #643439; color: #ffdddd; }
+.package-inspector .package-release:hover { background-color: #8a434a; }
+.module-card #title .module-card-title { -unity-text-align: middle-left; overflow: visible; }
+.module-sources .package-tabs {
+    padding: 3px;
+    border-radius: 7px;
+    background-color: rgba(0,0,0,0.16);
+}
+.package-tabs .unity-button {
+    flex-grow: 1;
+    flex-basis: 0;
+    height: 29px;
+    margin: 0;
+    border-width: 0;
+    border-radius: 5px;
+    background-image: none;
+    background-color: transparent;
+}
+.package-tabs .unity-button:hover { background-color: rgba(125,165,218,0.12); }
+.package-tabs .unity-button.tab-active { background-color: #32577a; color: #eef7ff; -unity-font-style: bold; }
+.module-graph-page.light .package-tabs .unity-button.tab-active { background-color: #e7f2ff; color: #153c66; }
+.package-tools .unity-button { height: 24px; margin: 0 0 0 4px; border-width: 0; background-color: var(--module-soft); border-radius: 4px; }
+.package-tools .unity-button:hover { background-color: rgba(100,170,244,0.25); }
+.package-tools .unity-base-field { margin: 0; min-width: 0; }
+.package-tools .unity-base-field__input { min-height: 24px; border-radius: 4px; }
+.module-sources .source-settings { padding: 6px; border-radius: 6px; background-color: rgba(0,0,0,0.08); }
+.package-inspector .package-release { flex-direction: row; justify-content: center; align-items: center; }
+.package-release .package-symbol { margin-right: 3px; background-color: transparent; color: #ffdddd; }
+.package-release .release-label { color: #ffdddd; -unity-font-style: bold; margin: 0; padding: 0; }
+.package-relation, .module-details .relation-button {
+    min-height: 25px;
+    padding: 4px 9px;
+    margin: 1px 0;
+    border-radius: 4px;
+    border-width: 0;
+    background-color: var(--module-soft);
+    -unity-text-align: middle-left;
+    white-space: normal;
+}
+.module-details .relation-row { flex-direction: column; flex-wrap: nowrap; align-items: stretch; margin-bottom: 6px; }
+.module-details .relation-caption { margin: 4px 0; color: var(--module-ink); }
+.module-details .relation-button:hover { background-color: rgba(100,170,244,0.25); }
+.module-sources .source-folder.package-selected { background-color: rgba(156,103,221,0.32); border-radius: 4px; }

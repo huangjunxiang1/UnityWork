@@ -2,7 +2,7 @@
 #ifndef UNITYWORK_WORLD_GRID_INCLUDED
 #define UNITYWORK_WORLD_GRID_INCLUDED
 
-#include "Packages/shit.modules/maths/assets/res/hex.hlsl"
+#include "Packages/shit.modules/Modules/maths/assets/res/hex.hlsl"
 
 #define Define_PI 3.14159274
 #define Define_2PI 6.28318548

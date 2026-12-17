@@ -7,7 +7,7 @@ using UnityEngine;
 
 public static class ShaderProperties
 {
-    /// <summary>Shader: Editor/AStar (Packages/shit.modules/Pathfinding/assets/res/AStarView.shader)</summary>
+    /// <summary>Shader: Editor/AStar (Packages/shit.modules/Modules/Pathfinding/assets/res/AStarView.shader)</summary>
     public static class Editor_AStar
     {
         /// <summary>Texture  (_Num)</summary>

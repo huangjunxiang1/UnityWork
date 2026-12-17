@@ -5,7 +5,7 @@ description: 在 UnityWork 中新增、修改或迁移模块、Demo、UI 和模�
 
 # UnityWork 模块开发
 
-Unity 工程在 `Client/Client/`。公共模块保存在嵌入包 `Packages/shit.modules/`。项目的 `Assemblies/`、`_Gen/`、`GamePlay/`、`Project/`、`Plugins/` 相对 `Assets/Game/`。三个并列模块组为 GamePlay、Project 和 Plugins，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
+Unity 工程在 `Client/Client/`。公共模块保存在嵌入包的 `Packages/shit.modules/Modules/`。项目的 `_Gen/`、`GamePlay/`、`Project/`、`Plugins/` 相对 `Assets/Game/`。三个并列模块组为 GamePlay、Project 和 Plugins，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
 
 模块职责、功能和直接依赖统一维护在 `module.json`。模块 `README.md` 可选，只写接入步骤、用法、生命周期与注意事项。根 `README.md` 介绍整体架构和工具入口，`SKILL.md` 记录 AI 开发时须遵守的通用框架规则。修改模块前先读清单与已有文档，避免重复维护模块描述。
 
@@ -15,13 +15,13 @@ Unity 工程在 `Client/Client/`。公共模块保存在嵌入包 `Packages/shit
 
 模块包的 `version` 使用三段数字，新建默认 `1.0.0`。组不需要版本。直接依赖写入 `dependencies`，仓库内容通过正常 Git 提交维护，无需额外发布或远程索引。
 - 模块发现使用 Unity 资源索引，覆盖 `Assets/` 和 UPM 已注册包中的 `module.json`，包括嵌入包、外部本地包及 `Library/PackageCache/` 中当前注册的 Git 和 Registry 包。忽略未注册的旧缓存。路径标识统一使用 `Assets/...` 或 `Packages/<包名>/...`，文件读写按包的 `resolvedPath` 解析。只读包可查看、引用和收集资源，不能直接修改清单或向包内生成文件。清单或包变化后缓存失效，重复模块标识会列出冲突路径。每个模块独占一个目录，在其中维护一份清单。普通目录不阻断对子目录的发现。`schemaVersion` 为 `2`。模块包和模块组默认使用 `"name": ""`。缺失、为 null 或仅含空白时使用所在文件夹名，否则使用去掉首尾空白的 `name`。目录改名时默认保持 `name` 为空，同步更新依赖、资源地址和生成工具路径。`displayName` 和 `description` 用于展示。按需填写功能列表 `features` 和直接依赖的模块标识列表 `dependencies`。编辑器按约定发现模块的 `runtime/`、`editor/`、`assets/` 和 `test/`，清单省略文件列表。省略 `type` 或填写 `"module"` 表示模块包，模块包标识全局唯一。填写 `"group"` 表示模块组。组按路径识别，成员归入最近的祖先组，支持嵌套组和独立包。
-- 通用模块直接放在 Packages/shit.modules，仅依赖通用模块。项目数据、协议和业务实现由项目传入，通用测试使用独立数据。
-- `Packages/shit.modules/` 仅存放通用模块源码、测试、模块自带的固定资源及包管理文件。仓库来源配置 `Modules.config` 保留在包根目录。项目生成的代码、配置、资源和运行时缓存不得写入该包。
+- 通用模块放在 Packages/shit.modules/Modules/，仅依赖通用模块。项目数据、协议和业务实现由项目传入，通用测试使用独立数据。
+- `Packages/shit.modules/Modules/` 仅存放通用模块源码、测试、模块自带的固定资源及包管理文件。仓库来源和模块安装记录统一保存在 `Packages/shit.modules/Modules/Modules.config`。安装意图与模块声明的依赖分开维护，不能为卸载而改写其他模块的依赖。`Game.Main.asmdef` 保存在 `Assets/Game/Assemblies/Game.Main/`，确保 Unity 能识别项目中的序列化脚本。其他三个程序集定义保存在 `Packages/shit.modules/Assemblies/`。程序集特性单独放在 `Packages/shit.modules/AssemblyInfo/main/` 和 `AssemblyInfo/hotfix/`，前者用具名 `Game.Main.asmref`，后者继承包根的 HotFix 引用。保持程序集定义目录无 C# 源码，避免 Unity 7 的包根和子目录通配路径重复收录。默认 `Game.HotFix.asmref` 放在 `Packages/shit.modules/` 包根，与 `Assemblies/` 一起保留在可整体移除的 `Modules/` 之外。模型依赖和图集源图随所属模块放在 `assets/res/`，移动时保留文件及被引用目录的 .meta。项目生成的代码、配置、资源和运行时缓存不得写入该包。
 
 ## 代码与程序集
 
 - 模板各子目录均可选。只补全选定范围，移除空目录时一并处理目录 .meta。移动代码或资源要保留原 .meta。
-- `Assemblies/<程序集名>/` 分别保存四个 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或三个项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，当前程序集设置仅包含 Editor。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
+- `Packages/shit.modules/Assemblies/<程序集名>/` 保存 `Game.HotFix`、`Game.Editor` 和 `Game.Test` 的 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或三个项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，当前程序集设置仅包含 Editor。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
 - 模块专属编辑器脚本放在所属模块的 `editor/`。目录内的 `Game.Editor.asmref` 使用 `{"reference":"Game.Editor"}`。模块专属测试放在所属模块的 `test/`，`Game.Test.asmref` 使用 `{"reference":"Game.Test"}`，测试在 Unity Test Runner 的 Edit Mode 页运行。
 - runtime/core 使用具名 Shit.Runtime.asmref 扩展框架，可通过 partial Game 提供入口。核心不直接引用可选模块。生命周期使用 [Event] 静态处理方法，顺序值越小越先执行。
 - GamePlay 是 IDE 合并视图。编译归属以 Unity 为准，检查生成工程时不要手改生成文件。

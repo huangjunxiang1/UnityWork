@@ -1,7 +1,7 @@
 // Each #kernel tells which function to compile; you can have many kernels
 #pragma kernel Culling
 
-#include "Packages/shit.modules/maths/assets/res/noise.hlsl"
+#include "Packages/shit.modules/Modules/maths/assets/res/noise.hlsl"
 #include "WorldGrid.hlsl"
 #include "SurveyTerrain.hlsl"
 
