@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "type": "group",
+  "displayName": "远程模块",
+  "description": "按 Git 仓库存放下载的模块。"
+}

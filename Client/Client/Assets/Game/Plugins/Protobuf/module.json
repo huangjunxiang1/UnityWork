@@ -4,5 +4,5 @@
   "name": "",
   "displayName": "Protocol Buffers",
   "dependencies": ["Socket"],
-  "description": "生成主程序集和热更程序集的消息类型，验证 protobuf-net 的序列化、回读和字段兼容性。"
+  "description": "为 Socket 消息提供 protobuf-net 序列化和未知字段保留，生成主程序集及热更程序集的消息类型。"
 }

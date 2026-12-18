@@ -61,7 +61,7 @@ function Update-GeneratedCode {
     }
 
     # ==========================================
-    # 阶段二：正式清洗代码，替换基类，剔除冗余接口实现
+    # 阶段二：正式清洗代码，组合消息类型
     # ==========================================
     Write-Host "=== 2. Start Cleaning and Injecting ==="
 
@@ -87,9 +87,9 @@ function Update-GeneratedCode {
         }
 
         # ==========================================
-        # 3. 【核心修改 1】：替换继承为 Message 基类
+        # 3. 【核心修改 1】：替换继承为 ProtobufMessage 基类
         # ==========================================
-        $content = $content -replace '(public\s+partial\s+class\s+\w+)\s*:\s*IExtensible', '$1 : Message'
+        $content = $content -replace '(public\s+partial\s+class\s+\w+)\s*:\s*IExtensible', '$1 : ProtobufMessage'
 
         # ==========================================
         # 4. 【核心修改 2】：剔除冗长的 IExtensible 实现（修复缩进）
@@ -122,11 +122,10 @@ function Update-GeneratedCode {
             }
         }
 
-        # 6. 写回文件
         [System.IO.File]::WriteAllText($file.FullName, $content, [System.Text.Encoding]::UTF8)
     }
 
-    Write-Host "`n[SUCCESS] Code cleaned, inherited Message base class!" -ForegroundColor Cyan
+    Write-Host "`n[SUCCESS] Code cleaned, inherited ProtobufMessage base class!" -ForegroundColor Cyan
 }
 
 $ErrorActionPreference = 'Stop'

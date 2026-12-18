@@ -306,6 +306,15 @@ namespace Shit.Editor
         private sealed class RouteView
         {
             public readonly List<Edge> Segments = new List<Edge>();
+            public Edge Start, End, StartTrunk, EndTrunk;
+            public IEnumerable<Edge> Ordered()
+            {
+                if (StartTrunk != null) yield return StartTrunk;
+                if (Start != null) yield return Start;
+                foreach (var edge in Segments) yield return edge;
+                if (End != null) yield return End;
+                if (EndTrunk != null) yield return EndTrunk;
+            }
             public readonly List<VisualElement> Rows = new List<VisualElement>();
             public readonly ModuleNode Provider, Consumer;
 
@@ -701,13 +710,19 @@ namespace Shit.Editor
                 {
                     string path = saved.paths[i];
                     if (string.IsNullOrEmpty(path)) continue;
-                    // Preserve offsets saved before the module tree moved under Modules/.
-                    const string previousRoot = "Packages/shit.modules";
-                    if (path == previousRoot) path = ModuleInstall.Root.TrimEnd('/');
-                    else if (path.StartsWith(previousRoot + "/",StringComparison.Ordinal) &&
-                             !path.StartsWith(ModuleInstall.Root,StringComparison.Ordinal) &&
-                             path != ModuleInstall.Root.TrimEnd('/'))
-                        path = ModuleInstall.Root + path.Substring(previousRoot.Length + 1);
+                    if (path == ModuleInstall.Legacy.TrimEnd('/') || path == ModuleInstall.Root.TrimEnd('/'))
+                        path = ModuleInstall.Local.TrimEnd('/');
+                    else if (path.StartsWith(ModuleInstall.Root,StringComparison.Ordinal) &&
+                             !path.StartsWith(ModuleInstall.Local,StringComparison.Ordinal) &&
+                             !path.StartsWith(ModuleInstall.Remote,StringComparison.Ordinal) &&
+                             !modules.Any(m=>m.ModulePath==path))
+                    {
+                        string suffix=path.Substring(path.StartsWith(ModuleInstall.Legacy,StringComparison.Ordinal)
+                            ? ModuleInstall.Legacy.Length : ModuleInstall.Root.Length);
+                        var candidates=modules.Where(m=>m.ModulePath.StartsWith(ModuleInstall.Root,StringComparison.Ordinal) &&
+                            m.ModulePath.EndsWith("/"+suffix,StringComparison.Ordinal)).Take(2).ToArray();
+                        if (candidates.Length==1) path=candidates[0].ModulePath;
+                    }
                     // Layouts made before project-wide discovery used root-relative keys.
                     if (!path.StartsWith("Assets/", StringComparison.Ordinal) && !path.StartsWith("Packages/", StringComparison.Ordinal))
                     {
@@ -817,6 +832,8 @@ namespace Shit.Editor
                 modules = Array.Empty<GameModuleManifest>();
                 graph.ClearSelection();
                 children = null;
+                focusNode = null;
+                StopFlow();
                 traced = null;
                 pinned = null;
                 routes.Clear();
@@ -866,9 +883,7 @@ namespace Shit.Editor
                         var node = new ModuleNode(() => Show(module)) { title = module.DisplayName, userData = module.ModulePath, tooltip = module.Description };
                         node.AddToClassList("module-card");
                         GraphViewStyle.StyleNode(node, dependents.Contains(module.Name));
-                        Color titleColor = EditorGUIUtility.isProSkin
-                            ? new Color32(79, 99, 118, 255) : new Color32(207, 222, 234, 255);
-                        node.titleContainer.style.backgroundColor = titleColor;
+                        node.titleContainer.style.backgroundColor = StyleKeyword.Null;
                         node.capabilities = Capabilities.Selectable;
                         var titleLabel = node.titleContainer.Q<Label>();
                         titleLabel?.AddToClassList("module-card-title");
@@ -957,8 +972,8 @@ namespace Shit.Editor
                         graph.AddElement(trunk);
                         trunk.tooltip = string.Join("\n", branches.Select(branch => branch.Row.tooltip.Split('\n')[0]));
                         var views = branches.Select(branch => branch.View).ToArray();
-                        trunk.RegisterCallback<MouseEnterEvent>(_ => { if (pinned == null) Trace(null, views); });
-                        trunk.RegisterCallback<MouseLeaveEvent>(_ => { if (pinned == null) Trace(null); });
+                        trunk.RegisterCallback<MouseEnterEvent>(_ => { if (CanPreviewRoute) Trace(null, views); });
+                        trunk.RegisterCallback<MouseLeaveEvent>(_ => { if (CanPreviewRoute) Trace(null); });
                         trunk.RegisterCallback<MouseDownEvent>(evt =>
                         {
                             if (evt.button != 0) return;
@@ -974,7 +989,8 @@ namespace Shit.Editor
                         }, TrickleDown.TrickleDown);
                         foreach (var branch in branches)
                         {
-                            branch.View.Segments.Add(trunk);
+                            if (entering) branch.View.EndTrunk = trunk;
+                            else branch.View.StartTrunk = trunk;
                             ConnectEnd(branch, entering ? junction.input : junction.output);
                         }
                     }
@@ -985,7 +1001,8 @@ namespace Shit.Editor
             {
                 var edge = end.Entering ? end.Boundary.ConnectTo(inner) : inner.ConnectTo(end.Boundary);
                 edge.tooltip = end.Row.tooltip.Split('\n')[0];
-                end.View.Segments.Add(edge);
+                if (end.Entering) end.View.End = edge;
+                else end.View.Start = edge;
                 graph.AddElement(edge);
                 Track(edge, end.View);
             }
@@ -1037,6 +1054,8 @@ namespace Shit.Editor
                 graph.Focus();
             }
 
+            bool CanPreviewRoute => pinned == null && focusNode?.selected != true;
+
             private void Track(VisualElement element, RouteView view)
             {
                 element.RegisterCallback<MouseDownEvent>(evt =>
@@ -1045,36 +1064,264 @@ namespace Shit.Editor
                     evt.StopImmediatePropagation();
                     Pin(view);
                 }, TrickleDown.TrickleDown);
-                element.RegisterCallback<MouseEnterEvent>(_ => { if (pinned == null) Trace(view); });
-                element.RegisterCallback<MouseLeaveEvent>(_ => { if (pinned == null && traced == view) Trace(null); });
+                element.RegisterCallback<MouseEnterEvent>(_ => { if (CanPreviewRoute) Trace(view); });
+                element.RegisterCallback<MouseLeaveEvent>(_ => { if (CanPreviewRoute && traced == view) Trace(null); });
             }
 
-            private void Trace(RouteView route, RouteView[] bundle = null)
+            // GraphView keeps its rounded polyline private. Fall back to the public control points.
+            static readonly System.Reflection.FieldInfo renderPoints = typeof(EdgeControl).GetField(
+                "m_RenderPoints", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            sealed class Trail : VisualElement
             {
+                readonly List<Vertex> vertices = new();
+                readonly Color accent;
+                public Trail(bool incoming)
+                {
+                    accent = incoming ? new Color32(39,236,190,255) : new Color32(255,165,66,255);
+                    pickingMode = PickingMode.Ignore;
+                    this.StretchToParentSize();
+                    generateVisualContent += Draw;
+                }
+
+                public void Begin() { vertices.Clear(); MarkDirtyRepaint(); }
+
+                public void Segment(Vector2 a, Vector2 b, float phase, float zoom, bool incoming)
+                {
+                    var delta=b-a;
+                    float length=delta.magnitude;
+                    var normal=new Vector2(-delta.y,delta.x)/length/zoom;
+                    int count=Mathf.Clamp(Mathf.CeilToInt(length*zoom/3),1,1024);
+                    for (int i=0;i<count && vertices.Count<65520;i++)
+                    {
+                        float start=i/(float)count, end=(i+1)/(float)count;
+                        float d=Mathf.Repeat((phase-length*start)*zoom*(incoming ? -1 : 1),180);
+                        if (d>48) continue;
+                        float t=1-d/48;
+                        var tint=Color.Lerp(accent,Color.white,t*t);
+                        tint.a=t*t;
+                        var p=a+delta*start;
+                        var q=a+delta*end;
+                        Quad(p,q,normal*(3+5*t),new Color(accent.r,accent.g,accent.b,.22f*t*t));
+                        Quad(p,q,normal*(.7f+2.1f*t),tint);
+                    }
+                }
+
+                void Quad(Vector2 p,Vector2 q,Vector2 n,Color32 color)
+                {
+                    void AddPoint(Vector2 v) => vertices.Add(new Vertex { position=new Vector3(v.x,v.y,Vertex.nearZ), tint=color });
+                    AddPoint(p-n); AddPoint(q-n); AddPoint(q+n); AddPoint(p+n);
+                }
+
+                void Draw(MeshGenerationContext context)
+                {
+                    if (vertices.Count==0) return;
+                    var mesh=context.Allocate(vertices.Count,vertices.Count/4*6);
+                    foreach (var v in vertices) mesh.SetNextVertex(v);
+                    for (int i=0;i<vertices.Count;i+=4)
+                    {
+                        mesh.SetNextIndex((ushort)i); mesh.SetNextIndex((ushort)(i+1)); mesh.SetNextIndex((ushort)(i+2));
+                        mesh.SetNextIndex((ushort)i); mesh.SetNextIndex((ushort)(i+2)); mesh.SetNextIndex((ushort)(i+3));
+                    }
+                }
+            }
+            readonly Dictionary<Edge,Trail> pulses = new();
+            readonly List<(Edge[] edges,bool incoming)> paths = new();
+            readonly HashSet<Edge> painted = new();
+            IVisualElementScheduledItem animation;
+            ModuleNode focusNode;
+            readonly List<RelationFrame> relationFrames = new();
+
+            void StopFlow()
+            {
+                animation?.Pause();
+                foreach (var frame in relationFrames) frame.RemoveFromHierarchy();
+                relationFrames.Clear();
+                foreach (var trail in pulses.Values) trail.RemoveFromHierarchy();
+                pulses.Clear();
+                paths.Clear();
+            }
+
+            void Animate()
+            {
+                if (focusNode == null || !focusNode.selected)
+                {
+                    focusNode = null;
+                    Trace(null);
+                    return;
+                }
+                painted.Clear();
+                float zoom = Mathf.Max(.05f,graph.viewTransform.scale.x);
+                foreach (var frame in relationFrames) frame.SetZoom(zoom);
+                float spacing = 180f / zoom;
+                float phase = (float)(EditorApplication.timeSinceStartup % 1.6 / 1.6) * spacing;
+                foreach (var path in paths)
+                {
+                    // Measure outwards from the selection so shared trunks have the same phase.
+                    float distance = path.incoming ? spacing-phase : phase;
+                    foreach (var edge in path.edges)
+                    {
+                        var control = edge.edgeControl;
+                        var points = renderPoints?.GetValue(control) as IList<Vector2>;
+                        if (points == null || points.Count < 2) points = control.controlPoints;
+                        if (points == null || points.Count < 2) continue;
+                        bool draw = painted.Add(edge);
+                        var trail = pulses[edge];
+                        if (draw) trail.Begin();
+                        var origin = (path.incoming ? edge.input : edge.output).worldBound.center;
+                        bool reverse = (control.LocalToWorld(points[0])-origin).sqrMagnitude >
+                            (control.LocalToWorld(points[points.Count-1])-origin).sqrMagnitude;
+                        int step = reverse ? -1 : 1;
+                        for (int i=reverse ? points.Count-1 : 0; i+step>=0 && i+step<points.Count; i+=step)
+                        {
+                            var a=points[i];
+                            var b=points[i+step];
+                            float length=Vector2.Distance(a,b);
+                            if (!(length>0) || float.IsInfinity(length)) continue;
+                            if (draw) trail.Segment(a,b,distance,zoom,path.incoming);
+                            distance=Mathf.Repeat(distance-length,spacing);
+                        }
+                    }
+                }
+            }
+
+            void Trace(RouteView route, RouteView[] bundle = null)
+            {
+                StopFlow();
                 traced = route;
                 bool clear = route == null && bundle == null;
+                bool selectedFlow = clear && focusNode != null && focusNode.selected;
+                foreach (var node in cards.Values)
+                {
+                    node.style.opacity = selectedFlow && node!=focusNode ? .38f : 1f;
+                }
                 foreach (var view in routes)
                 {
                     view.Provider.RemoveFromClassList("route-endpoint");
                     view.Consumer.RemoveFromClassList("route-endpoint");
-                    foreach (var edge in view.Segments)
+                    foreach (var edge in view.Ordered())
                     {
-                        edge.style.opacity = clear ? 1f : .13f;
+                        edge.style.opacity = clear && !selectedFlow ? 1f : .13f;
+                        edge.RemoveFromClassList("flow-in");
+                        edge.RemoveFromClassList("flow-out");
                         edge.RemoveFromClassList("route-active");
                     }
                     foreach (var row in view.Rows) row.RemoveFromClassList("route-traced");
+                }
+                if (selectedFlow)
+                {
+                    foreach (var view in routes)
+                    {
+                        bool incoming = view.Consumer == focusNode;
+                        if (!incoming && view.Provider != focusNode) continue;
+                        string css = incoming ? "flow-in" : "flow-out";
+                        var related = incoming ? view.Provider : view.Consumer;
+                        related.style.opacity=1;
+                        if (related!=focusNode)
+                        {
+                            var frame=new RelationFrame(incoming);
+                            frame.SetZoom(graph.viewTransform.scale.x);
+                            related.hierarchy.Add(frame);
+                            relationFrames.Add(frame);
+                        }
+                        var edges = view.Ordered().ToArray();
+                        if (incoming) Array.Reverse(edges);
+                        paths.Add((edges,incoming));
+                        foreach (var edge in edges)
+                        {
+                            edge.style.opacity=1;
+                            edge.AddToClassList(css);
+                            if (pulses.ContainsKey(edge)) continue;
+                            var trail=new Trail(incoming);
+                            edge.edgeControl.Add(trail);
+                            pulses.Add(edge,trail);
+                        }
+                    }
+                    if (animation==null) animation=schedule.Execute(Animate).Every(33);
+                    else animation.Resume();
+                    return;
                 }
                 if (clear) return;
                 foreach (var view in bundle ?? new[] { route })
                 {
                     view.Provider.AddToClassList("route-endpoint");
                     view.Consumer.AddToClassList("route-endpoint");
-                    foreach (var edge in view.Segments)
+                    foreach (var edge in view.Ordered())
                     {
                         edge.style.opacity = 1f;
                         edge.AddToClassList("route-active");
                     }
                     foreach (var row in view.Rows) row.AddToClassList("route-traced");
+                }
+            }
+
+            sealed class RelationFrame : VisualElement
+            {
+                readonly bool incoming;
+                readonly Color accent;
+                float zoom;
+
+                internal RelationFrame(bool incoming)
+                {
+                    this.incoming=incoming;
+                    accent=incoming ? new Color32(56,230,188,255) : new Color32(255,173,84,255);
+                    pickingMode=PickingMode.Ignore;
+                    style.position=Position.Absolute;
+                    generateVisualContent+=Draw;
+                }
+
+                internal void SetZoom(float value)
+                {
+                    value=Mathf.Max(.05f,value);
+                    if (Mathf.Approximately(zoom,value)) return;
+                    zoom=value;
+                    float pad=Mathf.Min(9f,7f/zoom);
+                    style.left=style.right=style.top=style.bottom=-pad;
+                    MarkDirtyRepaint();
+                }
+
+                void Draw(MeshGenerationContext context)
+                {
+                    float w=contentRect.width*zoom, h=contentRect.height*zoom;
+                    if (!(w>6 && h>6)) return;
+                    float inset=Mathf.Min(3,Mathf.Min(w,h)*.13f);
+                    float corner=Mathf.Min(16,Mathf.Min(w,h)*.27f);
+                    int Steps(float length) => incoming ? 1 :
+                        Mathf.Clamp(Mathf.RoundToInt((length-2*(inset+corner))/13),1,128);
+                    int lines=12+2*(Steps(w)+Steps(h));
+                    var mesh=context.Allocate(lines*4,lines*6);
+                    ushort index=0;
+                    void Line(Vector2 a,Vector2 b,float width,Color color)
+                    {
+                        var delta=b-a;
+                        var n=new Vector2(-delta.y,delta.x).normalized*(width*.5f);
+                        void Point(Vector2 p) => mesh.SetNextVertex(new Vertex
+                            { position=new Vector3(p.x/zoom,p.y/zoom,Vertex.nearZ), tint=color });
+                        Point(a-n); Point(b-n); Point(b+n); Point(a+n);
+                        mesh.SetNextIndex(index); mesh.SetNextIndex((ushort)(index+1)); mesh.SetNextIndex((ushort)(index+2));
+                        mesh.SetNextIndex(index); mesh.SetNextIndex((ushort)(index+2)); mesh.SetNextIndex((ushort)(index+3));
+                        index+=4;
+                    }
+                    void Side(Vector2 a,Vector2 b)
+                    {
+                        var axis=(b-a).normalized;
+                        var start=a+axis*corner;
+                        var end=b-axis*corner;
+                        Line(a,b,6,new Color(accent.r,accent.g,accent.b,.16f));
+                        Line(a-axis*1.5f,start,3,accent);
+                        Line(end,b+axis*1.5f,3,accent);
+                        if (incoming) Line(start,end,1.6f,accent);
+                        else
+                        {
+                            int steps=Steps(a.y==b.y ? w : h);
+                            for (int i=0;i<steps;i++)
+                                Line(Vector2.Lerp(start,end,(i+.2f)/steps),Vector2.Lerp(start,end,(i+.8f)/steps),1.8f,accent);
+                        }
+                    }
+                    var tl=new Vector2(inset,inset);
+                    var tr=new Vector2(w-inset,inset);
+                    var br=new Vector2(w-inset,h-inset);
+                    var bl=new Vector2(inset,h-inset);
+                    Side(tl,tr); Side(tr,br); Side(br,bl); Side(bl,tl);
                 }
             }
 
@@ -1114,7 +1361,7 @@ namespace Shit.Editor
                     var region = new VisualElement();
                     var menu = CreateSuffixMenu(module, region, bucket);
                     var extensions = module.Extensions(bucket);
-                    if (!menu.enabledSelf && extensions.Length == 0 && collected.Length == 0 &&
+                    if (!menu.enabledSelf && extensions.Length == 0 && collected.Length == 0 && module.SelectedFolders(bucket).Length == 0 &&
                         !module.ResourceFolders.Any(path => Path.GetFileName(path) == bucket)) continue;
 
                     AddResourceRegion(parent, region, package, collected, module, inspector, menu, extensions);
@@ -1145,6 +1392,7 @@ namespace Shit.Editor
                 if (menu != null)
                 {
                     header.Add(menu);
+                    AddFolderMenu(module, region, package.ToLowerInvariant());
                     var chips = new VisualElement();
                     chips.AddToClassList("module-chips");
                     foreach (string ext in extensions) Chip(chips, ext);
@@ -1235,6 +1483,8 @@ namespace Shit.Editor
             {
                 if (glow?.parent != null) glow.RemoveFromHierarchy();
                 glow = null;
+                focusNode = local ? ElementFor(module) as ModuleNode : null;
+                if (!local) Trace(null);
                 if (local)
                 {
                     pinned = null;
@@ -1249,8 +1499,12 @@ namespace Shit.Editor
                 details.Clear();
                 if (changed || !local) details.scrollOffset = Vector2.zero;
                 details.Add(StyledLabel(module.DisplayName, "detail-title"));
-                details.Add(StyledLabel(module.Name + (module.IsGroup ? "   ·   模块组" :
-                    "   ·   " + (module.Version ?? "未标版本")), "detail-id"));
+                var identity=new VisualElement();
+                identity.AddToClassList("module-identity");
+                identity.Add(StyledLabel(module.Name + (module.IsGroup ? "   ·   模块组" :
+                    "   ·   " + sources.DisplayVersion(module)), "detail-id"));
+                sources.AppendInstallState(identity,module);
+                details.Add(identity);
                 if (local)
                 {
                     var locate = new Button(() => Ping(module.DirectoryPath))
@@ -1259,6 +1513,9 @@ namespace Shit.Editor
                     details.Add(locate);
                 }
                 if (actions != null) details.Add(actions);
+                if (local && !module.IsGroup && !module.IsReadOnly &&
+                    (module.ManifestPath.StartsWith(ModuleInstall.Local,StringComparison.Ordinal) || ModulePaths.IsProject(module.ManifestPath)))
+                    ModulePublisher.AddControls(details,module);
                 if (local && module.IsReadOnly) details.Add(StyledLabel("只读包 · 可查看资源和依赖", "detail-id"));
                 details.Add(StyledLabel(module.Description, "detail-text"));
                 if (module.Features.Length > 0)
@@ -1292,6 +1549,45 @@ namespace Shit.Editor
                 }
             }
 
+            private void AddFolderMenu(GameModuleManifest module, VisualElement region, string bucket)
+            {
+                var selected = module.SelectedFolders(bucket);
+                var choices = new SortedSet<string>(selected, StringComparer.Ordinal);
+                foreach (string root in module.ResourceFolders.Where(path => Path.GetFileName(path) == bucket))
+                {
+                    string physical = ModulePaths.Physical(root);
+                    foreach (string dir in Directory.EnumerateDirectories(physical, "*", SearchOption.AllDirectories))
+                    {
+                        string relative = Path.GetRelativePath(physical, dir).Replace('\\', '/');
+                        if (GameModuleCatalog.FindResourceOwner(root + "/" + relative + "/")?.ModulePath == module.ModulePath)
+                            choices.Add(relative);
+                    }
+                }
+                var row = new VisualElement();
+                row.AddToClassList("suffix-heading");
+                row.Add(StyledLabel("收集目录", "suffix-caption"));
+                var menu = new ToolbarMenu { text = selected.Length == 0 ? "全部目录" : $"已选 {selected.Length} 个目录",
+                    tooltip = "相对目录，包含所有子目录。清空选择后收集全部目录。" };
+                menu.AddToClassList("suffix-menu");
+                void Change(string folder, bool include)
+                {
+                    try { GameModuleCatalog.SetFolder(module.ManifestPath, bucket, folder, include); Refresh(); }
+                    catch (Exception e) { region.Add(new HelpBox(e.Message, HelpBoxMessageType.Error)); }
+                }
+                menu.menu.AppendAction("全部目录", _ => Change(null, false),
+                    selected.Length == 0 ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+                foreach (string folder in choices)
+                {
+                    bool chosen = selected.Contains(folder);
+                    menu.menu.AppendAction(folder.Replace("/", " › "), _ => Change(folder, !chosen),
+                        chosen ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+                }
+                menu.SetEnabled(!module.IsReadOnly && choices.Count > 0);
+                row.Add(menu);
+                region.Add(row);
+                foreach (string folder in selected) region.Add(StyledLabel(folder, "detail-text"));
+            }
+
             private ToolbarMenu CreateSuffixMenu(GameModuleManifest module, VisualElement parent, string bucket)
             {
                 var suffixes = new ToolbarMenu { text = "选择引用资源", tooltip = $"选择 {ModuleFolders.Assets}/{bucket} 的收集后缀" };
@@ -1301,6 +1597,7 @@ namespace Shit.Editor
                     {
                         string ext = Path.GetExtension(file).ToLowerInvariant();
                         if (ext.Length > 1 && ext != ".meta" && !present.Contains(ext) &&
+                            module.IncludesFolder(bucket, ModulePaths.Virtual(file)) &&
                             GameModuleCatalog.FindResourceOwner(ModulePaths.Virtual(file))?.ModulePath == module.ModulePath)
                             present.Add(ext);
                     }

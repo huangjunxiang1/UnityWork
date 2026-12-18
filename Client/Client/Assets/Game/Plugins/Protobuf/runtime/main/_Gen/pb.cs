@@ -13,35 +13,35 @@ namespace Main
 
     [ProtoContract(Name = @"c2s_aaa")]
     [Message(1323192946, typeof(S2cAaa))]
-    public partial class C2sAaa : Message
+    public partial class C2sAaa : ProtobufMessage
     {
     }
 
     [ProtoContract(Name = @"s2c_aaa")]
     [Message(1621296364)]
-    public partial class S2cAaa : Message
+    public partial class S2cAaa : ProtobufMessage
     {
     }
 
     [ProtoContract(Name = @"C2s_aaaa")]
     [Message(235741895, typeof(S2caaaa))]
-    public partial class C2saaaa : Message
+    public partial class C2saaaa : ProtobufMessage
     {
     }
 
     [ProtoContract(Name = @"S2c_aaaa")]
     [Message(1795686769)]
-    public partial class S2caaaa : Message
+    public partial class S2caaaa : ProtobufMessage
     {
     }
 
     [ProtoContract]
-    public partial class Empty : Message
+    public partial class Empty : ProtobufMessage
     {
     }
 
     [ProtoContract]
-    public partial class ChildMessage : Message
+    public partial class ChildMessage : ProtobufMessage
     {
         [ProtoMember(1, Name = @"id")]
         public int Id { get; set; }
@@ -53,7 +53,7 @@ namespace Main
     }
 
     [ProtoContract]
-    public partial class TreeNode : Message
+    public partial class TreeNode : ProtobufMessage
     {
         [ProtoMember(1, Name = @"id")]
         public int Id { get; set; }
@@ -67,7 +67,7 @@ namespace Main
     }
 
     [ProtoContract]
-    public partial class AllTypesMessage : Message
+    public partial class AllTypesMessage : ProtobufMessage
     {
         [ProtoMember(1, Name = @"double_f")]
         public double DoubleF { get; set; }
@@ -310,7 +310,7 @@ namespace Main
         public Empty EmptyData { get; set; }
 
         [ProtoContract]
-        public partial class InnerNested : Message
+        public partial class InnerNested : ProtobufMessage
         {
             [ProtoMember(1, Name = @"deep_id")]
             public int DeepId { get; set; }
@@ -319,7 +319,7 @@ namespace Main
             public Deepest deepest { get; set; }
 
             [ProtoContract]
-            public partial class Deepest : Message
+            public partial class Deepest : ProtobufMessage
             {
                 [ProtoMember(1, Name = @"data")]
                 [DefaultValue("")]

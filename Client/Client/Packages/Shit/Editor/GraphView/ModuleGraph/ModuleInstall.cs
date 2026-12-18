@@ -64,10 +64,12 @@ namespace Shit.Editor
             })
         };
 
-        internal static bool Complete => File.Exists(ModuleInstall.Root+"module.json") && files.Keys.All(File.Exists);
+        internal static bool Complete => File.Exists(ModuleInstall.Local+"module.json") &&
+            File.Exists(ModuleInstall.Remote+"module.json") && files.Keys.All(File.Exists);
 
         internal static void Install()
         {
+            ModuleInstall.MigrateLegacy();
             ModuleInstall.EnsureRoot();
             foreach (var item in files)
             {
@@ -82,8 +84,27 @@ namespace Shit.Editor
 
     internal sealed class ModuleInstall
     {
-        internal const string Root = "Packages/shit.modules/Modules/";
+        internal const string Root = "Packages/shit.modules/";
+        internal const string Local = Root+"LocalModules/";
+        internal const string Remote = Root+"RemoteModules/";
+        internal const string Legacy = Root+"Modules/";
         internal const string ConfigPath = Root+"Modules.config";
+        internal static string CurrentConfig => !File.Exists(ConfigPath) && File.Exists(Legacy+"Modules.config")
+            ? Legacy+"Modules.config" : ConfigPath;
+
+        internal static string Repository(string address)
+        {
+            var url=new ModuleSource { Address=address }.Parse().url;
+            var name=url.Replace('\\','/').TrimEnd('/').Split('/').Last().Split(':').Last();
+            if (name.EndsWith(".git",StringComparison.OrdinalIgnoreCase)) name=name.Substring(0,name.Length-4);
+            ModuleGit.CheckPath(name);
+            if (name.StartsWith(".") || name.EndsWith("~") || name.EndsWith(".framework",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("无效仓库目录 "+name);
+            return name;
+        }
+
+        static string Destination(GameModuleManifest module,ModuleGit git) =>
+            Remote+Repository(git.SourceUrl)+"/"+Folder(module);
         readonly XElement config;
         readonly Dictionary<string,GameModuleManifest> local;
         readonly Dictionary<string,XElement> records;
@@ -108,16 +129,17 @@ namespace Shit.Editor
         internal bool Present(string id) => local.ContainsKey(id);
         internal string Source(string id) => records.TryGetValue(id,out var entry) ? (string)entry.Attribute("source") : null;
         internal string Commit(string id) => records.TryGetValue(id,out var entry) ? (string)entry.Attribute("commit") : null;
-        internal string Version(string id) => local.TryGetValue(id,out var m) ? m.Version : null;
+        internal string Version(string id) => local.TryGetValue(id,out var m)
+            ? (Managed(id) && records.TryGetValue(id,out var e) ? (string)e.Attribute("version") : null) ?? m.Version : null;
         internal string Replacement { get; private set; }
-        internal bool Managed(string id) => Present(id) && local[id].ManifestPath.StartsWith(Root,StringComparison.Ordinal);
+        internal bool Managed(string id) => Present(id) && local[id].ManifestPath.StartsWith(Remote,StringComparison.Ordinal);
         // Existing source folders are kept until explicitly released by the operator.
         internal bool Direct(string id) => !Managed(id) || !records.TryGetValue(id,out var entry) ||
             ((bool?)entry.Attribute("direct") ?? true);
         internal string[] Users(string id) => local.Values.Where(m=>m.Dependencies.Contains(id))
             .Select(m=>m.Name).OrderBy(n=>n,StringComparer.Ordinal).ToArray();
 
-        void Record(string id,bool direct,ModuleGit git=null,string path=null)
+        void Record(string id,bool direct,ModuleGit git=null,string path=null,string version=null)
         {
             if (!records.TryGetValue(id,out var entry))
             {
@@ -129,6 +151,7 @@ namespace Shit.Editor
             if (git == null) return;
             entry.SetAttributeValue("source",git.SourceUrl);
             entry.SetAttributeValue("commit",git.Commit);
+            entry.SetAttributeValue("version",version);
             entry.SetAttributeValue("manifest",path);
         }
 
@@ -148,11 +171,11 @@ namespace Shit.Editor
             if (switching)
             {
                 var old = local[selected.Name];
-                if (!Managed(selected.Name) || old.DirectoryPath != Root+Folder(selected) ||
+                if (!Managed(selected.Name) || old.DirectoryPath != Destination(selected,source) ||
                     Directory.EnumerateFiles(old.DirectoryPath,"module.json",SearchOption.AllDirectories).Skip(1).Any())
                     throw new IOException("仅支持切换同目录且不含子模块的受管模块");
                 Replacement = old.DirectoryPath;
-                changes.Add($"将替换整个目录及本地修改  {old.Version} → {selected.Version}\n备份位置  {staging}/previous");
+                changes.Add($"将替换整个目录及本地修改  {Version(selected.Name)} → {source.ReleaseVersion ?? selected.Version}\n备份位置  {staging}/previous");
             }
             var visited = new HashSet<string>(StringComparer.Ordinal);
             var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -166,9 +189,10 @@ namespace Shit.Editor
                     if (git == null) throw new IOException("缺少来源 "+module.Name);
                     string folder = Folder(module);
                     if (!folders.Add(folder)) throw new IOException("安装目录重名 "+folder);
-                    if (!replacing) CheckFree(Root+folder);
+                    if (!replacing) CheckFree(Destination(module,git));
                     downloads.Add((module,git));
-                    Record(module.Name,replacing ? Direct(module.Name) : module.Name==selected.Name,git,module.ManifestPath);
+                    Record(module.Name,replacing ? Direct(module.Name) : module.Name==selected.Name,git,module.ManifestPath,
+                        module.Name==selected.Name ? git.ReleaseVersion : null);
                 }
                 foreach (var id in module.Dependencies)
                 {
@@ -188,7 +212,7 @@ namespace Shit.Editor
 
         internal void Release(string id)
         {
-            if (!Managed(id)) throw new IOException("只能移除本地通用模块");
+            if (!Managed(id)) throw new IOException("只能移除远程安装的模块");
             var keep = new HashSet<string>(StringComparer.Ordinal);
             void Visit(string name)
             {
@@ -239,14 +263,71 @@ namespace Shit.Editor
 
         internal static void EnsureRoot()
         {
-            if (File.Exists(Root+"module.json")) return;
-            Directory.CreateDirectory(Root);
+            EnsureGroup(Local,"本地模块","本地维护的通用模块");
+            EnsureGroup(Remote,"远程模块","按 Git 仓库存放下载的模块。");
+        }
+
+        static void EnsureGroup(string path,string title,string description)
+        {
+            if (File.Exists(path+"module.json")) return;
+            Directory.CreateDirectory(path);
             var group = new
             {
                 schemaVersion = 2, name = "", type = "group",
-                displayName = "通用模块包", description = "跨项目共享包"
+                displayName = title, description
             };
-            File.WriteAllText(Root+"module.json",Newtonsoft.Json.JsonConvert.SerializeObject(group,Newtonsoft.Json.Formatting.Indented));
+            File.WriteAllText(path+"module.json",Newtonsoft.Json.JsonConvert.SerializeObject(group,Newtonsoft.Json.Formatting.Indented));
+        }
+
+        internal static void MigrateLegacy()
+        {
+            string old=Legacy.TrimEnd('/');
+            if (!Directory.Exists(old)) return;
+            string target=Local.TrimEnd('/');
+            CheckFree(target);
+            string config=Legacy+"Modules.config";
+            if (File.Exists(config)) CheckFree(ConfigPath);
+            var moves=new List<(string from,string to)>();
+            var records=File.Exists(config) ? XElement.Load(config).Element("modules") : null;
+            foreach (var item in records?.Elements("add") ?? Enumerable.Empty<XElement>())
+            {
+                string url=(string)item.Attribute("source");
+                string manifest=(string)item.Attribute("manifest");
+                if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(manifest)) continue;
+                ModuleGit.CheckPath(manifest);
+                string folder=manifest.Split('/').Reverse().Skip(1).First();
+                string from=Legacy+folder;
+                if (!File.Exists(from+"/module.json")) continue;
+                var m=GameModuleCatalog.Parse(from+"/module.json",File.ReadAllText(from+"/module.json"),out _);
+                if (m.IsGroup || m.Name!=(string)item.Attribute("id")) throw new IOException("安装记录与目录不匹配 "+from);
+                var to=Remote+Repository(url)+"/"+folder;
+                CheckFree(to);
+                moves.Add((from,to));
+            }
+            var undo=new Stack<Action>();
+            void Move(string from,string to,bool directory)
+            {
+                if (directory) Directory.Move(from,to);
+                else File.Move(from,to);
+                undo.Push(()=> { if (directory) Directory.Move(to,from); else File.Move(to,from); });
+                if (directory && File.Exists(from+".meta")) Move(from+".meta",to+".meta",false);
+            }
+            try
+            {
+                foreach (var move in moves)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(move.to));
+                    Move(move.from,move.to,true);
+                }
+                if (File.Exists(config)) Move(config,ConfigPath,false);
+                if (File.Exists(config+".meta")) Move(config+".meta",ConfigPath+".meta",false);
+                Move(old,target,true);
+            }
+            catch
+            {
+                while (undo.Count>0) undo.Pop()();
+                throw;
+            }
         }
 
         internal void Apply(XElement current)
@@ -272,7 +353,9 @@ namespace Shit.Editor
                 foreach (var item in downloads)
                 {
                     string folder = Folder(item.module);
-                    Move(staging+"/incoming/"+folder,Root+folder);
+                    string destination=Destination(item.module,item.git);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                    Move(staging+"/incoming/"+folder,destination);
                 }
                 foreach (var dir in removals) Move(dir,staging+"/"+Path.GetFileName(dir));
                 if (File.Exists(ConfigPath)) File.Replace(temp,ConfigPath,staging+"/previous.config");

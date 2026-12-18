@@ -1,4 +1,4 @@
-#include "Packages/shit.modules/Modules/maths/assets/res/math.hlsl"
+#include "Packages/shit.modules/LocalModules/maths/assets/res/math.hlsl"
 #include "WorldGrid.hlsl"
 
 int offsetIndex;

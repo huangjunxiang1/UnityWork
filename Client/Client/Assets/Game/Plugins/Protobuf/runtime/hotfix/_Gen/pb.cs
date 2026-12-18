@@ -12,7 +12,7 @@ namespace Hot
 {
 
     [ProtoContract]
-    public partial class TestPBhot : Message
+    public partial class TestPBhot : ProtobufMessage
     {
         [ProtoMember(1, Name = @"test", DataFormat = DataFormat.ZigZag)]
         public int Test { get; set; }

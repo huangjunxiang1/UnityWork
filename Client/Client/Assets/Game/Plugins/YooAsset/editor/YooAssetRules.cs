@@ -65,7 +65,8 @@ internal class UnityWorkModuleFilter : IAssetFilterRule
     public bool IsCollectAsset(AssetFilterRuleData data)
     {
         var module = GameModuleCatalog.FindResourceOwner(data.AssetPath, out string packageFolder);
-        if (module == null || !Array.Exists(module.Extensions(packageFolder), ext => string.Equals(ext, Path.GetExtension(data.AssetPath), StringComparison.OrdinalIgnoreCase))) return false;
+        if (module == null || !module.IncludesFolder(packageFolder, data.AssetPath) ||
+            !Array.Exists(module.Extensions(packageFolder), ext => string.Equals(ext, Path.GetExtension(data.AssetPath), StringComparison.OrdinalIgnoreCase))) return false;
         return Enum.TryParse<ResourcePackageName>(packageFolder, true, out var package) &&
                package.ToString() == data.UserData && data.CollectPath == package.In(module.DirectoryPath);
     }

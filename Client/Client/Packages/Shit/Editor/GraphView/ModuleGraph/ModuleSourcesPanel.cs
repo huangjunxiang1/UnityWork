@@ -65,7 +65,7 @@ namespace Shit.Editor
             this.inspect=inspect;
             AddToClassList("module-sources");
             installPackage.clicked += InstallPackage;
-            installPackage.tooltip = "创建本地 shit.modules 包和 Game 程序集，保留已有文件";
+            installPackage.tooltip = "补全包和程序集，按安装记录迁移旧 Modules 目录并保留 .meta";
             installPackage.AddToClassList("install-modules");
             Add(installPackage);
             UpdatePackageButton();
@@ -147,8 +147,8 @@ namespace Shit.Editor
 
         static XElement ReadConfig()
         {
-            if (!File.Exists(ConfigPath)) return new XElement("configuration");
-            var config = XElement.Load(ConfigPath);
+            if (!File.Exists(ModuleInstall.CurrentConfig)) return new XElement("configuration");
+            var config = XElement.Load(ModuleInstall.CurrentConfig);
             if (config.Name != "configuration") throw new InvalidDataException("根节点应为 configuration。");
             return config;
         }
@@ -172,8 +172,8 @@ namespace Shit.Editor
                 if (XNode.DeepEquals(entries,saved)) return;
                 if (current == null) config.Add(entries);
                 else current.ReplaceWith(entries);
-                ModuleInstall.EnsureRoot();
-                config.Save(ConfigPath);
+                Directory.CreateDirectory(ModuleInstall.Root);
+                config.Save(ModuleInstall.CurrentConfig);
                 saved = entries;
                 Scan();
             }
@@ -402,15 +402,58 @@ namespace Shit.Editor
 
             var page=new VisualElement();
             page.AddToClassList("package-inspector");
-            var top=Row(page);
-            var mark=new StateIcon();
-            top.Add(mark);
-            var badge=Text(top,"","source-state");
-            if (git!=null) Text(top,"Git  "+(module.Version ?? "—"),"package-version");
             var action=Row(page);
+            action.AddToClassList("package-actions");
+            action.style.flexDirection=FlexDirection.Row;
+            action.style.flexWrap=Wrap.NoWrap;
+            action.style.alignItems=Align.Stretch;
+            VisualElement gap=null;
+            void FitGap()
+            {
+                if (gap?.parent!=action || !(action.contentRect.width>0)) return;
+                // Leave the odd device pixel in the gap so both hit areas stay equal.
+                float scale=EditorGUIUtility.pixelsPerPoint;
+                int pixels=Mathf.RoundToInt(action.contentRect.width*scale);
+                int spacing=Mathf.RoundToInt(6*scale);
+                gap.style.width=(spacing+((pixels-spacing)&1))/scale;
+            }
+            action.RegisterCallback<GeometryChangedEvent>(_=>FitGap());
+            void AddAction(Button button,string caption)
+            {
+                if (action.childCount>0)
+                {
+                    gap=new VisualElement { pickingMode=PickingMode.Ignore };
+                    gap.style.width=6;
+                    gap.style.flexShrink=0;
+                    action.Add(gap);
+                    FitGap();
+                }
+                var slot=new VisualElement();
+                slot.style.flexGrow=1;
+                slot.style.flexBasis=0;
+                slot.style.minWidth=0;
+                slot.style.height=32;
+                action.Add(slot);
+                slot.Add(button);
+                button.StretchToParentSize();
+                var b=button.style;
+                b.minWidth=0;
+                b.minHeight=0;
+                b.marginLeft=b.marginRight=b.marginTop=b.marginBottom=0;
+                b.paddingLeft=b.paddingRight=b.paddingTop=b.paddingBottom=0;
+                b.flexDirection=FlexDirection.Row;
+                b.flexWrap=Wrap.NoWrap;
+                b.alignItems=Align.Center;
+                b.justifyContent=Justify.Center;
+                var label=Text(button,caption,"package-action-label").style;
+                label.height=24;
+                label.marginLeft=label.marginRight=label.marginTop=label.marginBottom=0;
+                label.paddingLeft=label.paddingRight=label.paddingTop=label.paddingBottom=0;
+                label.unityTextAlign=TextAnchor.MiddleCenter;
+                label.whiteSpace=WhiteSpace.NoWrap;
+            }
             var versions=new VisualElement();
             page.Add(versions);
-            var reason=Text(page,"","package-note");
             if (git!=null)
                 Text(page,git.SourceUrl+"  @ "+git.Commit.Substring(0,8),"detail-text");
             entries.Add((module,git,item,page));
@@ -420,6 +463,7 @@ namespace Shit.Editor
             statuses.Add(state =>
             {
                 action.Clear();
+                gap=null;
                 bool present=state.Present(id);
                 bool direct=present && state.Direct(id);
                 bool managed=state.Managed(id);
@@ -430,20 +474,17 @@ namespace Shit.Editor
                 var users=state.Users(id);
                 string key=!present ? "missing" : direct ? "primary" : "dependency";
                 icon.Set(key);
-                mark.Set(key);
-                badge.text=!present ? "未安装" : direct ? "安装包" : "依赖包";
-                foreach (string style in new[]{"primary","dependency","missing"})
-                    badge.EnableInClassList("source-"+style,key==style);
-
-                reason.text=!present ? "安装时会自动补齐缺失的依赖。" :
+                action.style.display=present && !managed ? DisplayStyle.None : DisplayStyle.Flex;
+                string badge=!present ? "未安装" : direct ? "安装包" : "依赖包";
+                string reason=!present ? "安装时会自动补齐缺失的依赖。" :
                     !managed ? "由项目或其他包管理" : direct ? "直接安装，移除前会检查依赖关系。" : "由其他模块引入，仍有引用时不能移除。";
-                item.tooltip=badge.text+"  ·  "+path+"\n"+module.Description;
-                report[line]=badge.text+"  "+reason.text+"\n被依赖  "+string.Join("、",users);
+                item.tooltip=badge+"  ·  "+path+"\n"+module.Description;
+                report[line]=badge+"  "+reason+"\n被依赖  "+string.Join("、",users);
                 if (!present || managed && !direct)
                 {
-                    var add=new Button(()=>Change(module,git,true)){text=present ? "设为安装包" : "下载安装"};
+                    var add=new Button(()=>Change(module,git,true));
                     add.AddToClassList("package-add");
-                    action.Add(add);
+                    AddAction(add,present ? "设为安装包" : "下载安装");
                 }
                 if (managed)
                 {
@@ -453,18 +494,37 @@ namespace Shit.Editor
                     {
                         var dependencyIcon = new StateIcon();
                         dependencyIcon.Set("dependency");
+                        dependencyIcon.style.width=dependencyIcon.style.height=20;
+                        dependencyIcon.style.marginLeft=0;
+                        dependencyIcon.style.marginRight=3;
                         release.Add(dependencyIcon);
                     }
-                    Text(release,"移除","release-label");
-                    release.SetEnabled(direct || users.Length==0);
+                    if (!direct && users.Length>0)
+                    {
+                        release.tooltip="仍被以下模块依赖，无法移除："+string.Join("、",users);
+                        release.SetEnabled(false);
+                        release.style.opacity=1f;
+                    }
                     release.AddToClassList("package-release");
-                    action.Add(release);
+                    AddAction(release,"移除");
                 }
             });
             return item;
         }
 
         ModuleInstall installed;
+        internal string DisplayVersion(GameModuleManifest module) => installed?.Version(module.Name) ?? module.Version ?? "未标版本";
+        internal void AppendInstallState(VisualElement header,GameModuleManifest module)
+        {
+            if (module.IsGroup || installed?.Present(module.Name)!=true) return;
+            bool direct=installed.Direct(module.Name);
+            var icon=new StateIcon();
+            icon.Set(direct ? "primary" : "dependency");
+            header.Add(icon);
+            var badge=Text(header,direct ? "安装包" : "依赖包","source-state");
+            badge.AddToClassList(direct ? "source-primary" : "source-dependency");
+            badge.tooltip=installed.Commit(module.Name) ?? "本地";
+        }
         internal string[] Users(string name) => installed?.Users(name) ?? Array.Empty<string>();
 
         void UpdateStates()
@@ -476,11 +536,9 @@ namespace Shit.Editor
         void VersionPicker(VisualElement parent,GameModuleManifest module,ModuleGit git,ModuleInstall state)
         {
             var current=state.Commit(module.Name);
-            if (state.Present(module.Name))
-                Text(parent,"已安装  "+state.Version(module.Name)+"  ·  "+(current?.Substring(0,Math.Min(8,current.Length)) ?? "本地"),"package-note");
-            var refs=git.Versions.OrderBy(x=>x.Key,StringComparer.Ordinal).ToList();
+            var refs=git.Choices(module.Name).ToList();
             var labels=new List<string>{"仓库快照  ·  "+git.Commit.Substring(0,8)};
-            labels.AddRange(refs.Select(x=>x.Key+"  ·  "+x.Value.Substring(0,8)));
+            labels.AddRange(refs.Select(x=>ModuleGit.IsVersion(x.Key) ? x.Key : x.Key+"  ·  "+x.Value.Substring(0,8)));
             labels.Add("指定提交号");
             var picker=new DropdownField(labels,0);
             parent.Add(picker);
@@ -489,21 +547,24 @@ namespace Shit.Editor
             var apply=new Button(()=>
             {
                 var hash=picker.index==0 ? git.Commit : picker.index==labels.Count-1 ? custom.value.Trim() : refs[picker.index-1].Value;
-                Change(module,git,true,hash);
+                Change(module,git,true,hash,SelectedVersion());
             }) { text=state.Present(module.Name) ? "切换版本" : "安装所选版本" };
             parent.Add(apply);
+            string SelectedVersion() => picker.index>0 && picker.index<=refs.Count && ModuleGit.IsVersion(refs[picker.index-1].Key)
+                ? refs[picker.index-1].Key : null;
             void UpdateChoice()
             {
                 bool manual=picker.index==labels.Count-1;
                 custom.style.display=manual ? DisplayStyle.Flex : DisplayStyle.None;
                 apply.style.display=!state.Present(module.Name) && picker.index==0 ? DisplayStyle.None : DisplayStyle.Flex;
-                apply.SetEnabled(!state.Present(module.Name) || manual || current!=(picker.index==0 ? git.Commit : refs[picker.index-1].Value));
+                apply.SetEnabled(!state.Present(module.Name) || manual || current!=(picker.index==0 ? git.Commit : refs[picker.index-1].Value)
+                    || (SelectedVersion()!=null && SelectedVersion()!=state.Version(module.Name)));
             }
             picker.RegisterValueChangedCallback(_=>UpdateChoice());
             UpdateChoice();
         }
 
-        async void Change(GameModuleManifest module,ModuleGit git,bool install,string revision=null)
+        async void Change(GameModuleManifest module,ModuleGit git,bool install,string revision=null,string version=null)
         {
             if (busy) return;
             if (install && (!ModulesPackage.Complete || !ModulePaths.ManagedPackageRegistered))
@@ -521,7 +582,7 @@ namespace Shit.Editor
                 if (revision!=null)
                 {
                     status.text="正在读取目标版本  "+module.Name;
-                    var target=revision==git.Commit ? git : await Task.Run(()=>git.At(revision));
+                    var target=await Task.Run(()=>git.SelectVersion(revision,version));
                     if (panel==null) return;
                     var choices=target.Manifests.Select(p=>(module:GameModuleCatalog.Parse(p.Key,p.Value,out _),git:target))
                         .Where(x=>!x.module.IsGroup).ToList();
@@ -594,6 +655,7 @@ namespace Shit.Editor
                 var tree = new VisualElement();
                 var counts = new Dictionary<string,int>(StringComparer.Ordinal);
                 var items = new List<(string name, Button item, string parent)>();
+                var repositoryRoots = new Dictionary<string,string>(StringComparer.Ordinal);
                 results.Add(tree);
                 for (int i=0;i<active.Count;i++)
                 {
@@ -636,6 +698,7 @@ namespace Shit.Editor
                         if (!localOnly) report.Add("提交 "+git.Commit);
                         string rootKey=localOnly ? "local" : "git:"+git.SourceUrl;
                         if (folders.ContainsKey(rootKey)) continue;
+                        if (!localOnly) repositoryRoots[git.SourceUrl]=rootKey;
                         var titleParts=localOnly ? null : git.SourceUrl.Split('?','#')[0].TrimEnd('/','\\').Replace('\\','/').Split('/');
                         string rootName=localOnly ? "本地" : string.Join("/",titleParts.Skip(Math.Max(0,titleParts.Length-2)));
                         if (rootName.EndsWith(".git",StringComparison.OrdinalIgnoreCase)) rootName=rootName.Substring(0,rootName.Length-4);
@@ -685,15 +748,34 @@ namespace Shit.Editor
                                     available.Add((m,git));
                                     var origin=localState.Source(m.Name);
                                     if (localState.Present(m.Name) && (!localState.Managed(m.Name) ||
-                                        (!string.IsNullOrEmpty(origin) && origin!=git.SourceUrl) || listed.Contains(m.Name))) continue;
+                                        origin!=git.SourceUrl || listed.Contains(m.Name))) continue;
                                     listed.Add(m.Name);
                                 }
-                                counts[rootKey]++;
+                                string itemRoot=rootKey;
+                                string itemParent=parent == null ? rootKey : groups[parent];
+                                if (localOnly && localState.Managed(m.Name))
+                                {
+                                    var repo=m.ManifestPath.Substring(ModuleInstall.Remote.Length).Split('/')[0];
+                                    string sourceUrl=localState.Source(m.Name);
+                                    if (string.IsNullOrEmpty(sourceUrl) || !repositoryRoots.TryGetValue(sourceUrl,out itemRoot))
+                                        itemRoot="installed:"+repo;
+                                    if (!folders.ContainsKey(itemRoot))
+                                    {
+                                        var offline=new Foldout { text=repo, value=!collapsed.Contains(itemRoot), tooltip=sourceUrl ?? repo };
+                                        Header(offline);
+                                        tree.Add(offline);
+                                        folders.Add(itemRoot,offline);
+                                        counts.Add(itemRoot,0);
+                                    }
+                                    itemParent=itemRoot;
+                                    parent=null;
+                                }
+                                counts[itemRoot]++;
                                 found.Add((m,sourceNumber));
                                 string title = m.Name+"   "+(m.Version ?? "未标版本");
                                 var item = PackageRow(m,git,prefix+m.Name);
-                                items.Add((m.Name,item,parent == null ? rootKey : groups[parent]));
-                                for (var path = dir; path.Length > 0;)
+                                items.Add((m.Name,item,itemParent));
+                                for (var path = dir; parent!=null && path.Length > 0;)
                                 {
                                     if (groups.TryGetValue(path, out var key)) counts[key]++;
                                     int slash = path.LastIndexOf('/');

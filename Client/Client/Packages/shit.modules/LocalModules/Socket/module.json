@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "version": "1.0.0",
+  "name": "",
+  "displayName": "Socket 网络",
+  "dependencies": ["Unity.Framework"],
+  "description": "提供 TCP、UDP 传输、消息封包与校验、主线程事件派发和请求响应匹配。"
+}

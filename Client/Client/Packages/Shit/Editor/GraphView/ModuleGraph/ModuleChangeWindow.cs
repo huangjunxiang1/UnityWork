@@ -54,7 +54,7 @@ namespace Shit.Editor
                 bool direct = item.module.Name == name;
                 Caption(row, direct ? "安装包" : "依赖包", direct ? "change-primary" : "change-dependency");
                 Caption(row, item.module.Name, "change-name");
-                Caption(row, item.module.Version ?? "", "change-muted");
+                Caption(row, (direct ? item.git.ReleaseVersion : null) ?? item.module.Version ?? "", "change-muted");
             }
             foreach (var change in plan.Changes) Caption(list, change, "change-note");
             foreach (var git in plan.Downloads.Select(x => x.git).Distinct())

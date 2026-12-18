@@ -83,6 +83,10 @@
 .module-route-row.route-traced .module-route-caption { color: #ffdf9d; }
 .module-card .module-title-port { flex-grow: 0; flex-shrink: 0; margin: 0; }
 .module-card.route-endpoint #title Label { color: #ffdf9d; }
+.module-card #title { background-color: #4f6376; }
+.light .module-card #title { background-color: #cfdeea; }
+.module-graph-page .edge.flow-in { --edge-color: #38e6bc; --edge-width: 3; }
+.module-graph-page .edge.flow-out { --edge-color: #ffad54; --edge-width: 3; }
 .light .module-card.route-endpoint #title Label { color: #714200; }
 .module-id, .detail-id { white-space: normal; }
 .module-card .suffix-heading, .module-card .module-chips { margin-left: 12px; margin-right: 10px; }
@@ -170,20 +174,20 @@
 .package-symbol { width: 23px; height: 23px; flex-shrink: 0; margin: 0 8px 0 6px; }
 .module-sources .package-row .package-symbol { margin-left: 12px; }
 .package-inspector .source-row { flex-direction: row; align-items: center; flex-wrap: wrap; margin: 5px 0 10px 0; }
-.package-inspector .source-state { font-size: 12px; padding: 3px 9px; border-radius: 10px; -unity-font-style: bold; }
+.module-identity { flex-direction: row; align-items: center; margin-bottom: 8px; flex-shrink: 0; }
+.module-identity .detail-id { margin: 0; min-width: 0; flex-shrink: 1; }
+.module-identity .package-symbol { width: 18px; height: 18px; margin: 0 4px 0 10px; }
+.module-identity .source-state { flex-shrink: 0; font-size: 12px; padding: 3px 9px; border-radius: 10px; -unity-font-style: bold; }
 .module-graph-page .source-primary { background-color: #16493e; color: #80f0c6; }
 .module-graph-page .source-dependency { background-color: #243e66; color: #99ccff; }
-.module-graph-page .source-missing { background-color: #444450; color: #e1e2ed; }
 .module-graph-page.light .source-primary { background-color: #d3f3e5; color: #12634e; }
 .module-graph-page.light .source-dependency { background-color: #d6e8ff; color: #224e8a; }
-.module-graph-page.light .source-missing { background-color: #e8e8ee; color: #424353; }
-.package-inspector .package-note { white-space: normal; margin: 0 0 6px; opacity: .8; }
-.package-inspector .detail-id { white-space: normal; }
 .package-inspector .unity-button { min-height: 32px; flex-grow: 1; border-width: 0; border-radius: 6px; -unity-font-style: bold; }
 .package-inspector .package-add { background-color: #2262ac; color: white; }
 .package-inspector .package-add:hover { background-color: #2878d5; }
-.package-inspector .package-release { background-color: #643439; color: #ffdddd; }
-.package-inspector .package-release:hover { background-color: #8a434a; }
+.package-inspector .package-release { background-color: #a43e49; color: white; }
+.package-inspector .package-release:hover:enabled { background-color: #bd4a56; }
+.package-inspector .package-release:disabled { background-color: #a43e49; opacity: 1; -unity-background-image-tint-color: white; }
 .module-card #title .module-card-title { -unity-text-align: middle-left; overflow: visible; }
 .package-tools .unity-button { height: 24px; margin: 0 0 0 4px; border-width: 0; background-color: var(--module-soft); border-radius: 4px; }
 .package-tools .unity-button:hover { background-color: rgba(100,170,244,0.25); }
@@ -198,9 +202,9 @@
 .repository-actions .unity-button { width: 28px; height: 24px; flex-shrink: 0; margin: 0 0 0 4px; padding: 0; align-items: center; justify-content: center; border-width: 0; border-radius: 5px; background-color: transparent; }
 .repository-actions .unity-button:hover { background-color: rgba(84,164,255,0.3); }
 .repository-actions .repository-remove:hover { background-color: rgba(244,86,86,0.35); }
-.package-inspector .package-release { flex-direction: row; justify-content: center; align-items: center; }
-.package-release .package-symbol { margin-right: 3px; background-color: transparent; color: #ffdddd; }
-.package-release .release-label { color: #ffdddd; -unity-font-style: bold; margin: 0; padding: 0; }
+.package-actions .package-action-label { -unity-font-style: bold; color: white; }
+.package-release .package-symbol { background-color: transparent; }
+.package-actions .package-release .package-action-label { color: white; }
 .package-relation, .module-details .relation-button {
     min-height: 25px;
     padding: 4px 9px;

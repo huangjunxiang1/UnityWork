@@ -196,17 +196,27 @@ namespace Shit.Editor
         }
 
         internal static void SetExtension(string path, string bucket, string extension, bool selected)
+            => SetSelection(path, bucket, extension, selected, false);
+
+        internal static void SetFolder(string path, string bucket, string folder, bool selected)
+            => SetSelection(path, bucket, folder, selected, true);
+
+        static void SetSelection(string path, string bucket, string value, bool selected, bool folders)
         {
             string physical = OutputPath(path);
             // Re-read on each edit so changes made outside the window are retained.
             var current = Read(path, out var json);
             if (current.IsGroup) throw new InvalidDataException($"{path} 是模块组，资源由组内的模块包收集。");
-            var suffixes = new SortedSet<string>(current.Extensions(bucket), StringComparer.OrdinalIgnoreCase);
-            if (selected) suffixes.Add(extension); else suffixes.Remove(extension);
-            if (suffixes.Count == 0) current.Collect.Remove(bucket); else current.Collect[bucket] = suffixes.ToArray();
+            var map = folders ? current.CollectFolders : current.Collect;
+            string key = folders ? "collectFolders" : "collect";
+            var values = new SortedSet<string>(folders ? current.SelectedFolders(bucket) : current.Extensions(bucket),
+                folders ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+            if (value == null) values.Clear();
+            else if (selected) values.Add(value); else values.Remove(value);
+            if (values.Count == 0) map.Remove(bucket); else map[bucket] = values.ToArray();
             current.Validate(path);
             json["schemaVersion"] = 2;
-            if (current.Collect.Count == 0) json.Remove("collect"); else json["collect"] = JObject.FromObject(current.Collect);
+            if (map.Count == 0) json.Remove(key); else json[key] = JObject.FromObject(map);
             string temp = Path.Combine(Path.GetDirectoryName(physical), "." + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
@@ -230,6 +240,7 @@ namespace Shit.Editor
         public string[] Features { get; set; } = Array.Empty<string>();
         public string[] Dependencies { get; set; } = Array.Empty<string>();
         public Dictionary<string, string[]> Collect { get; set; } = new();
+        public Dictionary<string, string[]> CollectFolders { get; set; } = new();
 
         [JsonIgnore] public string ManifestPath { get; private set; }
         [JsonIgnore] public string DirectoryPath => ManifestPath.Substring(0, ManifestPath.LastIndexOf('/'));
@@ -261,6 +272,15 @@ namespace Shit.Editor
         }
 
         public string[] Extensions(string bucket) => Collect.TryGetValue(bucket, out var values) ? values : Array.Empty<string>();
+        public string[] SelectedFolders(string bucket) => CollectFolders.TryGetValue(bucket, out var values) ? values : Array.Empty<string>();
+
+        public bool IncludesFolder(string bucket, string assetPath)
+        {
+            string root = DirectoryPath + "/" + ModuleFolders.Assets + "/" + bucket + "/";
+            if (!assetPath.StartsWith(root, StringComparison.Ordinal)) return false;
+            var folders = SelectedFolders(bucket);
+            return folders.Length == 0 || folders.Any(folder => assetPath.StartsWith(root + folder + "/", StringComparison.Ordinal));
+        }
 
         internal void Validate(string path)
         {
@@ -272,14 +292,23 @@ namespace Shit.Editor
                 throw new InvalidDataException($"{path} 需要 schemaVersion 2、displayName 和 description。");
             if (Version != null && !Regex.IsMatch(Version, @"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z"))
                 throw new InvalidDataException($"{path} 的 version 应为三段数字，例如 1.0.0。");
-            if (Collect == null || Features == null || Dependencies == null ||
+            if (Collect == null || CollectFolders == null || Features == null || Dependencies == null ||
                 Features.Any(string.IsNullOrWhiteSpace) || Dependencies.Any(string.IsNullOrWhiteSpace))
                 throw new InvalidDataException($"{path} 的列表或说明包含空值。");
-            if (IsGroup && (Collect.Count > 0 || Dependencies.Length > 0))
+            if (IsGroup && (Collect.Count > 0 || CollectFolders.Count > 0 || Dependencies.Length > 0))
                 throw new InvalidDataException($"{path} 是模块组，collect 和 dependencies 应写在所属模块包清单中。");
             if (Dependencies.Distinct(StringComparer.Ordinal).Count() != Dependencies.Length)
                 throw new InvalidDataException($"{path} 有重复的模块依赖。");
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in CollectFolders)
+            {
+                if (!ModuleFolders.Packages.Any(folder => folder.FolderName() == pair.Key) || pair.Value == null ||
+                    pair.Value.Distinct(StringComparer.Ordinal).Count() != pair.Value.Length ||
+                    pair.Value.Any(dir => string.IsNullOrWhiteSpace(dir) || dir.Contains("\\") || dir.Contains(":") ||
+                        dir.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part == "." || part == ".." ||
+                            part.Equals(nameof(ModuleFolder.Resources), StringComparison.OrdinalIgnoreCase))))
+                    throw new InvalidDataException($"{path} 的 collectFolders 需要分包填写不重复的相对目录。");
+            }
             foreach (var pair in Collect)
             {
                 if (!ModuleFolders.Packages.Any(folder => folder.FolderName() == pair.Key) || pair.Value == null)

@@ -5,7 +5,7 @@ description: 在 UnityWork 中新增、修改或迁移模块、Demo、UI 和模�
 
 # UnityWork 模块开发
 
-Unity 工程在 `Client/Client/`。公共模块保存在嵌入包的 `Packages/shit.modules/Modules/`。项目的 `_Gen/`、`GamePlay/`、`Project/`、`Plugins/` 相对 `Assets/Game/`。三个并列模块组为 GamePlay、Project 和 Plugins，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
+Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/shit.modules/LocalModules/` 和 Git 下载的 `Packages/shit.modules/RemoteModules/<仓库名>/`。同一仓库的不同子目录共用仓库文件夹。按安装记录匹配完整 Git 来源，不按同名推断。项目的 `_Gen/`、`GamePlay/`、`Project/`、`Plugins/` 相对 `Assets/Game/`。三个并列模块组为 GamePlay、Project 和 Plugins，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
 
 模块职责、功能和直接依赖统一维护在 `module.json`。模块 `README.md` 可选，只写接入步骤、用法、生命周期与注意事项。根 `README.md` 介绍整体架构和工具入口，`SKILL.md` 记录 AI 开发时须遵守的通用框架规则。修改模块前先读清单与已有文档，避免重复维护模块描述。
 
@@ -15,10 +15,12 @@ Unity 工程在 `Client/Client/`。公共模块保存在嵌入包的 `Packages/s
 
 模块包的 `version` 使用三段数字，新建默认 `1.0.0`。组不需要版本。直接依赖写入 `dependencies`，仓库内容通过正常 Git 提交维护，无需额外发布或远程索引。
 - 模块发现使用 Unity 资源索引，覆盖 `Assets/` 和 UPM 已注册包中的 `module.json`，包括嵌入包、外部本地包及 `Library/PackageCache/` 中当前注册的 Git 和 Registry 包。忽略未注册的旧缓存。路径标识统一使用 `Assets/...` 或 `Packages/<包名>/...`，文件读写按包的 `resolvedPath` 解析。只读包可查看、引用和收集资源，不能直接修改清单或向包内生成文件。清单或包变化后缓存失效，重复模块标识会列出冲突路径。每个模块独占一个目录，在其中维护一份清单。普通目录不阻断对子目录的发现。`schemaVersion` 为 `2`。模块包和模块组默认使用 `"name": ""`。缺失、为 null 或仅含空白时使用所在文件夹名，否则使用去掉首尾空白的 `name`。目录改名时默认保持 `name` 为空，同步更新依赖、资源地址和生成工具路径。`displayName` 和 `description` 用于展示。按需填写功能列表 `features` 和直接依赖的模块标识列表 `dependencies`。编辑器按约定发现模块的 `runtime/`、`editor/`、`assets/` 和 `test/`，清单省略文件列表。省略 `type` 或填写 `"module"` 表示模块包，模块包标识全局唯一。填写 `"group"` 表示模块组。组按路径识别，成员归入最近的祖先组，支持嵌套组和独立包。
-- 通用模块放在 Packages/shit.modules/Modules/，仅依赖通用模块。项目数据、协议和业务实现由项目传入，通用测试使用独立数据。
-- Modules 包通过 ModuleGraph 显式安装，安装和补全只新增缺失文件，保留现有配置、程序集和模块。仅浏览或保存 Git 来源不安装包。
+- 本地通用模块放在 Packages/shit.modules/LocalModules/，仅依赖通用模块。项目数据、协议和业务实现由项目传入，通用测试使用独立数据。
+- 模块版本采用 `x.y.z`，每个模块独立递增。功能重构递增 `x`，修改或删除已有接口递增 `y`，新增接口或修复 Bug 递增 `z`。同一次发布涉及多类变更时，只递增最高级别一次，低位归零。
+- 本地可写模块使用 `<模块名>/v<主版本.次版本.修订号>` 标签独立发布，例如 `Socket/v1.0.1`。在 Git 工具中自行提交并推送，再从模块详情选择“发布版本”，输入版本号并确认标签。要求模块工作目录干净、HEAD 与 origin 同名分支一致。只推送指定标签，不修改暂存区、分支或 module.json，不覆盖已有标签。刷新对应 Git 来源后按模块筛选版本。安装记录保存标签版本和实际提交号，其他依赖不会继承该版本号。
+- Modules 包通过 ModuleGraph 显式安装，安装和补全新增缺失文件，旧版 Modules 目录按安装记录迁移并保留 .meta，保留现有配置、程序集和模块。仅浏览或保存 Git 来源不安装包。
 - 处理内置模块时同时检查 Unity 版本和独立包版本。Mathematics、Burst、Collections 分别从 Unity 6.5、6.6、6.7 起内置。旧版可选包使用 `.asmdef` 的 `versionDefines` 检测，引用、类型和调用点保持一致。新建程序集不再为已内置的功能添加独立包引用。
-- `Packages/shit.modules/Modules/` 仅存放通用模块源码、测试、模块自带的固定资源及包管理文件。仓库来源和模块安装记录统一保存在 `Packages/shit.modules/Modules/Modules.config`。每个 Git 来源只保存 `url` 和 `enabled`，地址采用 `仓库.git?path=/目录#分支`，目录和分支均可省略，兼容读取旧的 `root` 和 `branch`。Git 模块目录按完整来源地址缓存在 `Library/ModuleManager/Repositories/`。浏览、筛选和画布刷新只读本地数据，仅显式刷新 Git 时更新目录，失败保留旧缓存。安装按需获取文件。安装意图与模块声明的依赖分开维护，不能为卸载而改写其他模块的依赖。`Game.Main.asmdef` 保存在 `Assets/Game/Assemblies/Game.Main/`，确保 Unity 能识别项目中的序列化脚本。其他三个程序集定义保存在 `Packages/shit.modules/Assemblies/`。程序集特性单独放在 `Packages/shit.modules/AssemblyInfo/main/` 和 `AssemblyInfo/hotfix/`，前者用具名 `Game.Main.asmref`，后者继承包根的 HotFix 引用。保持程序集定义目录无 C# 源码，避免 Unity 7 的包根和子目录通配路径重复收录。默认 `Game.HotFix.asmref` 放在 `Packages/shit.modules/` 包根，与 `Assemblies/` 一起保留在可整体移除的 `Modules/` 之外。模型依赖和图集源图随所属模块放在 `assets/res/`，移动时保留文件及被引用目录的 .meta。项目生成的代码、配置、资源和运行时缓存不得写入该包。
+- `Packages/shit.modules/LocalModules/` 和 `Packages/shit.modules/RemoteModules/<仓库名>/` 仅存放通用模块源码、测试、模块自带的固定资源及包管理文件。仓库来源和模块安装记录统一保存在 `Packages/shit.modules/Modules.config`。每个 Git 来源只保存 `url`，地址采用 `仓库.git?path=/目录#分支`，目录和分支均可省略，兼容读取旧的 `root` 和 `branch`。Git 模块目录按完整来源地址缓存在 `Library/ModuleManager/Repositories/`。浏览、筛选和画布刷新只读本地数据，仅显式刷新 Git 时更新目录，失败保留旧缓存。安装按需获取文件。安装意图与模块声明的依赖分开维护，不能为卸载而改写其他模块的依赖。`Game.Main.asmdef` 保存在 `Assets/Game/Assemblies/Game.Main/`，确保 Unity 能识别项目中的序列化脚本。其他三个程序集定义保存在 `Packages/shit.modules/Assemblies/`。程序集特性单独放在 `Packages/shit.modules/AssemblyInfo/main/` 和 `AssemblyInfo/hotfix/`，前者用具名 `Game.Main.asmref`，后者继承包根的 HotFix 引用。保持程序集定义目录无 C# 源码，避免 Unity 7 的包根和子目录通配路径重复收录。默认 `Game.HotFix.asmref` 放在 `Packages/shit.modules/` 包根，与 `Assemblies/` 一起保留在两个模块目录之外。模型依赖和图集源图随所属模块放在 `assets/res/`，移动时保留文件及被引用目录的 .meta。项目生成的代码、配置、资源和运行时缓存不得写入该包。
 
 ## 代码与程序集
 
@@ -33,6 +35,7 @@ Unity 工程在 `Client/Client/`。公共模块保存在嵌入包的 `Packages/s
 
 - 场景的灯光、相机、初始化和专属数据由所属模块管理。模块内部辅助代码放在所属模块的 Util 目录，跨项目共用的独立功能可建成通用模块。简单操作直接调用 Unity API。
 - 示例共用空场景，由代码创建内容。界面业务不加 #if TGUI，框架差异由适配层处理。模块私有界面及资源随模块维护。
+- 可选的 `collectFolders` 按包限制收集目录，例如 `{"res":["UI/Icons","Models"],"raw":["Tables"]}`。路径相对各包根目录，使用正斜杠，包含子目录。未设置或数组为空时匹配全部目录，仍须满足对应包的后缀规则。
 - assets/res、assets/raw 分别归 Res、Raw 包，collect.res、collect.raw 分开声明后缀。assets/Resources 只走 Unity 内置加载。共享资源按包和类型分目录。
 - 模块编辑器脚本用 `GameModuleCatalog.GetModuleDirectory()` 获取调用脚本所属模块的 Unity 相对目录，资源包目录直接传入 `ResourcePackageName`，按枚举名转小写定位。代码、测试、编辑器和内置资源目录使用 `ModuleFolder`，保留 Unity 的 `Resources` 大小写。跨模块生成时由调用方传入目标模块的 `DirectoryPath`，避免重复拼接工程根目录。
 - 模块资源地址格式为 `Module_<模块名>_<文件名>`，文件名去掉最后一个扩展名。同一包、同一模块内的可寻址文件名须唯一，范围包括该模块的所有资源子目录。移动资源时保留 `.meta`。修改清单或移动资源后运行 `Tools/YooAsset Location Generator`，核对两个包的收集结果并更新 `AssetAddresses` 调用方。发布新地址时，以同一版本构建资源清单和引用这些地址的热更代码。

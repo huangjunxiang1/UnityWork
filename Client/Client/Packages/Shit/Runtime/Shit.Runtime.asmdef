@@ -16,9 +16,7 @@
     "overrideReferences": true,
     "precompiledReferences": [
         "DOTween.dll",
-        "Newtonsoft.Json.dll",
-        "protobuf-net.dll",
-        "protobuf-net.Core.dll"
+        "Newtonsoft.Json.dll"
     ],
     "autoReferenced": true,
     "defineConstraints": [],

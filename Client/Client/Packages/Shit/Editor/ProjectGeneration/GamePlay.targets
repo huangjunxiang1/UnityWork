@@ -24,13 +24,28 @@
         var slnx = Path.Combine(Root, Solution);
         if (Path.GetExtension(slnx) != ".slnx") return true;
         var solution = XDocument.Load(slnx);
-        var paths = new[] { "HotFix", "Main", "Editor", "Test" }
-            .Select(n => "Packages/shit.modules/Assemblies/Game." + n + "/Game." + n + ".gen.csproj").ToArray();
         var projects = solution.Descendants("Project").ToArray();
-        var originals = projects.Where(p => paths.Contains(((string)p.Attribute("Path") ?? "").Replace('\\', '/'))).ToArray();
         var existing = projects.Any(p => (string)p.Attribute("Path") == "GamePlay.csproj");
-        if ((!existing && originals.Length != paths.Length) ||
-            paths.Any(p => !File.Exists(Path.Combine(Root, p)))) return true;
+        var paths = new List<string>();
+        var originals = new List<XElement>();
+        foreach (var assembly in new[] { "Game.HotFix", "Game.Main", "Game.Editor", "Game.Test" })
+        {
+            var filename = assembly + ".gen.csproj";
+            var matches = projects.Where(p => Path.GetFileName(((string)p.Attribute("Path") ?? "").Replace('\\','/')) == filename).ToArray();
+            if (matches.Length != 1)
+            {
+                if (!existing) Log.LogWarning("GamePlay: expected one solution entry for " + filename + ", found " + matches.Length);
+                return true;
+            }
+            var path = ((string)matches[0].Attribute("Path")).Replace('\\','/');
+            if (!File.Exists(Path.Combine(Root, path)))
+            {
+                Log.LogWarning("GamePlay: missing generated project " + path);
+                return true;
+            }
+            originals.Add(matches[0]);
+            paths.Add(path);
+        }
 
         var inputs = paths.Select(p => XDocument.Load(Path.Combine(Root, p)).Root).ToArray();
         var sdk = inputs[0].Attribute("Sdk").Value;
@@ -112,7 +127,7 @@
         }
         if (previous != content)
             File.WriteAllText(file, content);
-        if (originals.Length > 0)
+        if (originals.Count > 0)
         {
             if (!existing)
                 solution.Root.Add(new XElement("Project", new XAttribute("Path", "GamePlay.csproj"),

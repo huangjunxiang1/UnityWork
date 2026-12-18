@@ -50,6 +50,29 @@ namespace Shit.Editor
         public string SourceUrl { get; }
         public string Commit { get; private set; }
         internal Dictionary<string,string> Versions { get; } = new Dictionary<string,string>();
+        internal string ReleaseVersion { get; private set; }
+
+        internal IEnumerable<KeyValuePair<string,string>> Choices(string module)
+        {
+            string prefix="标签  "+module+"/v";
+            var releases=Versions.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal))
+                .Select(x=>new KeyValuePair<string,string>(x.Key.Substring(prefix.Length),x.Value))
+                .Where(x=>IsVersion(x.Key)).OrderByDescending(x=>new Version(x.Key));
+            return releases.Concat(Versions.Where(x=>x.Key.StartsWith("分支  ",StringComparison.Ordinal) ||
+                (x.Key.StartsWith("标签  ",StringComparison.Ordinal) && !x.Key.Contains("/")))
+                .OrderBy(x=>x.Key,StringComparer.Ordinal));
+        }
+
+        internal static bool IsVersion(string value) =>
+            Regex.IsMatch(value ?? "",@"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z") &&
+            Version.TryParse(value,out _);
+
+        internal ModuleGit SelectVersion(string commit,string version)
+        {
+            var selected=commit==Commit ? (ModuleGit)MemberwiseClone() : At(commit);
+            selected.ReleaseVersion=version;
+            return selected;
+        }
         internal ModuleGit At(string commit)
         {
             if (!Regex.IsMatch(commit, @"\A[0-9a-fA-F]{40}([0-9a-fA-F]{24})?\z"))
@@ -254,7 +277,15 @@ namespace Shit.Editor
         string Run(params string[] args) => Utf8.GetString(Execute(null,false,args));
 
         byte[] Execute(string input,bool probe,params string[] args)
+            => ExecuteIn(directory,input,probe,args);
+
+        internal static string WorkTree(string folder,params string[] args)
+            => Utf8.GetString(ExecuteIn(folder,null,false,args)).TrimEnd('\r','\n');
+
+        static byte[] ExecuteIn(string directory,string input,bool probe,params string[] args)
         {
+            if (args.Any(a=>a.Contains("\"") || a.Any(char.IsControl)))
+                throw new ArgumentException("Git 参数包含无效字符");
             var info = new ProcessStartInfo("git",string.Join(" ",args.Select(a=>"\""+a+"\"")))
             {
                 WorkingDirectory=directory, UseShellExecute=false, CreateNoWindow=true,
@@ -264,6 +295,7 @@ namespace Shit.Editor
             foreach (string key in new[]{"GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE","GIT_COMMON_DIR","GIT_OBJECT_DIRECTORY"})
                 info.EnvironmentVariables.Remove(key);
             info.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
+            info.EnvironmentVariables["GIT_OPTIONAL_LOCKS"]="0";
             info.EnvironmentVariables["GIT_NO_LAZY_FETCH"]="1";
             if (probe) info.EnvironmentVariables["GIT_TRACE_PACKET"]="1";
             using var process = Process.Start(info);
