@@ -132,6 +132,7 @@ namespace Shit.Editor
         internal string Version(string id) => local.TryGetValue(id,out var m)
             ? (Managed(id) && records.TryGetValue(id,out var e) ? (string)e.Attribute("version") : null) ?? m.Version : null;
         internal string Replacement { get; private set; }
+        internal string PlannedVersion(string id) => (string)records[id].Attribute("version");
         internal bool Managed(string id) => Present(id) && local[id].ManifestPath.StartsWith(Remote,StringComparison.Ordinal);
         // Existing source folders are kept until explicitly released by the operator.
         internal bool Direct(string id) => !Managed(id) || !records.TryGetValue(id,out var entry) ||
@@ -191,8 +192,9 @@ namespace Shit.Editor
                     if (!folders.Add(folder)) throw new IOException("安装目录重名 "+folder);
                     if (!replacing) CheckFree(Destination(module,git));
                     downloads.Add((module,git));
-                    Record(module.Name,replacing ? Direct(module.Name) : module.Name==selected.Name,git,module.ManifestPath,
-                        module.Name==selected.Name ? git.ReleaseVersion : null);
+                    var version=module.Name==selected.Name ? git.ReleaseVersion : null;
+                    version??=git.Choices(module.Name).FirstOrDefault(x=>x.Value==git.Commit).Key;
+                    Record(module.Name,replacing ? Direct(module.Name) : module.Name==selected.Name,git,module.ManifestPath,version);
                 }
                 foreach (var id in module.Dependencies)
                 {
@@ -258,6 +260,8 @@ namespace Shit.Editor
                 string dir = staging+"/incoming/"+Folder(item.module);
                 item.git.Export(item.module.ManifestPath,dir);
                 if (!File.Exists(dir+"/module.json")) throw new IOException("下载缺少清单 "+item.module.Name);
+                var version=PlannedVersion(item.module.Name);
+                if (version!=null) ModulePublisher.SyncVersion(dir+"/module.json",version);
             }
         }
 

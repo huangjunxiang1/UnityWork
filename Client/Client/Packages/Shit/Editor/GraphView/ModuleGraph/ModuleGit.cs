@@ -58,9 +58,7 @@ namespace Shit.Editor
             var releases=Versions.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal))
                 .Select(x=>new KeyValuePair<string,string>(x.Key.Substring(prefix.Length),x.Value))
                 .Where(x=>IsVersion(x.Key)).OrderByDescending(x=>new Version(x.Key));
-            return releases.Concat(Versions.Where(x=>x.Key.StartsWith("分支  ",StringComparison.Ordinal) ||
-                (x.Key.StartsWith("标签  ",StringComparison.Ordinal) && !x.Key.Contains("/")))
-                .OrderBy(x=>x.Key,StringComparer.Ordinal));
+            return releases;
         }
 
         internal static bool IsVersion(string value) =>
@@ -70,6 +68,8 @@ namespace Shit.Editor
         internal ModuleGit SelectVersion(string commit,string version)
         {
             var selected=commit==Commit ? (ModuleGit)MemberwiseClone() : At(commit);
+            if (commit!=Commit)
+                foreach (var entry in Versions) selected.Versions[entry.Key]=entry.Value;
             selected.ReleaseVersion=version;
             return selected;
         }

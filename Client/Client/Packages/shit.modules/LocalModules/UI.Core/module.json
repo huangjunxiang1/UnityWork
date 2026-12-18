@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "",
   "displayName": "UI 框架",
   "dependencies": ["Unity.Framework"],

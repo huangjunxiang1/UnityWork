@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Newtonsoft.Json.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -10,12 +11,15 @@ namespace Shit.Editor
     internal sealed class ModulePublisher
     {
         readonly string folder, remote, branch, commit, tag;
+        readonly string version;
+        readonly bool updateManifest;
         string Ref => "refs/tags/"+tag;
         string Git(params string[] args) => ModuleGit.WorkTree(folder,args);
 
         internal ModulePublisher(string folder,string module,string version)
         {
             this.folder=folder;
+            this.version=version;
             if (!ModuleGit.IsVersion(version)) throw new ArgumentException("请输入三段版本号，例如 1.0.1");
             if (!Regex.IsMatch(module,@"\A[\p{L}\p{N}_][\p{L}\p{N}_.-]*\z"))
                 throw new ArgumentException("模块名不能用作 Git 标签。");
@@ -28,6 +32,8 @@ namespace Shit.Editor
             if (branch.Length==0) throw new InvalidOperationException("请先切换到已推送的分支。");
             commit=Git("rev-parse","--verify","HEAD^{commit}");
             Verify();
+            var manifest=JObject.Parse(Git("show",commit+":./module.json"));
+            updateManifest=(string)manifest["version"]!=version;
             Git("push","--dry-run","--no-verify","--no-follow-tags","--recurse-submodules=no",remote,commit+":"+Ref);
         }
 
@@ -48,12 +54,33 @@ namespace Shit.Editor
                 throw new InvalidOperationException("当前 HEAD 与 origin 上的同名分支不一致，请先自行同步并推送。");
         }
 
+        internal static void SyncVersion(string path,string number)
+        {
+            if (!ModuleGit.IsVersion(number)) throw new ArgumentException("模块版本号无效。");
+            var json=JObject.Parse(File.ReadAllText(path));
+            if ((string)json["version"]==number) return;
+            json["version"]=number;
+            File.WriteAllText(path,json.ToString()+"\n");
+        }
+
         internal void Publish()
         {
             Verify();
-            // Publish only the confirmed object. Never push a branch or overwrite a tag.
-            Git("push","--no-follow-tags","--recurse-submodules=no",remote,commit+":"+Ref);
-            try { Git("tag","--no-sign",tag,commit); }
+            string target=commit;
+            if (updateManifest)
+            {
+                SyncVersion(Path.Combine(folder,"module.json"),version);
+                Git("commit","--only","-m","Release "+tag,"--","module.json");
+                target=Git("rev-parse","HEAD");
+                if (Git("rev-parse","HEAD^")!=commit || Git("branch","--show-current")!=branch ||
+                    Git("diff","--relative","--name-only",commit,target,"--",".")!="module.json" ||
+                    (string)JObject.Parse(Git("show",target+":./module.json"))["version"]!=version)
+                    throw new IOException("版本提交校验失败，未推送。");
+                Git("push","--atomic","--no-follow-tags","--recurse-submodules=no",remote,
+                    target+":refs/heads/"+branch,target+":"+Ref);
+            }
+            else Git("push","--no-follow-tags","--recurse-submodules=no",remote,target+":"+Ref);
+            try { Git("tag","--no-sign",tag,target); }
             catch (Exception e) { throw new IOException("远程标签已发布，本地标签未创建。"+e.Message); }
         }
 
@@ -80,14 +107,20 @@ namespace Shit.Editor
                     string number=version.value.Trim();
                     var plan=await Task.Run(()=>new ModulePublisher(folder,module.Name,number));
                     if (fold.panel==null) return;
-                    var preview=$"{plan.tag}\n\n仓库  {plan.remote}\n分支  {plan.branch}\n提交  {plan.commit}\n目录  {module.DirectoryPath}\n\n只创建并推送此标签，不提交文件或修改 module.json。";
+                    var preview=$"{plan.tag}\n\n仓库  {plan.remote}\n分支  {plan.branch}\n提交  {plan.commit}\n目录  {module.DirectoryPath}\n\n"+
+                        (plan.updateManifest ? $"仅提交当前模块的 module.json 版本更新至 {number}，同时推送分支和标签。" : "清单版本一致，仅推送标签。");
                     if (!EditorUtility.DisplayDialog("确认发布模块版本",preview,"发布标签","取消"))
                     {
                         note.text="已取消，未创建标签。";
                         return;
                     }
                     note.text="正在发布 "+plan.tag;
-                    await Task.Run(plan.Publish);
+                    try { await Task.Run(plan.Publish); }
+                    finally
+                    {
+                        GameModuleCatalog.Invalidate();
+                        AssetDatabase.ImportAsset(module.ManifestPath);
+                    }
                     note.text="已发布 "+plan.tag+"，刷新对应 Git 来源后可选择此版本。";
                 }
                 catch (Exception e) { note.text=e.Message; }

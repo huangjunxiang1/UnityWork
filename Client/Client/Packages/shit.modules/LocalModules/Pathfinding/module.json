@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "",
   "displayName": "寻路",
   "description": "在矩形、六边形网格或场景节点图上规划路线，驱动角色沿路径移动。",

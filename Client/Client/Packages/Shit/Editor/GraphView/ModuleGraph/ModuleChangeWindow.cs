@@ -54,12 +54,12 @@ namespace Shit.Editor
                 bool direct = item.module.Name == name;
                 Caption(row, direct ? "安装包" : "依赖包", direct ? "change-primary" : "change-dependency");
                 Caption(row, item.module.Name, "change-name");
-                Caption(row, (direct ? item.git.ReleaseVersion : null) ?? item.module.Version ?? "", "change-muted");
+                Caption(row, plan.PlannedVersion(item.module.Name) ?? item.module.Version ?? "", "change-muted");
             }
             foreach (var change in plan.Changes) Caption(list, change, "change-note");
             foreach (var git in plan.Downloads.Select(x => x.git).Distinct())
             {
-                Caption(list, "Git 来源    ·    " + git.Commit.Substring(0, 8), "change-source");
+                Caption(list, "Git 来源", "change-source");
                 Caption(list, git.SourceUrl, "change-url");
             }
             var footer = new VisualElement();

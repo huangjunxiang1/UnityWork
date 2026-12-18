@@ -455,7 +455,7 @@ namespace Shit.Editor
             var versions=new VisualElement();
             page.Add(versions);
             if (git!=null)
-                Text(page,git.SourceUrl+"  @ "+git.Commit.Substring(0,8),"detail-text");
+                Text(page,git.SourceUrl,"detail-text");
             entries.Add((module,git,item,page));
             item.clicked+=()=>Select(module);
             int line=report.Count;
@@ -467,10 +467,14 @@ namespace Shit.Editor
                 bool present=state.Present(id);
                 bool direct=present && state.Direct(id);
                 bool managed=state.Managed(id);
-                versionLabel.text=(present ? state.Version(id) : module.Version) ?? "—";
+                var releases=git?.Choices(id).ToList();
+                bool published=releases!=null && releases.Count>0;
+                versionLabel.text=(present ? state.Version(id) : published ? releases[0].Key : module.Version) ?? "—";
                 versions.Clear();
-                if (git!=null && (!present || managed))
-                    VersionPicker(versions,module,git,state);
+                DropdownField picker=null;
+                if (published && (!present || managed))
+                    picker=VersionPicker(versions,module,git,state,releases);
+
                 var users=state.Users(id);
                 string key=!present ? "missing" : direct ? "primary" : "dependency";
                 icon.Set(key);
@@ -482,7 +486,11 @@ namespace Shit.Editor
                 report[line]=badge+"  "+reason+"\n被依赖  "+string.Join("、",users);
                 if (!present || managed && !direct)
                 {
-                    var add=new Button(()=>Change(module,git,true));
+                    var add=new Button(()=>
+                    {
+                        if (present || picker==null) Change(module,git,true);
+                        else Change(module,git,true,releases[picker.index].Value,picker.value);
+                    });
                     add.AddToClassList("package-add");
                     AddAction(add,present ? "设为安装包" : "下载安装");
                 }
@@ -513,7 +521,9 @@ namespace Shit.Editor
         }
 
         ModuleInstall installed;
-        internal string DisplayVersion(GameModuleManifest module) => installed?.Version(module.Name) ?? module.Version ?? "未标版本";
+        internal string DisplayVersion(GameModuleManifest module) => installed?.Version(module.Name)
+            ?? entries.FirstOrDefault(x=>x.manifest==module).git?.Choices(module.Name).FirstOrDefault().Key
+            ?? module.Version ?? "未标版本";
         internal void AppendInstallState(VisualElement header,GameModuleManifest module)
         {
             if (module.IsGroup || installed?.Present(module.Name)!=true) return;
@@ -533,35 +543,21 @@ namespace Shit.Editor
             foreach (var update in statuses) update(state);
         }
 
-        void VersionPicker(VisualElement parent,GameModuleManifest module,ModuleGit git,ModuleInstall state)
+        DropdownField VersionPicker(VisualElement parent,GameModuleManifest module,ModuleGit git,ModuleInstall state,
+            List<KeyValuePair<string,string>> releases)
         {
-            var current=state.Commit(module.Name);
-            var refs=git.Choices(module.Name).ToList();
-            var labels=new List<string>{"仓库快照  ·  "+git.Commit.Substring(0,8)};
-            labels.AddRange(refs.Select(x=>ModuleGit.IsVersion(x.Key) ? x.Key : x.Key+"  ·  "+x.Value.Substring(0,8)));
-            labels.Add("指定提交号");
-            var picker=new DropdownField(labels,0);
+            string current=state.Commit(module.Name);
+            int index=releases.FindIndex(x=>x.Value==current && x.Key==state.Version(module.Name));
+            if (index<0) index=releases.FindIndex(x=>x.Value==current);
+            var picker=new DropdownField(releases.Select(x=>x.Key).ToList(),Math.Max(0,index));
             parent.Add(picker);
-            var custom=new TextField { tooltip="输入完整 Git 提交号" };
-            parent.Add(custom);
-            var apply=new Button(()=>
-            {
-                var hash=picker.index==0 ? git.Commit : picker.index==labels.Count-1 ? custom.value.Trim() : refs[picker.index-1].Value;
-                Change(module,git,true,hash,SelectedVersion());
-            }) { text=state.Present(module.Name) ? "切换版本" : "安装所选版本" };
+            if (!state.Present(module.Name)) return picker;
+            var apply=new Button(()=>Change(module,git,true,releases[picker.index].Value,picker.value)) { text="切换版本" };
             parent.Add(apply);
-            string SelectedVersion() => picker.index>0 && picker.index<=refs.Count && ModuleGit.IsVersion(refs[picker.index-1].Key)
-                ? refs[picker.index-1].Key : null;
-            void UpdateChoice()
-            {
-                bool manual=picker.index==labels.Count-1;
-                custom.style.display=manual ? DisplayStyle.Flex : DisplayStyle.None;
-                apply.style.display=!state.Present(module.Name) && picker.index==0 ? DisplayStyle.None : DisplayStyle.Flex;
-                apply.SetEnabled(!state.Present(module.Name) || manual || current!=(picker.index==0 ? git.Commit : refs[picker.index-1].Value)
-                    || (SelectedVersion()!=null && SelectedVersion()!=state.Version(module.Name)));
-            }
+            void UpdateChoice() => apply.SetEnabled(current!=releases[picker.index].Value || picker.value!=state.Version(module.Name));
             picker.RegisterValueChangedCallback(_=>UpdateChoice());
             UpdateChoice();
+            return picker;
         }
 
         async void Change(GameModuleManifest module,ModuleGit git,bool install,string revision=null,string version=null)

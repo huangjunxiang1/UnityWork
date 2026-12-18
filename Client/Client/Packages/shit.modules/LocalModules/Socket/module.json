@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "",
   "displayName": "Socket 网络",
   "dependencies": ["Unity.Framework"],

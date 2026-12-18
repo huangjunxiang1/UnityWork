@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "",
   "displayName": "六边形世界",
   "description": "在六边形地图中移动角色，用 GPU 批量绘制地形和植被。",
