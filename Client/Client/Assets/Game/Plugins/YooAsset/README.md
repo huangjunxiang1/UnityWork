@@ -6,7 +6,7 @@
 
 `Res` 和 `Raw` 两个包的 `Module` 组都使用 `UnityWorkModuleGroup`，在预览和构建时按模块清单的收集后缀动态生成对应的 `assets/res/` 和 `assets/raw/` 收集器，无需手动添加包路径。
 
-`Res` 包的 `ShareAssets` 组包含七个收集器。每个收集器指向 `Assets/ShareAssets/res/` 下的一个类型目录，按下表的地址前缀寻址。同一类型内的可寻址文件名须唯一，文件名去掉最后一个扩展名。例如 `Scene/Empty.unity` 的地址是 `scene_Empty`，代码通过 `AssetAddresses.Res.ShareAssets.scene_Empty` 引用。
+`Res` 包的 `ShareAssets` 组包含七个收集器。每个收集器指向 `Assets/ShareAssets/res/` 下的一个类型目录，按下表的地址前缀寻址。同一类型内的可寻址文件名须唯一，文件名去掉最后一个扩展名。
 
 | 类型目录 | 地址前缀 |
 | --- | --- |

@@ -37,27 +37,6 @@ public class CMInput
         this.CMMobile.Dispose();
     }
 }
-public class PlayerControl
-{
-    public PlayerControl()
-    {
-        this.Asset = Game.Loader.Load<UnityEngine.InputSystem.InputActionAsset>(AssetAddresses.Res.Module.World_PlayerControl);
-        this.Asset.Enable();
-        this.Player = this.Asset.FindActionMap(new Guid(0x63cce95c, 0xfd08, 0x4620, 0xb2, 0xf4, 0x09, 0xfd, 0x85, 0x44, 0xfc, 0x42));
-        this.PlayerMove = this.Player.FindAction(new Guid(0x3ad895d5, 0x5f1b, 0x48ec, 0x9e, 0x02, 0xd7, 0x3e, 0xee, 0x99, 0xca, 0x3f));
-    }
-
-    public UnityEngine.InputSystem.InputActionAsset Asset { get; }
-
-    public UnityEngine.InputSystem.InputActionMap Player { get; }
-    public UnityEngine.InputSystem.InputAction PlayerMove { get; }
-
-    public void Dispose()
-    {
-        Game.Loader.Release(Asset);
-        this.Player.Dispose();
-    }
-}
 public class ESCInput
 {
     public ESCInput()

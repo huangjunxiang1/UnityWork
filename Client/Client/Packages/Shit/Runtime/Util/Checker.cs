@@ -70,8 +70,6 @@ namespace Core
         {
             if (method.IsGenericMethod || (method.ReturnType != typeof(void) && method.ReturnType != typeof(STask)))
                 return "需要非泛型方法，返回 void 或 STask";
-            if (evt.Parallel && (method.ReturnType != typeof(void) || evt.EventType != null || parameters.Length != 1))
-                return "Parallel 仅支持 void 方法，且只接收一个事件数据参数";
             if (evt.EventType != null)
             {
                 if (evt.EventType.IsPrimitive) return "EventType 不能是基元类型";
@@ -103,8 +101,8 @@ namespace Core
                     error = "事件属性需要 setter，且不能是索引器";
                 else if (type.IsValueType || type.ContainsGenericParameters)
                     error = "事件成员需要封闭的引用类型";
-                else if (evt.EventType != null || evt.Parallel)
-                    error = "事件成员由成员类型推断事件，且不支持 Parallel";
+                else if (evt.EventType != null)
+                    error = "事件成员由成员类型推断事件";
                 if (error != null) errors.Add($"{member.DeclaringType?.FullName}.{member} — [Event] {error}");
             }
         }

@@ -1,4 +1,4 @@
-﻿using Core;
+using Core;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -46,11 +46,11 @@ internal class EventWatcher
         Game.Event.RunEvent(e, gid: 5);
         if (e.v != 18) throw new Exception();
 
-        Game.Event.RunEvent(e, gid: o.gid, type: 1);
-        Game.Event.RunEvent(e, gid: o.gid, type: 2);
+        Game.Event.RunEvent(e, gid: o.gid, channel: 1);
+        Game.Event.RunEvent(e, gid: o.gid, channel: 2);
         if (e.v != 26) throw new Exception();
-        Game.Event.RunEvent(e, actorId: 5, type: 1);
-        Game.Event.RunEvent(e, actorId: 5, type: 2);
+        Game.Event.RunEvent(e, actorId: 5, channel: 1);
+        Game.Event.RunEvent(e, actorId: 5, channel: 2);
         if (e.v != 34) throw new Exception();
 
         o.GetComponent<c2>().Enable = false;

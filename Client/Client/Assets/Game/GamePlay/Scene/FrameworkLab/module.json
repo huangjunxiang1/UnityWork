@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "version": "1.0.0",
+  "displayName": "框架实验室",
+  "description": "编辑航道，在同一张地图上观察搜索、事件驱动与存档恢复。",
+  "features": ["A* 与广度搜索对比", "定时器与手动事件派发", "Scene.Data 与 DBuffer 二进制快照", "航标对象与组件生命周期", "场景资源加载与释放"],
+  "dependencies": ["Unity.Framework", "UI.Core", "TGUI", "Pathfinding", "Serialization", "FGUI", "YooAsset"]
+}

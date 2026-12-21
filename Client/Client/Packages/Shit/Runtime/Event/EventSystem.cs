@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
 
 namespace Core
 {
@@ -12,22 +11,22 @@ namespace Core
     {
         struct EventKey : IEquatable<EventKey>
         {
-            public EventKey(Type k, long actorId = 0, long gid = 0, int type = 0)
+            public EventKey(Type k, long actorId = 0, long gid = 0, int channel = 0)
             {
                 this.keyType = k;
                 this.actorid = actorId;
                 this.gid = gid;
-                this.type = type;
+                this.channel = channel;
             }
 
             public Type keyType;
             public long actorid;
             public long gid;
-            public int type;
+            public int channel;
 
-            public bool Equals(EventKey other) => other.keyType == keyType && other.actorid == actorid && other.gid == gid && other.type == type;
-            public override int GetHashCode() => keyType.GetHashCode() ^ actorid.GetHashCode() ^ gid.GetHashCode() ^ type;
-            public override string ToString() => $"key={keyType} actorid={actorid} gid={gid} type={type}";
+            public bool Equals(EventKey other) => other.keyType == keyType && other.actorid == actorid && other.gid == gid && other.channel == channel;
+            public override int GetHashCode() => keyType.GetHashCode() ^ actorid.GetHashCode() ^ gid.GetHashCode() ^ channel;
+            public override string ToString() => $"key={keyType} actorid={actorid} gid={gid} channel={channel}";
         }
        
         readonly Dictionary<EventKey, EvtQueue> _evtMap = new(97);
@@ -47,7 +46,7 @@ namespace Core
                 {
                     if (m.field != null && !m.field.IsStatic) continue;
                     if (m.method != null && !m.method.IsStatic) continue;
-                    EventKey k = new(m.mainKey, 0, 0, ea.Type);
+                    EventKey k = new(m.mainKey, 0, 0, ea.Channel);
                     if (!_evtMap.TryGetValue(k, out var queue))
                         _evtMap[k] = queue = new();
 
@@ -83,20 +82,20 @@ namespace Core
                 {
                     EvtData e = new(m, target);
                     {
-                        EventKey k = new(m.mainKey, 0, 0, ea.Type);
+                        EventKey k = new(m.mainKey, 0, 0, ea.Channel);
                         if (!_evtMap.TryGetValue(k, out var queue))
                             _evtMap[k] = queue = new();
                         queue.Add(e);
                     }
                     if (target.ActorId != 0)
                     {
-                        EventKey k = new(m.mainKey, target.ActorId, 0, ea.Type);
+                        EventKey k = new(m.mainKey, target.ActorId, 0, ea.Channel);
                         if (!_evtMap.TryGetValue(k, out var queue))
                             _evtMap[k] = queue = new();
                         queue.Add(e);
                     }
                     {
-                        EventKey k = new(m.mainKey, 0, target.gid, ea.Type);
+                        EventKey k = new(m.mainKey, 0, target.gid, ea.Channel);
                         if (!_evtMap.TryGetValue(k, out var queue))
                             _evtMap[k] = queue = new();
                         queue.Add(e);
@@ -104,7 +103,7 @@ namespace Core
                 }
             }
         }
-        public void RigisteEvent<T>(Action<T> callBack, long actorId = 0, int sortOrder = 0)
+        public void RigisteEvent<T>(Action<T> callBack, long actorId = 0, int order = 0)
         {
             if (callBack == null) throw new ArgumentNullException(nameof(callBack));
             Checker.CheckDynamicEventType(typeof(T));
@@ -114,11 +113,11 @@ namespace Core
 
             EvtData e = new();
             e.action = callBack;
-            e.sortOrder = sortOrder;
+            e.order = order;
             e.isParamDefine = true;
             queue.Add(e);
         }
-        public void RigisteEvent(Delegate callBack, long actorId = 0, int sortOrder = 0)
+        public void RigisteEvent(Delegate callBack, long actorId = 0, int order = 0)
         {
             var (invoke, parameters, custom) = ReadCallbackSignature(callBack);
             EventKey k = new(parameters[0].ParameterType, actorId);
@@ -127,7 +126,7 @@ namespace Core
 
             EvtData e = new();
             e.action = callBack;
-            e.sortOrder = sortOrder;
+            e.order = order;
             e.isTask = invoke.ReturnType == typeof(STask);
             e.isParamDefine = true;
             e.setHandler = parameters.Length == 2;
@@ -172,7 +171,7 @@ namespace Core
                 if (m.attribute is EventAttribute ea)
                 {
                     {
-                        if (_evtMap.TryGetValue(new EventKey(m.mainKey, 0, 0, ea.Type), out var queue))
+                        if (_evtMap.TryGetValue(new EventKey(m.mainKey, 0, 0, ea.Channel), out var queue))
                         {
                             if (!queue.addToQueue)
                             {
@@ -183,7 +182,7 @@ namespace Core
                     }
                     if (target.ActorId != 0)
                     {
-                        if (_evtMap.TryGetValue(new EventKey(m.mainKey, target.ActorId, 0, ea.Type), out var queue))
+                        if (_evtMap.TryGetValue(new EventKey(m.mainKey, target.ActorId, 0, ea.Channel), out var queue))
                         {
                             if (!queue.addToQueue)
                             {
@@ -193,7 +192,7 @@ namespace Core
                         }
                     }
                     {
-                        if (_evtMap.TryGetValue(new EventKey(m.mainKey, 0, target.gid, ea.Type), out var queue))
+                        if (_evtMap.TryGetValue(new EventKey(m.mainKey, 0, target.gid, ea.Channel), out var queue))
                         {
                             if (!queue.addToQueue)
                             {
@@ -244,7 +243,7 @@ namespace Core
         /// 执行事件
         /// </summary>
         /// <param name="data"></param>
-        public void RunEvent<T>(T data, long actorId = 0, long gid = 0, int type = 0)
+        public void RunEvent<T>(T data, long actorId = 0, long gid = 0, int channel = 0)
         {
 #if DebugEnable
             if (actorId != 0 && gid != 0)
@@ -253,21 +252,21 @@ namespace Core
             Game.System.EventWatcher(data, actorId, gid);
             if (actorId != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(typeof(T), actorId, 0, type), out var queue))
-                    queue.Run(data).Forget();
+                if (_evtMap.TryGetValue(new EventKey(typeof(T), actorId, 0, channel), out var queue))
+                    queue.RunAsync(data).Forget();
             }
             else if (gid != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, gid, type), out var queue))
-                    queue.Run(data).Forget();
+                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, gid, channel), out var queue))
+                    queue.RunAsync(data).Forget();
             }
             else
             {
-                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, 0, type), out var queue))
-                    queue.Run(data).Forget();
+                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, 0, channel), out var queue))
+                    queue.RunAsync(data).Forget();
             }
         }
-        public STask RunEventAsync<T>(T data, long actorId = 0, long gid = 0, int type = 0)
+        public STask RunEventAsync<T>(T data, long actorId = 0, long gid = 0, int channel = 0)
         {
 #if DebugEnable
             if (actorId != 0 && gid != 0)
@@ -276,24 +275,24 @@ namespace Core
             Game.System.EventWatcher(data, actorId, gid);
             if (actorId != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(typeof(T), actorId, 0, type), out var queue))
+                if (_evtMap.TryGetValue(new EventKey(typeof(T), actorId, 0, channel), out var queue))
                     return queue.RunAsync(data);
                 else return STask.Completed;
             }
             else if (gid != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, gid, type), out var queue))
+                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, gid, channel), out var queue))
                     return queue.RunAsync(data);
                 else return STask.Completed;
             }
             else
             {
-                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, 0, type), out var queue))
+                if (_evtMap.TryGetValue(new EventKey(typeof(T), 0, 0, channel), out var queue))
                     return queue.RunAsync(data);
                 else return STask.Completed;
             }
         }
-        public void RunEvent(object data, long actorId = 0, long gid = 0, int type = 0)
+        public void RunEvent(object data, long actorId = 0, long gid = 0, int channel = 0)
         {
 #if DebugEnable
             if (actorId != 0 && gid != 0)
@@ -302,21 +301,21 @@ namespace Core
             Game.System.EventWatcher(data, actorId, gid);
             if (actorId != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(data.GetType(), actorId, 0, type), out var queue))
-                    queue.Run(data).Forget();
+                if (_evtMap.TryGetValue(new EventKey(data.GetType(), actorId, 0, channel), out var queue))
+                    queue.RunAsync(data).Forget();
             }
             else if (gid != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, gid, type), out var queue))
-                    queue.Run(data).Forget();
+                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, gid, channel), out var queue))
+                    queue.RunAsync(data).Forget();
             }
             else
             {
-                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, 0, type), out var queue))
-                    queue.Run(data).Forget();
+                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, 0, channel), out var queue))
+                    queue.RunAsync(data).Forget();
             }
         }
-        public STask RunEventAsync(object data, long actorId = 0, long gid = 0, int type = 0)
+        public STask RunEventAsync(object data, long actorId = 0, long gid = 0, int channel = 0)
         {
 #if DebugEnable
             if (actorId != 0 && gid != 0)
@@ -325,19 +324,19 @@ namespace Core
             Game.System.EventWatcher(data, actorId, gid);
             if (actorId != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(data.GetType(), actorId, 0, type), out var queue))
+                if (_evtMap.TryGetValue(new EventKey(data.GetType(), actorId, 0, channel), out var queue))
                     return queue.RunAsync(data);
                 else return STask.Completed;
             }
             else if (gid != 0)
             {
-                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, gid, type), out var queue))
+                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, gid, channel), out var queue))
                     return queue.RunAsync(data);
                 else return STask.Completed;
             }
             else
             {
-                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, 0, type), out var queue))
+                if (_evtMap.TryGetValue(new EventKey(data.GetType(), 0, 0, channel), out var queue))
                     return queue.RunAsync(data);
                 else return STask.Completed;
             }
@@ -378,13 +377,11 @@ namespace Core
             {
                 this.Attribute = (EventAttribute)m.attribute;
                 this.isTask = m.method?.ReturnType == typeof(STask);
-                if (this.isTask && this.Attribute.Parallel)
-                    throw new ArgumentException($"{m.method.DeclaringType}.{m.method} — Parallel 仅支持 void 方法");
                 this.isField = m.field != null;
                 this.isParamDefine = this.Attribute.EventType == null;
                 this.method = m.method;
                 this.field = m.field;
-                this.sortOrder = this.Attribute.SortOrder;
+                this.order = this.Attribute.Order;
                 this.target = target;
                 this.setHandler = m.parameters != null && m.parameters.Length == (this.isParamDefine ? 2 : 1)
                     && m.parameters[m.parameters.Length - 1].ParameterType == typeof(EventHandler);
@@ -469,7 +466,7 @@ namespace Core
             public bool isParamDefine;
             public MethodInfo method;
             public FieldInfo field;
-            public int sortOrder;
+            public int order;
             public IEvent target;
             public bool setHandler;
             public bool customDelegate;
@@ -484,7 +481,7 @@ namespace Core
 
             public void Add(EvtData evt)
             {
-                int inserIdx = evts.FindIndex(t => t.sortOrder > evt.sortOrder);
+                int inserIdx = evts.FindIndex(t => t.order > evt.order);
                 if (inserIdx != -1)
                     evts.Insert(inserIdx, evt);
                 else
@@ -503,75 +500,24 @@ namespace Core
                 return false;
             }
             public void RemoveAll() => evts.RemoveAll(t => t.disposed || (t.target != null && t.target.Disposed));
-            public STask Run<T>(T data) => Dispatch(data, false);
-            public STask RunAsync<T>(T data) => Dispatch(data, true);
-
-            async STask Dispatch<T>(T data, bool waitAll)
+            // 同一次派发内按 Order 执行，返回 STask 的监听器完成后才继续。
+            public async STask RunAsync<T>(T data)
             {
-                List<STask> tasks = null;
+                ++counter;
                 try
                 {
-                    ++counter;
-                    try
+                    int count = evts.Count;
+                    EventHandler handler = new();
+                    for (int i = 0; i < count && !handler.isBreak; ++i)
                     {
-                        int cnt = evts.Count;
-                        EventHandler eh = new();
-                        for (int i = 0; i < cnt && !eh.isBreak; ++i)
-                        {
-                            EvtData e = evts[i];
-                            var task = invoke(e, data, eh);
-                            if (task == null) continue;
-                            if (e.Attribute.Queue) await task;
-                            else if (waitAll) (tasks ??= ObjectPool.Get<List<STask>>()).Add(task);
-                            else task.Forget();
-                        }
-                    }
-                    finally { --counter; }
-                    if (tasks != null) await STask.All(tasks, false);
-                }
-                finally
-                {
-                    if (tasks != null)
-                    {
-                        tasks.Clear();
-                        ObjectPool.Return(tasks);
+                        var listener = evts[i];
+                        var task = typeof(T) == typeof(object)
+                            ? invoke(listener, (object)data, handler)
+                            : invoke<T>(listener, data, handler);
+                        if (task != null) await task;
                     }
                 }
-            }
-            public STask Run(object data) => Dispatch(data, false);
-            public STask RunAsync(object data) => Dispatch(data, true);
-
-            async STask Dispatch(object data, bool waitAll)
-            {
-                List<STask> tasks = null;
-                try
-                {
-                    ++counter;
-                    try
-                    {
-                        int cnt = evts.Count;
-                        EventHandler eh = new();
-                        for (int i = 0; i < cnt && !eh.isBreak; ++i)
-                        {
-                            EvtData e = evts[i];
-                            var task = invoke(e, data, eh);
-                            if (task == null) continue;
-                            if (e.Attribute.Queue) await task;
-                            else if (waitAll) (tasks ??= ObjectPool.Get<List<STask>>()).Add(task);
-                            else task.Forget();
-                        }
-                    }
-                    finally { --counter; }
-                    if (tasks != null) await STask.All(tasks, false);
-                }
-                finally
-                {
-                    if (tasks != null)
-                    {
-                        tasks.Clear();
-                        ObjectPool.Return(tasks);
-                    }
-                }
+                finally { --counter; }
             }
 
             STask invoke<T>(EvtData e, T data, EventHandler eh)
@@ -598,10 +544,7 @@ namespace Core
                             {
                                 if (e.isParamDefine)
                                 {
-                                    if (e.Attribute.Parallel)
-                                        ThreadPool.QueueUserWorkItem((Action<T>)e.action, data, false);
-                                    else
-                                        ((Action<T>)e.action).Invoke(data);
+                                    ((Action<T>)e.action).Invoke(data);
                                 }
                                 else
                                     ((Action)e.action).Invoke();

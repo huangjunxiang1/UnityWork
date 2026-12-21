@@ -16,7 +16,7 @@ namespace Shit.Editor
         XElement saved;
         readonly List<ModuleSource> sources;
         readonly VisualElement controls = new VisualElement();
-        readonly ScrollView rows = new ScrollView();
+        readonly VisualElement rows = new VisualElement();
         readonly ScrollView results = new ScrollView();
         readonly Label status = new Label();
 
@@ -107,15 +107,10 @@ namespace Shit.Editor
                 var source = new ModuleSource();
                 sources.Add(source);
                 AddSource(source);
-                rows.schedule.Execute(()=>{if (rows.contentContainer.childCount>0) rows.ScrollTo(rows.contentContainer[rows.contentContainer.childCount-1]);});
             }) { text="＋ 添加" });
-            rows.style.maxHeight = 260;
-            rows.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
-            rows.contentViewport.RegisterCallback<GeometryChangedEvent>(evt =>
-            {
-                if (evt.newRect.width > 0 && evt.newRect.width != evt.oldRect.width)
-                    rows.contentContainer.style.width = evt.newRect.width;
-            });
+            controls.style.flexShrink = 0;
+            settings.style.flexShrink = 0;
+            rows.style.flexShrink = 0;
             settings.Add(rows);
             if (sources.Count == 0) sources.Add(new ModuleSource());
             foreach (var source in sources) AddSource(source);
@@ -550,9 +545,22 @@ namespace Shit.Editor
             int index=releases.FindIndex(x=>x.Value==current && x.Key==state.Version(module.Name));
             if (index<0) index=releases.FindIndex(x=>x.Value==current);
             var picker=new DropdownField(releases.Select(x=>x.Key).ToList(),Math.Max(0,index));
+            parent.style.flexDirection=FlexDirection.Row;
+            parent.style.alignItems=Align.Center;
+            picker.style.flexGrow=1;
+            picker.style.flexShrink=1;
+            picker.style.flexBasis=0;
+            picker.style.minWidth=0;
+            picker.style.height=32;
+            picker.style.marginLeft=picker.style.marginRight=0;
             parent.Add(picker);
             if (!state.Present(module.Name)) return picker;
             var apply=new Button(()=>Change(module,git,true,releases[picker.index].Value,picker.value)) { text="切换版本" };
+            apply.style.flexGrow=apply.style.flexShrink=0;
+            apply.style.width=88;
+            apply.style.height=32;
+            apply.style.marginLeft=6;
+            apply.style.marginRight=0;
             parent.Add(apply);
             void UpdateChoice() => apply.SetEnabled(current!=releases[picker.index].Value || picker.value!=state.Version(module.Name));
             picker.RegisterValueChangedCallback(_=>UpdateChoice());

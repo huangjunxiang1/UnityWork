@@ -2,6 +2,7 @@ using Event;
 using System;
 using System.Linq;
 using UnityEngine;
+using SceneManager = UnityEngine.SceneManagement.SceneManager;
 
 public sealed partial class Game
 {
@@ -65,9 +66,7 @@ public sealed partial class Game
 
     public static async STask InScene<T>(params object[] os) where T : Scene, new()
     {
-        var attr = typeof(T).GetCustomAttributes(typeof(SceneAttribute), true).FirstOrDefault() as SceneAttribute ?? throw new Exception($"Scene {typeof(T).FullName} need SceneAttribute");
-        if (string.IsNullOrEmpty(attr.AssetPath))
-            throw new Exception($"Scene {typeof(T).FullName} SceneAttribute name is null or empty");
+        var attr = typeof(T).GetCustomAttributes(typeof(SceneAttribute), true).FirstOrDefault() as SceneAttribute;
 
         if (transition != null)
         {
@@ -84,7 +83,25 @@ public sealed partial class Game
             await Event.RunEventAsync(new EC_SceneTransitionStarted());
             if (transition != request) return;
 
-            var loaded = await Loader.LoadSceneAsync(attr.AssetPath);
+            UnityEngine.SceneManagement.Scene loaded;
+            if (string.IsNullOrWhiteSpace(attr?.AssetPath))
+            {
+                var previous = SceneManager.GetActiveScene();
+                loaded = SceneManager.CreateScene(typeof(T).Name);
+                if (!SceneManager.SetActiveScene(loaded))
+                {
+                    SceneManager.UnloadSceneAsync(loaded);
+                    throw new InvalidOperationException($"Cannot activate scene {typeof(T).Name}");
+                }
+                if (previous.IsValid() && previous.isLoaded)
+                {
+                    var unload = SceneManager.UnloadSceneAsync(previous);
+                    if (unload == null) throw new InvalidOperationException($"Cannot unload scene {previous.name}");
+                    while (!unload.isDone && transition == request)
+                        await global::System.Threading.Tasks.Task.Yield();
+                }
+            }
+            else loaded = await Loader.LoadSceneAsync(attr.AssetPath);
 #if UNITY_2023_1_OR_NEWER
             await Awaitable.NextFrameAsync();
 #else
@@ -94,7 +111,7 @@ public sealed partial class Game
 #endif
             if (transition != request) return;
             if (!loaded.IsValid() || !loaded.isLoaded)
-                throw new InvalidOperationException($"Scene not ready: {attr.AssetPath}");
+                throw new InvalidOperationException($"Scene not ready: {attr?.AssetPath ?? typeof(T).Name}");
 
             entering = new T { _paramObjects = os };
             Scene = entering;

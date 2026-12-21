@@ -11,7 +11,7 @@ public sealed partial class Game
     }
 
     // Close existing screens before the loading overlay opens at -100.
-    [Event(-200, Queue = true)]
+    [Event(-200)]
     static void CloseSceneUI(EC_SceneTransitionStarted _) => UI.CloseUI();
 
     [Event(100)]

@@ -11,8 +11,6 @@ public static class AssetAddresses
         /// <summary>Group: ShareAssets</summary>
         public static class ShareAssets
         {
-            /// <summary>scene_Empty</summary>
-            public const string scene_Empty = "scene_Empty";
         }
 
         /// <summary>Group: Module</summary>
@@ -36,10 +34,6 @@ public static class AssetAddresses
             public const string FGUI_ResPkg_fui = "Module_FGUI_ResPkg_fui";
             /// <summary>Module_FGUI_UIFont</summary>
             public const string FGUI_UIFont = "Module_FGUI_UIFont";
-            /// <summary>Module_Kingdom_AtlasTerrain</summary>
-            public const string Kingdom_AtlasTerrain = "Module_Kingdom_AtlasTerrain";
-            /// <summary>Module_Kingdom_KingdomUnits</summary>
-            public const string Kingdom_KingdomUnits = "Module_Kingdom_KingdomUnits";
             /// <summary>Module_Pathfinding_AStarView_Mat</summary>
             public const string Pathfinding_AStarView_Mat = "Module_Pathfinding_AStarView_Mat";
             /// <summary>Module_UGUI_Items</summary>
@@ -48,63 +42,7 @@ public static class AssetAddresses
             public const string UGUI_UIAtlas = "Module_UGUI_UIAtlas";
             /// <summary>Module_UGUI_UUILogin</summary>
             public const string UGUI_UUILogin = "Module_UGUI_UUILogin";
-            /// <summary>Module_Virus_CultureField</summary>
-            public const string Virus_CultureField = "Module_Virus_CultureField";
-            /// <summary>Module_Virus_Specimen</summary>
-            public const string Virus_Specimen = "Module_Virus_Specimen";
-            /// <summary>Module_Virus_VirusParticles</summary>
-            public const string Virus_VirusParticles = "Module_Virus_VirusParticles";
-            /// <summary>Module_Virus_VirusSurface</summary>
-            public const string Virus_VirusSurface = "Module_Virus_VirusSurface";
-            /// <summary>Module_World_Fortification_Tower_Corner</summary>
-            public const string World_Fortification_Tower_Corner = "Module_World_Fortification_Tower_Corner";
-            /// <summary>Module_World_Fortification_Wall_Wood</summary>
-            public const string World_Fortification_Wall_Wood = "Module_World_Fortification_Wall_Wood";
-            /// <summary>Module_World_GridCulling</summary>
-            public const string World_GridCulling = "Module_World_GridCulling";
-            /// <summary>Module_World_PlayerControl</summary>
-            public const string World_PlayerControl = "Module_World_PlayerControl";
-            /// <summary>Module_World_SurveySurface</summary>
-            public const string World_SurveySurface = "Module_World_SurveySurface";
-            /// <summary>Module_World_WorldVolume</summary>
-            public const string World_WorldVolume = "Module_World_WorldVolume";
-            /// <summary>Module_World_body</summary>
-            public const string World_body = "Module_World_body";
-            /// <summary>Module_World_chan</summary>
-            public const string World_chan = "Module_World_chan";
-            /// <summary>Module_World_eye_L1</summary>
-            public const string World_eye_L1 = "Module_World_eye_L1";
-            /// <summary>Module_World_eye_R1</summary>
-            public const string World_eye_R1 = "Module_World_eye_R1";
-            /// <summary>Module_World_eyebase</summary>
-            public const string World_eyebase = "Module_World_eyebase";
-            /// <summary>Module_World_eyeline</summary>
-            public const string World_eyeline = "Module_World_eyeline";
-            /// <summary>Module_World_face</summary>
-            public const string World_face = "Module_World_face";
-            /// <summary>Module_World_hair</summary>
-            public const string World_hair = "Module_World_hair";
-            /// <summary>Module_World_hex</summary>
-            public const string World_hex = "Module_World_hex";
-            /// <summary>Module_World_hex2</summary>
-            public const string World_hex2 = "Module_World_hex2";
-            /// <summary>Module_World_hex2_mat</summary>
-            public const string World_hex2_mat = "Module_World_hex2_mat";
-            /// <summary>Module_World_hex_mat</summary>
-            public const string World_hex_mat = "Module_World_hex_mat";
-            /// <summary>Module_World_mat</summary>
-            public const string World_mat = "Module_World_mat";
-            /// <summary>Module_World_mat_cheek</summary>
-            public const string World_mat_cheek = "Module_World_mat_cheek";
-            /// <summary>Module_World_skin1</summary>
-            public const string World_skin1 = "Module_World_skin1";
-            /// <summary>Module_World_tower_Corner</summary>
-            public const string World_tower_Corner = "Module_World_tower_Corner";
-            /// <summary>Module_World_wall</summary>
-            public const string World_wall = "Module_World_wall";
 
-            /// <summary>Module_World_Tree_&lt;suffix&gt;</summary>
-            public static string fmt_World_Tree(object suffix) => $"Module_World_Tree_{suffix}";
         }
 
     }

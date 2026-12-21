@@ -6,10 +6,10 @@ using static TUIStyle;
 [UIConfig(70, HideIfOpenOtherUI = false)]
 internal sealed class TUILoading : TUI
 {
-    [Event(-100, Queue = true)]
+    [Event(-100)]
     static void Begin(EC_SceneTransitionStarted _) => Game.UI.Open<TUILoading>();
 
-    [Event(100, Queue = true)]
+    [Event(100)]
     static void End(EC_SceneEntered _) => Game.UI.GetChild<TUILoading>()?.Dispose();
 
     protected override void Binding()

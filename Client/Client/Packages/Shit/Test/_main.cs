@@ -1,4 +1,4 @@
-﻿using Core;
+using Core;
 
 using NUnit.Framework;
 using System;
@@ -23,6 +23,9 @@ static class _main
             TypeLstCheck.test();
             EcsSystem.test();
             EventTest.Test();
+            foreach (bool boxed in new[] { false, true })
+                foreach (bool awaitDispatch in new[] { false, true })
+                    EventDispatchTests.WaitForListener(boxed, awaitDispatch);
             STaskTest.test();
         }
         finally

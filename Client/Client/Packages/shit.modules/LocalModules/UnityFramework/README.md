@@ -10,6 +10,8 @@
 
 ## 场景切换
 
+未指定场景地址时，`Game.InScene<T>` 通过 `SceneManager.CreateScene` 创建并激活运行时场景，卸载原活动场景。需要加载场景资源时使用 `[Scene(资源地址)]`。
+
 - `Game.InScene<T>(params object[])` 在切换期间忽略重复请求。清除旧场景后、加载新场景前派发 `EC_SceneTransitionStarted`，首次进入也会触发。场景加载完成后等待下一帧，再按顺序执行 `OnEnter()`、`OnEnterAsync()`，完成后派发 `EC_SceneEntered`。异步准备使用返回 `STask` 的 `OnEnterAsync()`，避免 `async void`。
 
 ## 资源加载

@@ -6,7 +6,6 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
-[Scene(AssetAddresses.Res.ShareAssets.scene_Empty)]
 class LoginScene : Scene
 {
     public override async STask OnEnterAsync()
