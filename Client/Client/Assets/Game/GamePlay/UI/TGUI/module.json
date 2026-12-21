@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "name": "",
   "displayName": "UI Toolkit",
   "description": "提供通用控件、过场加载、提示与确认框，玩法界面归各自模块。",

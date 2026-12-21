@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.1",
+  "version": "1.1.0",
   "name": "",
   "displayName": "YooAsset 资源包",
   "dependencies": ["Unity.Framework"],

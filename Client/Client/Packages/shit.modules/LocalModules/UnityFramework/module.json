@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "name": "Unity.Framework",
   "displayName": "Unity 框架",
   "description": "将对象树、场景、资源加载与 Unity 生命周期连接起来。",

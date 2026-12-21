@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "",
   "displayName": "登录与玩法选择",
   "description": "打开登录界面，列出可进入的玩法并切换到选中的场景。",
