@@ -3,10 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-sealed record Invocation(string Operation, string ProjectPath, string ArgumentType, JsonObject Fields, string[] Methods, string[]? SecretFields = null);
+sealed record Invocation(string Operation, string ArgumentType, JsonObject Fields, string[] Methods, [property: System.Text.Json.Serialization.JsonRequired] DateTimeOffset BatchTime, string[]? SecretFields = null);
 sealed record Update(string Kind, string? Text = null, string[]? Methods = null, JsonNode? Value = null, int Index = 0, int Total = 0, string? Level = null);
-sealed record SignedCall(string Challenge, string Payload, string Signature);
-sealed record RpcChallenge(string Nonce, bool MasksServiceParameters = false, bool DiscoversProjects = false);
 
 sealed class RpcRedaction(Invocation command)
 {
@@ -44,7 +42,6 @@ sealed class RpcRedaction(Invocation command)
 
 static class RpcProtocol
 {
-    public static byte[] SignedBytes(string challenge, string payload) => Encoding.UTF8.GetBytes(challenge + "\n" + payload);
 
     public static string ResolveConfigPath(string? requested)
     {
@@ -61,7 +58,7 @@ static class RpcProtocol
         return path;
     }
 
-    // Co-located processes can use the public key of this workspace's web service.
+    // Local identities and credentials never travel with the repository.
     public static string IdentityDirectory(string configPath)
     {
         var canonical = Path.GetFullPath(configPath);
@@ -87,6 +84,8 @@ static class RpcProtocol
 static class RpcNetwork
 {
     static readonly Dictionary<string, string> settings = new();
+    public static string Root { get; private set; } = "";
+    public static string ProjectRoot => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Required("Client"), Root));
     public static void Load(string configPath)
     {
         settings.Clear();
@@ -94,6 +93,7 @@ static class RpcNetwork
         {
             var file = Path.Combine(dir.FullName, "Repository.config");
             if (!File.Exists(file)) continue;
+            Root = dir.FullName;
             foreach (var line in File.ReadLines(file))
             {
                 var pair = line.Split('=', 2);
@@ -108,7 +108,6 @@ static class RpcNetwork
         ? value : throw new InvalidDataException($"Repository.config 缺少 {key} 或值为空");
 
     public static string Host => Required("LanIP");
-    public const string UnconfiguredHost = "mac.invalid";
     public static string Expand(string text) =>
         System.Text.RegularExpressions.Regex.Replace(text, @"\{([\w.-]+)\}",
             match => settings.GetValueOrDefault(match.Groups[1].Value, match.Value));

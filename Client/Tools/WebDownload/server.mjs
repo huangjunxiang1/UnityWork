@@ -98,5 +98,5 @@ const server=http.createServer(async(req,res)=>{
     else res.destroy();
   }
 });
-startFtp(root,resolveFile,ftpPort,host,settings.get('MacIP'));
+startFtp(root,resolveFile,ftpPort,host);
 server.listen(port,host,()=>console.log('http://'+host+':'+port,root));

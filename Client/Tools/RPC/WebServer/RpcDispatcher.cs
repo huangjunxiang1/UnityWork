@@ -1,97 +1,167 @@
-using System.Security.Cryptography;
+using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Threading.Channels;
 
-sealed class RpcDispatcher : IDisposable
+sealed record Device(string Id, string Name, string Platform, string State, string Project, string? Address = null, string? ProjectRoot = null);
+sealed class RpcDispatcher(string configPath)
 {
-    readonly ECDsa key;
-    readonly HttpClient client = new(new SocketsHttpHandler {
-        AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(8)
-    }) { Timeout = Timeout.InfiniteTimeSpan };
+    readonly object gate = new();
+    readonly string file = Path.Combine(RpcProtocol.IdentityDirectory(configPath), "instances.json");
+    readonly Dictionary<string, Device> pending = [];
+    readonly Dictionary<string, Session> online = [];
+    Dictionary<string, Device>? saved;
+    Dictionary<string, Device> Saved => saved ??= File.Exists(file)
+        ? JsonSerializer.Deserialize<Dictionary<string, Device>>(File.ReadAllBytes(file)) ?? throw new InvalidDataException(file)
+        : [];
 
-    public RpcDispatcher(string configPath)
+    public object[] List(bool admin)
     {
-        var directory = RpcProtocol.IdentityDirectory(configPath);
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "private.pk8");
-        if (!File.Exists(path))
+        lock (gate)
+            return Saved.Values.Concat(pending.Values).Where(d => admin || d.State == "approved")
+                .Select(d => new { d.Id, d.Name, d.Project, d.Platform, d.State, d.ProjectRoot, address = admin ? d.Address : null, online = online.ContainsKey(d.Id) }).ToArray();
+    }
+
+    public Dictionary<string,bool> Status(AccountInfo user, Settings config)
+    {
+        lock (gate)
+            return config.Groups.Where(user.SeesGroup).SelectMany(g => g.Tasks.Where(t => user.Sees(g.Id,t.Id)))
+                .SelectMany(t => t.Instances).Select(s => s.DeviceId).Where(id => id.Length != 0)
+                .Distinct().ToDictionary(id => id, online.ContainsKey);
+    }
+
+    void Save(Dictionary<string, Device> next)
+    {
+        File.WriteAllBytes(file + ".tmp", JsonSerializer.SerializeToUtf8Bytes(next));
+        File.Move(file + ".tmp", file, true);
+        saved = next;
+    }
+
+    public void Decide(string id, string action)
+    {
+        lock (gate)
         {
-            using var created = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var temp = path + "." + Guid.NewGuid().ToString("N");
-            try
-            {
-                var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-                if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                using (var file = new FileStream(temp, options)) file.Write(created.ExportPkcs8PrivateKey());
-                try { File.Move(temp, path); } catch (IOException) when (File.Exists(path)) { }
-            }
-            finally { File.Delete(temp); }
-        }
-        key = ECDsa.Create();
-        key.ImportPkcs8PrivateKey(File.ReadAllBytes(path), out _);
-        var publicKey = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
-        var publicFile = Path.Combine(directory, "public.key");
-        if (!File.Exists(publicFile) || File.ReadAllText(publicFile) != publicKey)
-        {
-            var temp = publicFile + "." + Guid.NewGuid().ToString("N");
-            try { File.WriteAllText(temp, publicKey); File.Move(temp, publicFile, true); }
-            finally { File.Delete(temp); }
+            var device = Saved.GetValueOrDefault(id) ?? pending.GetValueOrDefault(id)
+                ?? throw new ApiError(404, "设备不存在，请刷新");
+            var state = action switch {
+                "approve" when device.State != "approved" => "approved",
+                "reject" when device.State == "pending" => "blocked",
+                "revoke" when device.State == "approved" => "blocked",
+                _ => throw new ApiError(409, "设备状态已变化，请刷新")
+            };
+            var next = new Dictionary<string, Device>(Saved) { [id] = device with { State = state } };
+            Save(next);
+            pending.Remove(id);
+            if (online.Remove(id, out var session)) session.Close();
         }
     }
 
-    async Task<RpcChallenge> GetChallenge(Uri endpoint, CancellationToken token)
+    public async Task Accept(HttpContext ctx, CancellationToken shutdown)
     {
-        var challenge = await client.GetFromJsonAsync<RpcChallenge>(new Uri(endpoint, "rpc/challenge"), token);
-        if (challenge?.Nonce is not { Length: 64 } nonce || !nonce.All(char.IsAsciiHexDigit))
-            throw new InvalidDataException("目标不是 Unity RPC 服务器。");
-        return challenge;
-    }
-
-    public async Task<bool> IsOnline(Uri endpoint, CancellationToken token)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(3));
-        try { await GetChallenge(endpoint, timeout.Token); return true; }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
-        catch (Exception e) when (e is HttpRequestException or IOException or JsonException or InvalidDataException
-            or InvalidOperationException or NotSupportedException) { return false; }
-    }
-
-    public async Task Run(Uri endpoint, Invocation command, Func<Update, Task> apply, CancellationToken token)
-    {
+        if (!ctx.WebSockets.IsWebSocketRequest || ctx.Request.Headers.ContainsKey("Origin") ||
+            ctx.Connection.ClientCertificate is not {} cert) { ctx.Response.StatusCode = 403; return; }
+        // TLS has verified possession of the client key. Only an approved fingerprint may join.
+        string id = RpcIdentity.Fingerprint(cert);
+        using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+        var channel = new DeviceChannel(socket);
+        using var life = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, shutdown);
+        life.CancelAfter(TimeSpan.FromSeconds(10));
+        var session = new Session(channel);
         try
         {
-            using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
-            handshake.CancelAfter(TimeSpan.FromSeconds(12));
-            var challenge = await GetChallenge(endpoint, handshake.Token);
-            var nonce = challenge.Nonce;
-            if (command.SecretFields?.Length > 0 && !challenge.MasksServiceParameters)
-                throw new IOException("请先更新目标物理机的 RPC 服务以使用隐式参数。");
-            if (command.Operation == "projects" && !challenge.DiscoversProjects)
-                throw new IOException("请先更新目标物理机的 RPC 服务以扫描 Unity 工程。");
-            var redaction = new RpcRedaction(command);
-            var payload = JsonSerializer.Serialize(command, JsonSerializerOptions.Web);
-            byte[] signature;
-            lock (key) signature = key.SignData(RpcProtocol.SignedBytes(nonce, payload), HashAlgorithmName.SHA256);
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(endpoint, "rpc/execute")) {
-                Content = JsonContent.Create(new SignedCall(nonce, payload, Convert.ToBase64String(signature)))
-            };
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, handshake.Token);
-            if (!response.IsSuccessStatusCode)
-                throw new IOException(response.StatusCode == System.Net.HttpStatusCode.Forbidden
-                    ? "构建机未信任当前网页服务，请更新构建机的 config.json。"
-                    : $"RPC 服务器返回 HTTP {(int)response.StatusCode}。");
-            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
-            while (true)
+            var hello = await channel.Receive<DeviceHello>(life.Token, 256 * 1024);
+            if (hello.ProjectRoot is { Length: > 32768 } || string.IsNullOrWhiteSpace(hello.Project) || hello.Project.Length > 256 || string.IsNullOrWhiteSpace(hello.Name) || hello.Name.Length > 128 || hello.Platform is not {Length: >0 and <=64}) return;
+            var ip = ctx.Connection.RemoteIpAddress;
+            var address = ip?.IsIPv4MappedToIPv6 == true ? ip.MapToIPv4().ToString() : ip?.ToString();
+            string state;
+            lock (gate)
             {
-                var line = await reader.ReadLineAsync(token) ?? throw new IOException("RPC 连接提前关闭。");
-                var update = JsonSerializer.Deserialize<Update>(line, JsonSerializerOptions.Web) ?? throw new InvalidDataException("RPC 响应无效。");
-                if (update.Kind == "done") return;
-                await apply(redaction.Apply(update));
+                if (Saved.TryGetValue(id, out var known))
+                {
+                    state = known.State;
+                    var updated = known with { Name = hello.Name, Platform = hello.Platform, Project = hello.Project, Address = address, ProjectRoot = hello.ProjectRoot };
+                    if (updated != known && !online.ContainsKey(id))
+                        Save(new Dictionary<string, Device>(Saved) { [id] = updated });
+                }
+                else
+                {
+                    if (!pending.ContainsKey(id) && pending.Count >= 128) pending.Remove(pending.Keys.First());
+                    pending[id] = new(id, hello.Name, hello.Platform, "pending", hello.Project, address, hello.ProjectRoot);
+                    state = "pending";
+                }
+                if (online.ContainsKey(id)) state = "duplicate";
             }
+            await channel.Send(state, life.Token);
+            if (state != "approved") return;
+            lock (gate)
+            {
+                if (Saved.GetValueOrDefault(id)?.State != "approved" || !online.TryAdd(id, session)) return;
+            }
+            life.CancelAfter(Timeout.InfiniteTimeSpan);
+            await session.Pump(life.Token);
         }
-        catch (HttpRequestException ex) { throw new IOException($"无法连接 RPC 服务 {endpoint.Authority}：{ex.Message}", ex); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new IOException($"连接 RPC 服务 {endpoint.Authority} 超时。"); }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or System.Net.WebSockets.WebSocketException or JsonException or InvalidDataException) { }
+        finally
+        {
+            lock (gate) if (online.GetValueOrDefault(id) == session) online.Remove(id);
+            session.Close();
+        }
     }
 
-    public void Dispose() { key.Dispose(); client.Dispose(); }
+    public Task Run(string id, Invocation command, Func<Update,Task> apply, CancellationToken token)
+    {
+        lock (gate)
+        {
+            if (id.Length == 0) throw new IOException("请先选择已授权的构建机并保存配置。");
+            if (!online.TryGetValue(id, out var session)) throw new IOException("构建机离线或授权已撤销。");
+            return session.Run(command, apply, token);
+        }
+    }
+
+    sealed class Session(DeviceChannel channel)
+    {
+        readonly ConcurrentDictionary<Guid,Channel<Update>> calls = new();
+        public void Close()
+        {
+            channel.Abort();
+            foreach (var call in calls.Values) call.Writer.TryComplete(new IOException("构建机连接断开"));
+        }
+
+        public async Task Pump(CancellationToken token)
+        {
+            while (true)
+            {
+                var msg = await channel.Receive<DeviceMessage>(token);
+                if (msg.Event is {} update && calls.TryGetValue(msg.Id, out var call))
+                    await call.Writer.WriteAsync(update, token);
+            }
+        }
+
+        public async Task Run(Invocation command, Func<Update,Task> apply, CancellationToken token)
+        {
+            var id = Guid.NewGuid();
+            var call = Channel.CreateBounded<Update>(128);
+            calls[id] = call;
+            var redact = new RpcRedaction(command);
+            try
+            {
+                await channel.Send(new DeviceMessage(id, Command:command), token);
+                await foreach (var update in call.Reader.ReadAllAsync(token))
+                {
+                    if (update.Kind == "done") return;
+                    await apply(redact.Apply(update));
+                }
+            }
+            finally
+            {
+                calls.TryRemove(id, out _);
+                call.Writer.TryComplete();
+                if (token.IsCancellationRequested)
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    try { await channel.Send(new DeviceMessage(id, Cancel:true), timeout.Token); }
+                    catch { channel.Abort(); }
+                }
+            }
+        }
+    }
 }

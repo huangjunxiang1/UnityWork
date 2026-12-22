@@ -2,19 +2,16 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 sealed record ActionRequest(string Revision, Guid Task, Guid? Project, string Operation, string? Method, Parameter[]? Fields = null);
-sealed class JobRow(Guid batch, Guid group, Guid task, Guid connection, Guid project, string label, string operation, Invocation command, Uri? endpoint)
+sealed class JobRow(Guid batch, Guid group, Guid task, Guid project, string label, string operation, Invocation command, string? endpoint)
 {
     public Guid Batch { get; } = batch;
     public Guid Group { get; } = group;
     public Guid Task { get; } = task;
-    public Guid Connection { get; } = connection;
     public Guid Project { get; } = project;
     public string Label { get; } = label;
     public string Operation { get; } = operation;
     public string ArgumentType { get; } = command.ArgumentType;
-    public string Path { get; } = command.ProjectPath;
-    public string Endpoint { get; } = endpoint?.Authority ?? "";
-    public string SourceUrl { get; } = endpoint?.AbsoluteUri ?? "";
+    public string Endpoint { get; } = endpoint ?? "";
     public string State { get; set; } = "等待连接";
     public bool Done { get; set; }
     public bool Failed { get; set; }
@@ -44,27 +41,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
     // The caller holds gate while checking and reserving a project.
     bool IsBusy(Guid project) => typeQueries.Contains(project) || jobs.Any(j => j.Project == project && !j.Done);
 
-    public async Task<JsonArray> DiscoverProjects(Group group, BuildTask task, Connection server, DiscoveryRequest request, AccountInfo user, string ip, CancellationToken token)
-    {
-        var endpoint = server.Address();
-        var command = new Invocation("projects", "", "", new() { ["refresh"] = request.Refresh, ["includeFullPaths"] = request.IncludeFullPaths }, []);
-        Audit(group.Id, task.Id, $"{group.Name} / {task.Name} / {server.Name}", endpoint, user, ip, "扫描 Unity 工程", command);
-        JsonArray? paths = null;
-        try
-        {
-            await dispatcher.Run(endpoint, command, update => {
-                if (update.Kind == "error") throw new IOException(update.Text);
-                if (request.IncludeFullPaths && update.Kind == "projects")
-                    throw new IOException("请更新这台物理机的 RPC 服务，以获取完整工程路径。");
-                if (update.Kind == (request.IncludeFullPaths ? "projectChoices" : "projects")) paths = update.Value as JsonArray;
-                return Task.CompletedTask;
-            }, token);
-        }
-        catch (IOException e) { throw new ApiError(502, e.Message); }
-        return paths ?? throw new ApiError(502, "构建机未返回工程列表。");
-    }
-
-    public async Task<RemoteArgumentType[]> QueryTypes(Group group, BuildTask task, Project project, Uri endpoint, AccountInfo user, string ip, CancellationToken token)
+    public async Task<RemoteArgumentType[]> QueryTypes(Group group, BuildTask task, Project project, string endpoint, AccountInfo user, string ip, CancellationToken token)
     {
         lock (gate)
         {
@@ -74,7 +51,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         try
         {
             RemoteArgumentType[]? types = null;
-            var command = new Invocation("types", project.Path, "", new(), []);
+            var command = new Invocation("types", "", new(), [], DateTimeOffset.Now);
             Audit(group.Id, task.Id, $"{group.Name} / {task.Name} / {project.Name}", endpoint, user, ip, "types", command);
             await dispatcher.Run(endpoint, command, update =>
             {
@@ -97,7 +74,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         var refresh = input.Operation == "refresh";
         var valid = input.Operation switch
         {
-            "refresh" => (input.Project == null || input.Project == task.SingleProjectId) && input.Method == null,
+            "refresh" => (input.Project == null || (task.Instances.Count == 1 && input.Project == task.Instances[0].Id)) && input.Method == null,
             "run" => input.Project != null || input.Method == null,
             "query" or "describe" => input.Project != null,
             _ => false
@@ -106,32 +83,29 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
             throw new ApiError(400, "请选择任务全部工程或一个工程。");
         var settings = services.Read(pair.Group.Id, task);
         settings.RestoreSchema(task);
+        services.Synchronize(task);
         if (input.Fields is { Length: > 0 }) task.ApplyRunFields(input.Fields);
-        var parameters = input.Operation == "describe" ? [] : settings.Parameters.Where(p => p.Enabled).ToArray();
-        var secrets = parameters.Select(p => p.Name).ToArray();
-        var plan = task.ActiveProjects()
-            .Where(x => (input.Project == null || input.Project == x.Project.Id) && (!refresh || !string.IsNullOrWhiteSpace(x.Project.Path))).Select(x =>
+        var parameters = input.Operation == "describe" ? [] : settings.Parameters.Where(p => p.Enabled && task.Fields.Any(f => f.BackendOnly && f.Name == p.Name)).ToArray();
+        var secrets = task.Fields.Where(f => f.BackendOnly).Select(f => f.Name).ToArray();
+        var batchTime = DateTimeOffset.Now;
+        var plan = task.Instances.Where(p => input.Project == null || input.Project == p.Id).Select(p =>
         {
-            var (s, p) = x;
-            var cmd = new Invocation(refresh ? "query" : input.Operation, p.Path, task.ArgumentType, new(), [], secrets);
+            var cmd = new Invocation(refresh ? "query" : input.Operation, task.ArgumentType, new(), [], batchTime, secrets);
             string? error = null;
-            Uri? endpoint = null;
+            string? endpoint = null;
             try
             {
-                endpoint = s.Address();
-                if (string.IsNullOrWhiteSpace(p.Path)) throw new ApiError(400, $"{p.Name} 缺少工程路径。");
-                if (parameters.Length > 0 && !settings.Targets.Contains(ServiceSettings.Target(task, s, p, parameters)))
-                    throw new ApiError(409, "物理机、工程、参数类型或上传地址已变更，请有配置权限的账号核对后重新保存此任务的隐式参数。");
+                endpoint = p.DeviceId;
+                if (string.IsNullOrEmpty(endpoint)) throw new ApiError(400, "请先选择已授权的构建机。");
                 var fields = task.Arguments(p, parameters);
                 var selection = string.IsNullOrWhiteSpace(p.Methods) ? task.Methods : p.Methods;
                 string[] methods = refresh ? [] : input.Method != null ? [input.Method] : selection.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
                 cmd = cmd with { Fields = fields, Methods = methods };
             }
             catch (ApiError ex) when (refresh) { error = ex.Message; }
-            catch (Exception ex) when (refresh && ex is UriFormatException or ArgumentException) { error = $"{s.Name} 的物理机地址无效。"; }
-            return (Connection: s.Id, Project: p, Command: cmd, Endpoint: endpoint, Error: error);
+            return (Project: p, Command: cmd, Endpoint: endpoint, Error: error);
         }).ToArray();
-        if (plan.Length == 0) throw new ApiError(400, refresh ? "没有已填写路径的工程可刷新。" : "没有可执行工程。");
+        if (plan.Length == 0) throw new ApiError(400, refresh ? "请先选择工程实例。" : "没有可执行工程。");
         var batch = Guid.NewGuid();
         lock (gate)
         {
@@ -148,7 +122,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
             }
             foreach (var unit in plan)
             {
-                var job = new JobRow(batch, pair.Group.Id, task.Id, unit.Connection, unit.Project.Id, $"{pair.Group.Name} / {task.Name} / {unit.Project.Name}", input.Operation, unit.Command, unit.Endpoint);
+                var job = new JobRow(batch, pair.Group.Id, task.Id, unit.Project.Id, $"{pair.Group.Name} / {task.Name} / {unit.Project.Name}", input.Operation, unit.Command, unit.Endpoint);
                 jobs.Add(job);
                 if (unit.Error == null) Audit(job.Group, job.Task, job.Label, unit.Endpoint, user, ip, job.Operation, unit.Command);
                 _ = Task.Run(() => Run(job, unit.Command, unit.Endpoint, unit.Error, user, ip));
@@ -162,7 +136,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
     };
     static readonly string[] CredentialSuffixes = ["password", "passwd", "pwd", "secret", "token", "privatekey", "apikey"];
 
-    void Audit(Guid group, Guid task, string label, Uri? endpoint, AccountInfo user, string ip, string operation, Invocation command)
+    void Audit(Guid group, Guid task, string label, string? endpoint, AccountInfo user, string ip, string operation, Invocation command)
     {
         var fields = command.Fields.DeepClone().AsObject();
         var hidden = (command.SecretFields ?? []).ToHashSet(StringComparer.Ordinal);
@@ -182,8 +156,8 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         Mask(fields);
         var functions = command.Operation == "run" && command.Methods.Length == 0 ? new[] { "全部远程函数" } : command.Methods;
         var text = JsonSerializer.Serialize(new { 账号 = user.Username, IP = ip, 操作 = operation, 命令 = command.Operation,
-            工程 = command.ProjectPath, 函数 = functions, 参数类型 = command.ArgumentType, 参数 = fields }, AuditJson);
-        WriteLog(group, task, label, endpoint?.Authority ?? "", text, "info");
+            实例 = endpoint, 函数 = functions, 参数类型 = command.ArgumentType, 参数 = fields }, AuditJson);
+        WriteLog(group, task, label, endpoint ?? "", text, "info");
     }
 
     void WriteLog(Guid group, Guid task, string label, string endpoint, string text, string level, string? consoleText = null)
@@ -197,7 +171,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
             "[{Project} @ {Endpoint}] {Message}", label, endpoint, consoleText ?? text);
     }
 
-    async Task Run(JobRow job, Invocation command, Uri? endpoint, string? configurationError, AccountInfo user, string ip)
+    async Task Run(JobRow job, Invocation command, string? endpoint, string? configurationError, AccountInfo user, string ip)
     {
         void Log(string text, string level, string? consoleText = null) =>
             WriteLog(job.Group, job.Task, job.Label, job.Endpoint, text, level, consoleText);
@@ -222,7 +196,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         }
         try
         {
-            if (configurationError != null || endpoint == null) throw new InvalidDataException(configurationError ?? "物理机地址无效。");
+            if (configurationError != null || endpoint == null) throw new InvalidDataException(configurationError ?? "未选择物理机。");
             lock (gate) { job.State = "连接中"; Log(job.Operation switch { "refresh" => "刷新函数和环境变量", "describe" => "获取函数", "query" => "查询工程", _ => "开始执行" }, "info"); }
             await dispatcher.Run(endpoint, command, Apply, stopping);
             lock (gate) { job.Index = job.Total; job.State = "完成"; Log("完成", "success"); }

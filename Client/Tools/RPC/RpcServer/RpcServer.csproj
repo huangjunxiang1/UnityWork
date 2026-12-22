@@ -6,6 +6,7 @@
     <UseAppHost>false</UseAppHost>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/DeviceChannel.cs" Link="DeviceChannel.cs" />
     <Compile Include="../Shared/RpcConsoleFormatter.cs" Link="RpcConsoleFormatter.cs" />
     <Compile Include="../Shared/RpcProtocol.cs" Link="RpcProtocol.cs" />
   </ItemGroup>

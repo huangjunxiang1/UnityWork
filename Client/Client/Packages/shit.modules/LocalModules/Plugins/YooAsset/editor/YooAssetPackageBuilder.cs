@@ -8,14 +8,11 @@ using YooAsset.Editor;
 
 internal static class YooAssetPackageBuilder
 {
-    internal static string LatestPublishedVersion(ResourcePackageName package) =>
-        PublishedVersions(package).FirstOrDefault();
-
     internal static string GetPublishedDirectory(ResourcePackageName package, string requestedVersion)
     {
         string version = string.IsNullOrEmpty(requestedVersion)
             ? PublishedVersions(package).FirstOrDefault() ?? throw new InvalidOperationException($"未找到 {package} 的构建版本。")
-            : ResolveVersion(requestedVersion, null);
+            : ResolveVersion(requestedVersion);
         if (!PublishedVersions(package).Contains(version))
             throw new InvalidOperationException($"{package} 的版本 {version} 尚未构建完成。");
         return Path.Combine(GetPackageOutputDirectory(package), version);
@@ -91,7 +88,10 @@ internal static class YooAssetPackageBuilder
 
     internal static string Build(ResourcePackageName package, string requestedVersion, Action prepareAssets = null, string builtinRoot = null)
     {
-        string version = ResolveVersion(requestedVersion, GetNextBuildVersion(package));
+        string version = ResolveVersion(requestedVersion);
+        string output = Path.Combine(GetPackageOutputDirectory(package), version);
+        if (Directory.Exists(output))
+            throw new IOException($"资源版本已存在，禁止覆盖：{package} {version}");
         if (package == ResourcePackageName.Raw)
             BuildRaw(package, version, builtinRoot);
         else
@@ -218,9 +218,9 @@ internal static class YooAssetPackageBuilder
         return packRuleResult.GetBundleName(PackageName, uniqueBundleName);
     }
 
-    static string ResolveVersion(string requested, string fallback)
+    static string ResolveVersion(string requested)
     {
-        string version = string.IsNullOrEmpty(requested) ? fallback : requested;
+        string version = requested?.Trim();
         if (!Version.TryParse(version, out _)) throw new ArgumentException($"无效的资源版本: {version}");
         return version;
     }
@@ -238,14 +238,6 @@ internal static class YooAssetPackageBuilder
         return Directory.EnumerateDirectories(root)
             .Where(dir => Version.TryParse(Path.GetFileName(dir), out _))
             .OrderByDescending(dir => new Version(Path.GetFileName(dir)));
-    }
-
-    static string GetNextBuildVersion(ResourcePackageName packageName)
-    {
-        string latest = BuildVersions(packageName).FirstOrDefault();
-        if (latest == null) return "1.0.0";
-        var version = new Version(Path.GetFileName(latest));
-        return $"{version.Major}.{version.Minor}.{version.Build + 1}";
     }
 
     // ============================================================

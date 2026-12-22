@@ -106,7 +106,6 @@ header>.brand,header>.view-tabs { flex:none; }
 header #who { max-width:12ch; overflow:hidden; text-overflow:ellipsis; }
 #groups { flex-wrap:wrap; }
 #groupTabs,#groupTools,#groupTools .item-actions { display:contents; }
-#groupTools .actions { flex:0 0 100%; flex-wrap:wrap; }
 #groups .tab { max-width:100%; }
 #groups .tab button { flex-wrap:nowrap; }
 
@@ -225,11 +224,19 @@ nav>small {
 .tab .badge:empty { display:none; }
 .badge.running { color:var(--accent); }
 .environment .field { grid-template-columns:fit-content(45%) minmax(0,1fr); }
-.environment .field>span { color:#c8d8e4; }
+.environment .field>span { color:#42526c; }
+.environment .field>input::placeholder {color:#657794;opacity:1}
+.targets-pane .environment {padding:12px 14px 14px;border-top:1px solid #e4eaf3}
+.environment-heading {grid-column:1/-1;font-size:13px;font-weight:600;color:#273e62;margin-bottom:6px}
+.targets-pane .single-project-head.item-head {display:flex;justify-content:flex-start}
+.targets-pane .single-project-head>.node-name {max-width:none;white-space:normal;overflow-wrap:anywhere}
+.targets-pane .instance-option {background:#f5f8fd;color:#253955;border-color:#d9e3ef}
+.targets-pane .instance-option:has(:checked) {background:#eaf1ff;border-color:#85abfa;color:#1847a3}
+.targets-pane .instance-option small {color:#49618a}
 .environment .field>input {
-  color:#edf6fc;
-  background:rgb(15 31 44 / 18%);
-  border-color:rgb(168 203 225 / 30%);
+  color:#17325a;
+  background:#f5f8fd;
+  border-color:#dae4f2;
   font:12px/1.45 ui-monospace,Consolas,monospace;
 }
 .item-head.machine-head,.item-head.projecthead { cursor:pointer; }
@@ -360,8 +367,6 @@ aside #logs { flex:1 1 0; min-height:9rem; }
 .taskhead .more { grid-area:1/2; }
 .taskhead>.badge { grid-area:1/3; min-width:0; }
 .taskhead>.task-buttons { grid-area:1/4; flex-wrap:nowrap; }
-.taskhead .item-actions>.actions { grid-column:1/-1; min-width:0; flex-wrap:nowrap; overflow-x:auto; }
-.taskhead .actions button { flex:none; }
 
 .fold {
   font-weight:600;
@@ -480,7 +485,6 @@ aside #logs { flex:1 1 0; min-height:9rem; }
 .item-actions { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; }
 .item-actions .actions { flex-wrap:wrap; }
 .more { color:var(--muted); width:28px; font:17px/1 system-ui,sans-serif; padding:0; }
-.more[aria-expanded=true] { color:var(--accent); border-color:#688ba5; }
 
 .item-head {
   display:grid;
@@ -784,7 +788,7 @@ header .brand {width:var(--rail);height:100%;padding-left:24px;background:#141e3
 .task-buttons .run[data-operation=refresh] {background:white;color:#455573;border-color:#d7deeb}
 .task-buttons .run[data-operation=refresh]:hover {color:var(--blue);background:#edf2ff}
 .task-buttons .run[data-operation=run] svg {fill:currentColor;width:15px}
-.task .body {padding:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(306px,38cqw,460px);gap:14px;align-items:start}
+.task .body {padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
 .parameter-layout,.targets-pane,#accountsPage {background:white;border:1px solid var(--line);border-radius:13px;box-shadow:0 3px 9px #22366a05;min-width:0;padding:0 18px 18px}
 .pane-title {height:55px;display:flex;gap:9px;align-items:center;font-size:16px;font-weight:650;border-bottom:1px solid #e8ecf3;margin-bottom:14px}
 .pane-title svg {color:var(--blue)}
@@ -836,11 +840,7 @@ aside #logs {min-height:0;padding:5px 18px;border:none;scrollbar-color:#435271 t
 #toast {background:#172541;color:white}
 dialog::backdrop {background:#15234377;backdrop-filter:blur(3px)}
 .task-tab:focus-visible {outline-offset:-3px;outline-color:#b8d4ff}
-.targets-pane {position:sticky;top:75px;max-height:calc(100dvh - 166px);overflow:auto;scrollbar-width:thin}
-@container (max-width:790px) {
-  .task .body {grid-template-columns:minmax(0,1fr)}
-  .targets-pane {position:static;max-height:none;grid-row:1}
-}
+.targets-pane {position:static;grid-row:2}
 .work>#logPanel {border:0;border-radius:0}
 .work .log-head {display:grid;grid-template-columns:1fr auto;padding:16px 18px;gap:12px}
 .work .log-head .filters {grid-area:2/1/3/-1}
@@ -848,9 +848,6 @@ dialog::backdrop {background:#15234377;backdrop-filter:blur(3px)}
 .work .log {display:block;padding:13px 0}
 .work .log small {margin-bottom:5px;white-space:normal}
 .work:has(#logDialog[open]) {grid-template-columns:minmax(0,1fr)}
-#groupTools .actions {justify-content:flex-start}
-.rail-title:has(.actions:not([hidden])) {gap:5px}
-#groups .rail-title .actions button {background:#283755;min-height:27px}
 #logDialog[open] #logPanel {border-radius:0}
 #logDialog[open] #logs {min-height:0}
 .task-fields .field>span {flex-wrap:wrap}
@@ -864,3 +861,74 @@ dialog::backdrop {background:#15234377;backdrop-filter:blur(3px)}
 #toast.error {background:#7e2136;color:white}
 #accountsPage .account-table {margin-top:20px}
 dialog {color:var(--text)}
+
+#devicesPage {width:calc(100% - 52px);max-width:1240px;margin:28px auto;padding:26px;background:#fff;color:#182844;border:1px solid #dce4ef;border-radius:14px;overflow:auto;max-height:calc(100dvh - 124px)}
+#deviceCount,.device-intro,.device-machine small,.device-fingerprint {color:#506683;font-size:13px}
+.device-intro {margin:10px 0 22px}
+#deviceError:not(:empty){color:#a13040;padding:10px 0}
+.device-grid {display:grid;grid-template-columns:1.15fr 2.8fr 0.8fr 100px 66px;align-items:center;gap:16px;min-width:660px}
+.device-grid>* {overflow-wrap:anywhere}
+.device-head {background:#f1f5fb;padding:12px 18px;border-radius:8px;font-size:13px;color:#465c78;font-weight:600}
+.device-head span:last-child{text-align:center}
+.device-row {padding:18px;border-bottom:1px solid #e1e8f2;min-width:696px}
+.device-row strong {font-size:16px;color:#182844}
+.device-row .device-path {font:600 14px/1.6 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+.device-machine {display:grid;gap:4px}
+.device-fingerprint {display:flex;gap:12px;margin-top:12px;align-items:center}
+.device-fingerprint code {user-select:all;font:13px Consolas,monospace;color:#405570}
+.device-state {font-size:13px;color:#475973;background:#edf1f6;padding:5px 12px;border-radius:14px;justify-self:start}
+.device-state.online {color:#07654f;background:#dcf7ed}
+.device-state.pending {color:#854709;background:#fff0d2}
+.device-state.blocked {color:#972b41;background:#ffe5eb}
+.device-allow {justify-self:center;cursor:pointer}
+.device-allow input.bool-switch {appearance:none;width:34px;height:19px;min-height:0;position:relative;margin:0;padding:0;border:1px solid transparent;border-radius:12px;background:#7d8da6;cursor:pointer}
+.device-allow input.bool-switch:checked {background:#2471dd}
+.device-allow input:focus-visible {outline:2px solid #2471dd;outline-offset:3px}
+.device-confirm {display:flex;align-items:center;justify-content:flex-end;gap:12px;background:#f2f6ff;padding:12px;margin-top:14px;border-radius:8px}
+.device-confirm span {margin-right:auto}
+.instance-picker {display:grid; gap:8px; margin:10px 0}
+.instance-option {display:flex; align-items:center; gap:8px; padding:8px 12px; border-radius:8px; border:1px solid #394863; cursor:pointer}
+.instance-option:has(:checked) {background:#193a52; border-color:#459dd0}
+.targets-pane .target-check {flex:none;cursor:pointer;width:15px; height:15px; margin:0; accent-color:#42b3ed}
+.instance-option small {color:#a3b9cf}
+
+#devicesPage.readonly .device-grid {grid-template-columns:1.15fr 2.8fr .8fr 100px}
+#devicesPage.readonly .device-intro,#devicesPage.readonly .device-head span:last-child {display:none}
+.targets-pane .project-identity>.tree-fold {max-width:100%;min-width:0;flex:1;height:auto}
+.targets-pane .tree-fold .node-name,.targets-pane .instance-option span {white-space:normal;overflow-wrap:anywhere;overflow:visible;min-width:0}
+.targets-pane .instance-option {max-width:100%;min-width:0}
+.targets-pane .instance-option input,.targets-pane .instance-option small {flex:none}
+
+.targets-pane .instance-picker {grid-template-columns:minmax(0,1fr)}
+.targets-pane .single-project-head.item-head {flex-wrap:nowrap;gap:8px}
+.targets-pane .single-project-head>.node-name {min-width:0}
+
+/* Project and task operations */
+#groupTools {display:flex;align-items:center;gap:5px}
+#groupTools>.mini,#addTask,.item-actions>.more {
+    display:inline-grid;place-items:center;width:28px;min-width:28px;height:28px;
+    padding:0;border:0;border-radius:7px;line-height:1;font-size:16px
+}
+#groupTools>.mini,#groupTools .more {background:#24324b;color:#cfdaef}
+#groupTools>.mini:hover,#groupTools .more:hover,#groupTools:has(:popover-open) .more,#addTask:hover {background:#354769;color:white}
+.taskhead .more {background:#e5ebf6;color:#486188}
+.taskhead .more:hover,.taskhead:has(:popover-open) .more {background:#dbe6ff;color:#254fe8}
+.item-actions>.more svg {stroke-width:3.5}
+.operation-menu {
+    position:fixed;inset:auto;margin:0;width:192px;max-height:min(214px,calc(100vh - 16px));overflow:auto;
+    box-sizing:border-box;padding:6px;border-radius:12px;border:1px solid #dce4f2;
+    color:#203451;background:white;box-shadow:0 10px 32px #0b214322,0 2px 6px #0b21430c;
+    letter-spacing:normal;text-align:left
+}
+.operation-menu strong {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:6px 10px 9px;font-size:12px;font-weight:600;line-height:17px;color:#60728c}
+.item-actions .operation-menu button {
+    display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:35px;
+    background:transparent;border:none;padding:0 10px;border-radius:7px;color:#203451;
+    font-size:13px;font-weight:500;box-shadow:none
+}
+.item-actions .operation-menu button svg {width:16px;height:16px}
+.item-actions .operation-menu button:disabled {color:#9caac0;opacity:1}
+.item-actions .operation-menu button:is(:hover,:focus-visible):enabled {background:#edf3ff;color:#2853db}
+.item-actions .operation-menu .trash {color:#bb334c;margin-top:7px;position:relative}
+.operation-menu .trash:before {content:"";position:absolute;top:-4px;left:6px;right:6px;height:1px;background:#e4eaf4}
+.item-actions .operation-menu .trash:is(:hover,:focus-visible):enabled {color:#ad203c;background:#fff0f3}

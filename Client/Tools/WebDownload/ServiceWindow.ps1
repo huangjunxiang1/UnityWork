@@ -122,7 +122,9 @@ public static class ServiceConsole {
     })
     $timer.Start()
     [Windows.Forms.Application]::Run()
-    if ($child.ExitCode -ne 0) { throw "Service exited with code $($child.ExitCode)." }
+    # Windows PowerShell can lose the exit code after an external restart.
+    $code = $child.ExitCode
+    if ($null -ne $code -and $code -notin 0, -1, -1073741510) { throw "Service exited with code $code." }
 } catch {
     if ($window) { Show-ServiceConsole }
     Write-Host $_ -ForegroundColor Red

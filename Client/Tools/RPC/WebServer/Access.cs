@@ -5,11 +5,18 @@ sealed record Login(string Username, string Password);
 sealed record WebSession(Account Account, DateTimeOffset Expires);
 sealed class Access(LocalAccountStore accounts)
 {
-    const string Cookie = "unity_rpc_session";
+    // The tab selects a cookie. Only its HttpOnly token authenticates the request.
+    static string Cookie(HttpContext c)
+    {
+        var tab = c.Request.Headers["X-RPC-Tab"].ToString();
+        if (tab.Length == 0) return "unity_rpc_session";
+        if (!Guid.TryParseExact(tab, "N", out var id)) throw new ApiError(400, "无效的登录页标识。");
+        return $"unity_rpc_session_{id:N}";
+    }
     readonly ConcurrentDictionary<string, WebSession> sessions = new();
     public Account? Session(HttpContext c)
     {
-        if (c.Request.Cookies[Cookie] is not { } key || !sessions.TryGetValue(key, out var session)) return null;
+        if (c.Request.Cookies[Cookie(c)] is not { } key || !sessions.TryGetValue(key, out var session)) return null;
         if (session.Expires > DateTimeOffset.UtcNow && accounts.Read().Find(session.Account.SameSession) is {} current) return current;
         Drop(key); return null;
     }
@@ -27,11 +34,11 @@ sealed class Access(LocalAccountStore accounts)
     void StartSession(HttpContext c, Account account)
     {
         foreach (var pair in sessions) if (pair.Value.Expires <= DateTimeOffset.UtcNow) Drop(pair.Key);
-        if (c.Request.Cookies[Cookie] is { } previous) Drop(previous);
+        if (c.Request.Cookies[Cookie(c)] is { } previous) Drop(previous);
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var expires = DateTimeOffset.UtcNow.AddHours(8);
         sessions[token] = new(account, expires);
-        c.Response.Cookies.Append(Cookie, token, new CookieOptions
+        c.Response.Cookies.Append(Cookie(c), token, new CookieOptions
         {
             HttpOnly = true,
             Secure = c.Request.IsHttps,
@@ -43,8 +50,8 @@ sealed class Access(LocalAccountStore accounts)
 
     public void Logout(HttpContext c)
     {
-        if (c.Request.Cookies[Cookie] is { } key) Drop(key);
-        c.Response.Cookies.Delete(Cookie, new CookieOptions { Path = "/" });
+        if (c.Request.Cookies[Cookie(c)] is { } key) Drop(key);
+        c.Response.Cookies.Delete(Cookie(c), new CookieOptions { Path = "/" });
     }
     void Drop(string key) => sessions.TryRemove(key, out _);
 }

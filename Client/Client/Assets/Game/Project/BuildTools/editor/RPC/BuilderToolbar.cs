@@ -12,5 +12,5 @@ internal static class BuilderToolbar
         new MainToolbarButton(new MainToolbarContent("RPC 工作台", "在浏览器中打开 RPC 工作台"), OpenWorkbench);
 
     [MenuItem("Tools/RPC 工作台")]
-    private static void OpenWorkbench() => Application.OpenURL($"http://{Setting("LanIP")}:{Setting("RpcWebPort")}/");
+    private static void OpenWorkbench() => Application.OpenURL($"https://{Setting("LanIP")}:{Setting("RpcWebPort")}/");
 }

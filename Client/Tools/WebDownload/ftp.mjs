@@ -4,11 +4,10 @@ import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 
 // Only the passive FTP commands used by BuildTransfer. No remote login or shell access.
-export function startFtp(root,resolveFile,port,host,macIP) {
+export function startFtp(root,resolveFile,port,host) {
   const user=process.env.LOCAL_FTP_USER || 'unity';
   const password=process.env.LOCAL_FTP_PASS || 'local';
   net.createServer(socket=>{
-    if (socket.remoteAddress !== host && socket.remoteAddress !== macIP) return socket.destroy();
     let cwd=root,login='',authorized=false,renameFrom,listener,data,accept;
     let buffer='',queue=Promise.resolve();
     const reply=line=>socket.write(line+'\r\n');

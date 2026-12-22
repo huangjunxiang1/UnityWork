@@ -1,103 +1,112 @@
-using System.Security.Cryptography;
-using System.Text.Json;
-using Microsoft.Extensions.Caching.Memory;
+using System.Net.WebSockets;
+using System.Collections.Concurrent;
+using System.Security.Cryptography.X509Certificates;
 
 Console.OutputEncoding = new System.Text.UTF8Encoding(false);
-return await RpcConsoleFormatter.Run(args, OperatingSystem.IsMacOS() ? "MacRpcPort" : "RpcPort", StartService);
-
-async Task StartService(string configPath, string listen)
+var cli = new ConfigurationBuilder().AddCommandLine(args).Build();
+var path = RpcProtocol.ResolveConfigPath(cli["config"]);
+RpcNetwork.Load(path);
+var directory = RpcProtocol.IdentityDirectory(path);
+var root = RpcNetwork.ProjectRoot;
+var settings = Path.Combine(root, "ProjectSettings", "ProjectSettings.asset");
+var project = File.Exists(settings) ? File.ReadLines(settings).Select(line => line.Trim())
+    .FirstOrDefault(line => line.StartsWith("productName:", StringComparison.Ordinal))?["productName:".Length..].Trim().Trim('"') : null;
+if (string.IsNullOrWhiteSpace(project)) project = Path.GetFileName(root);
+using var identity = RpcIdentity.Certificate(RpcProtocol.IdentityDirectory(root), false);
+var address = new UriBuilder("wss", RpcNetwork.Host, RpcNetwork.Port("RpcWebPort"), "/devices/connect").Uri;
+Console.WriteLine($"构建机 {Environment.MachineName} / {project} ({root}) · {address}\n设备指纹 {RpcIdentity.Fingerprint(identity)}");
+using var host = Host.CreateDefaultBuilder().ConfigureLogging(log => { log.ClearProviders(); RpcConsoleFormatter.Configure(log); }).Build();
+await host.StartAsync();
+var stop = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Worker");
+var runner = new UnityRunner(root);
+string? last = null;
+void Status(string text) { if (last != text) Console.WriteLine(last = text); }
+while (!stop.IsCancellationRequested)
 {
-    var settings = File.Exists(configPath)
-        ? JsonSerializer.Deserialize<WorkerSettings>(File.ReadAllText(configPath), JsonSerializerOptions.Web) ?? new()
-        : new WorkerSettings();
-    var builder = WebApplication.CreateBuilder(args);
-    RpcConsoleFormatter.Configure(builder.Logging);
-    builder.WebHost.UseUrls(listen);
-    builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 4 * 1024 * 1024);
-    var app = builder.Build();
-    app.Use(async (context, next) =>
+    try
     {
-        await next();
-        if (context.Response.StatusCode >= 400)
-            app.Logger.LogError("{Method} {Path} HTTP {Status}", context.Request.Method, context.Request.Path, context.Response.StatusCode);
-    });
-    var projectBaseDirectory = Path.GetDirectoryName(configPath)!;
-    var runner = new UnityRunner(projectBaseDirectory);
-    var projects = new UnityProjectCatalog(projectBaseDirectory, app.Lifetime.ApplicationStopping);
-    using var challenges = new MemoryCache(new MemoryCacheOptions { SizeLimit = 4096 });
-    var publicFile = Path.Combine(RpcProtocol.IdentityDirectory(configPath), "public.key");
-    app.MapGet("/rpc/challenge", (HttpContext c) =>
-    {
-        c.Response.Headers.CacheControl = "no-store";
-        var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        challenges.Set(nonce, true, new MemoryCacheEntryOptions().SetSize(1).SetAbsoluteExpiration(TimeSpan.FromMinutes(1)));
-        return new RpcChallenge(nonce, MasksServiceParameters: true, DiscoversProjects: true);
-    });
-    app.MapPost("/rpc/execute", async (HttpContext c, SignedCall call) =>
-    {
-        if (call.Challenge is not { Length: 64 } || call.Signature is not { Length: 88 } || string.IsNullOrEmpty(call.Payload) ||
-            !challenges.TryGetValue(call.Challenge, out _)) return Results.StatusCode(403);
-        var trustedKey = settings.RpcTrustedKey ?? (File.Exists(publicFile) ? File.ReadAllText(publicFile) : null);
-        if (string.IsNullOrEmpty(trustedKey)) return Results.StatusCode(403);
-        try
+        var pinFile = Path.Combine(directory, "web.pin");
+        var pin = Environment.GetEnvironmentVariable("UNITY_RPC_WEB_PIN") ??
+            (File.Exists(pinFile) ? File.ReadAllText(pinFile).Trim() : null);
+        if (string.IsNullOrEmpty(pin)) throw new IOException("等待工作台指纹。异机构建请核对并设置 UNITY_RPC_WEB_PIN。");
+        using var socket = new ClientWebSocket();
+        socket.Options.Proxy = null;
+        socket.Options.ClientCertificates.Add(identity);
+        socket.Options.RemoteCertificateValidationCallback = (_, cert, _, _) =>
+            cert is X509Certificate2 peer && peer.NotAfter.ToUniversalTime() > DateTime.UtcNow &&
+            peer.NotBefore.ToUniversalTime() <= DateTime.UtcNow &&
+            string.Equals(RpcIdentity.Fingerprint(peer), pin, StringComparison.OrdinalIgnoreCase);
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+        socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
+        using var life = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        life.CancelAfter(TimeSpan.FromSeconds(15));
+        await socket.ConnectAsync(address, life.Token);
+        var channel = new DeviceChannel(socket);
+        await channel.Send(new DeviceHello(Environment.MachineName, Environment.OSVersion.Platform == PlatformID.Win32NT
+            ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux", project, root), life.Token);
+        string state = await channel.Receive<string>(life.Token);
+        Status(state switch { "approved" => "已连接工作台", "pending" => "等待管理员核对指纹并授权",
+            "duplicate" => "该设备已连接", _ => "设备未获授权或已撤销" });
+        if (state == "approved")
         {
-            using var verifier = ECDsa.Create();
-            verifier.ImportSubjectPublicKeyInfo(Convert.FromBase64String(trustedKey), out _);
-            if (!verifier.VerifyData(RpcProtocol.SignedBytes(call.Challenge, call.Payload),
-                Convert.FromBase64String(call.Signature), HashAlgorithmName.SHA256)) return Results.StatusCode(403);
-        }
-        catch (FormatException) { return Results.StatusCode(403); }
-        catch (CryptographicException) { return Results.StatusCode(403); }
-        lock (challenges)
-        {
-            if (!challenges.TryGetValue(call.Challenge, out _)) return Results.StatusCode(403);
-            challenges.Remove(call.Challenge);
-        }
-        Invocation? command;
-        try { command = JsonSerializer.Deserialize<Invocation>(call.Payload, JsonSerializerOptions.Web); }
-        catch (JsonException) { return Results.BadRequest(); }
-        if (command?.Fields == null || command.Methods == null) return Results.BadRequest();
-
-        c.Response.ContentType = "application/x-ndjson";
-        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(c.RequestAborted, app.Lifetime.ApplicationStopping);
-        var redaction = new RpcRedaction(command);
-        async Task Emit(Update update)
-        {
-            update = redaction.Apply(update);
-            var message = update.Kind switch
+            life.CancelAfter(Timeout.InfiniteTimeSpan);
+            var active = new ConcurrentDictionary<Guid,CancellationTokenSource>();
+            try
             {
-                "types" => "已返回工程参数类型",
-                "catalog" => $"已获取 {update.Methods?.Length ?? 0} 个函数",
-                "progress" => $"执行 {update.Index + 1}/{update.Total} {update.Text}",
-                "query" => "已返回查询结果",
-                "done" => "完成",
-                _ => update.Text
-            };
-            var level = update.Kind == "error" || update.Level == "error" ? LogLevel.Error :
-                update.Kind == "warning" ? LogLevel.Warning : LogLevel.Information;
-            app.Logger.Log(level, "[{Project}] {Operation} {Message}", command.ProjectPath, command.Operation, message);
-            await c.Response.WriteAsync(JsonSerializer.Serialize(update, JsonSerializerOptions.Web) + "\n", stopping.Token);
-            await c.Response.Body.FlushAsync(stopping.Token);
-        }
-        try
-        {
-            await Emit(new("log", "RPC 服务已接收命令"));
-            if (command.Operation == "projects")
-            {
-                var paths = await projects.Get(command.Fields["refresh"]?.GetValue<bool>() == true).WaitAsync(stopping.Token);
-                var choices = command.Fields["includeFullPaths"]?.GetValue<bool>() == true;
-                var value = choices ? JsonSerializer.SerializeToNode(paths, JsonSerializerOptions.Web)
-                    : JsonSerializer.SerializeToNode(paths.Select(p => p.ConfigPath));
-                await Emit(new(choices ? "projectChoices" : "projects", $"发现 {paths.Length} 个 Unity 工程", Value: value));
+                while (true)
+                {
+                    var msg = await channel.Receive<DeviceMessage>(life.Token);
+                    if (msg.Cancel)
+                    {
+                        if (active.TryRemove(msg.Id, out var running)) running.Cancel();
+                        continue;
+                    }
+                    if (msg.Command == null) throw new InvalidDataException("无效指令");
+                    var job = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
+                    if (!active.TryAdd(msg.Id, job)) throw new InvalidDataException("重复指令");
+                    _ = Task.Run(async () => {
+                        try { await Execute(channel, msg.Id, msg.Command, job); }
+                        catch (OperationCanceledException) when (job.IsCancellationRequested) { }
+                        catch (Exception e) { logger.LogWarning("响应中断 {Error}", e.Message); channel.Abort(); }
+                        finally { active.TryRemove(msg.Id, out _); job.Dispose(); }
+                    });
+                }
             }
-            else await runner.Run(command, Emit, stopping.Token);
-            await Emit(new("done"));
+            finally { life.Cancel(); }
         }
-        catch (Exception e) when (!stopping.IsCancellationRequested) { await Emit(new("error", e.Message)); }
-        return Results.Empty;
-    });
-    app.Lifetime.ApplicationStarted.Register(() => RpcConsoleFormatter.WriteStartupAddress("RPC 服务", listen));
-    await app.RunAsync();
+    }
+    catch (Exception e) when (!stop.IsCancellationRequested) { Status($"连接失败，将自动重试。{e.Message}"); }
+    catch (Exception) when (stop.IsCancellationRequested) { break; }
+    try { await Task.Delay(4000, stop); } catch (OperationCanceledException) { break; }
 }
+await host.StopAsync();
 
-sealed record WorkerSettings(string? RpcTrustedKey = null);
+async Task Execute(DeviceChannel channel, Guid id, Invocation command, CancellationTokenSource stopping)
+{
+    var redaction = new RpcRedaction(command);
+    async Task Emit(Update update)
+    {
+        update = redaction.Apply(update);
+        var message = update.Kind switch
+        {
+            "types" => "已返回工程参数类型",
+            "catalog" => $"已获取 {update.Methods?.Length ?? 0} 个函数",
+            "progress" => $"执行 {update.Index + 1}/{update.Total} {update.Text}",
+            "query" => "已返回查询结果",
+            "done" => "完成",
+            _ => update.Text
+        };
+        var level = update.Kind == "error" || update.Level == "error" ? LogLevel.Error :
+            update.Kind == "warning" ? LogLevel.Warning : LogLevel.Information;
+        logger.Log(level, "[{Project}] {Operation} {Message}", project, command.Operation, message);
+        await channel.Send(new DeviceMessage(id, Event:update), stopping.Token);
+    }
+    try
+    {
+        await Emit(new("log", "RPC 服务已接收命令"));
+        await runner.Run(command, Emit, stopping.Token);
+        await Emit(new("done"));
+    }
+    catch (Exception e) when (!stopping.IsCancellationRequested) { await Emit(new("error", e.Message)); }
+}

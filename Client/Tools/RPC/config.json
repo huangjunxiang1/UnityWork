@@ -1,123 +1,14 @@
 {
   "version": 3,
-  "rpcTrustedKey": null,
   "groups": [
     {
       "tasks": [
         {
-          "backendRevision": "ea6baa36-d973-48b5-8534-b071f50b21e4",
+          "backendRevision": "6e64925b-a066-4086-a53a-bf99cadbeee2",
           "argumentType": "Builder, Game.Editor",
           "fields": [
             {
-              "name": "PackageName",
-              "kind": "String",
-              "text": "Raw",
-              "enabled": true,
-              "enumValues": {
-                "Raw": "0",
-                "Res": "1"
-              }
-            },
-            {
               "name": "vs",
-              "kind": "String",
-              "text": "",
-              "enabled": false
-            },
-            {
-              "name": "upmethod",
-              "kind": "String",
-              "text": "ftp",
-              "enabled": true,
-              "enumValues": {
-                "ssh": "0",
-                "ftp": "1"
-              }
-            },
-            {
-              "name": "url",
-              "kind": "String",
-              "text": "ftp://{LanIP}:{FtpPort}",
-              "enabled": true
-            },
-            {
-              "name": "path",
-              "kind": "String",
-              "text": "",
-              "enabled": false
-            },
-            {
-              "name": "uploadConcurrency",
-              "kind": "Number",
-              "text": "15",
-              "enabled": true,
-              "range": {
-                "min": 1,
-                "max": 16,
-                "integer": true
-              }
-            }
-          ],
-          "methods": "",
-          "servers": [
-            {
-              "host": "{LanIP}",
-              "port": "{RpcPort}",
-              "scheme": "http",
-              "projects": [
-                {
-                  "path": "../../Client",
-                  "methods": null,
-                  "id": "2e504890-cd2b-4790-9e19-00557fd6bd2d",
-                  "name": "PC"
-                }
-              ],
-              "id": "c49101c8-aa09-45b5-9880-081b8093aa5b",
-              "name": "win"
-            }
-          ],
-          "singleProjectId": "2e504890-cd2b-4790-9e19-00557fd6bd2d",
-          "id": "e0cb9aa1-7c33-425b-891d-94ffbe02860e",
-          "name": "测试配置"
-        },
-        {
-          "backendRevision": "e857eee5-9685-4c13-ab54-c069a5a03b9c",
-          "argumentType": "Builder, Game.Editor",
-          "fields": [
-            {
-              "name": "PackageName",
-              "kind": "String",
-              "text": "Res",
-              "enabled": true,
-              "enumValues": {
-                "Raw": "0",
-                "Res": "1"
-              }
-            },
-            {
-              "name": "vs",
-              "kind": "String",
-              "text": "",
-              "enabled": false
-            },
-            {
-              "name": "upmethod",
-              "kind": "String",
-              "text": "ftp",
-              "enabled": true,
-              "enumValues": {
-                "ssh": "0",
-                "ftp": "1"
-              }
-            },
-            {
-              "name": "url",
-              "kind": "String",
-              "text": "ftp://{LanIP}:{FtpPort}",
-              "enabled": true
-            },
-            {
-              "name": "path",
               "kind": "String",
               "text": "",
               "enabled": false
@@ -126,58 +17,52 @@
               "name": "uploadConcurrency",
               "kind": "Number",
               "text": "4",
-              "enabled": true,
-              "range": {
-                "min": 1,
-                "max": 16,
-                "integer": true
-              }
+              "enabled": true
             }
           ],
           "methods": "",
-          "servers": [
+          "instances": [
             {
-              "host": "{LanIP}",
-              "port": "{RpcPort}",
-              "scheme": "http",
-              "projects": [
-                {
-                  "path": "../../Client",
-                  "methods": "",
-                  "id": "0f9b86c4-2c95-4a83-91ef-9a752c9ff825",
-                  "name": "PC"
-                },
-                {
-                  "path": "../../Client",
-                  "methods": null,
-                  "id": "8a2f6cb2-cc47-458e-8337-7a005ffc1630",
-                  "name": "安卓"
-                }
-              ],
-              "id": "636e4274-e3ec-4ab8-8a12-07c5b8f7cfe9",
-              "name": "win"
+              "deviceId": "e2daf0461f1ea36243cdfc88e5668f897852ac338f83f44af741f7ab031ebac5",
+              "methods": "",
+              "id": "23d28c9c-a364-4f88-a227-790124e063b8",
+              "name": "DANCER / Client"
+            }
+          ],
+          "id": "e0cb9aa1-7c33-425b-891d-94ffbe02860e",
+          "name": "测试配置"
+        },
+        {
+          "backendRevision": "6dd986f3-a98d-470e-bd66-ccec224c2b75",
+          "argumentType": "Builder, Game.Editor",
+          "fields": [
+            {
+              "name": "vs",
+              "kind": "String",
+              "text": "",
+              "enabled": false
             },
             {
-              "host": "{MacIP}",
-              "port": "{MacRpcPort}",
-              "scheme": "http",
-              "projects": [
-                {
-                  "path": "",
-                  "methods": "",
-                  "id": "e09caffc-7d29-48e6-bcd3-b204fb7e7b8d",
-                  "name": "苹果"
-                }
-              ],
-              "id": "00e96d4e-c861-4711-91db-d6a88c00f470",
-              "name": "osx"
+              "name": "uploadConcurrency",
+              "kind": "Number",
+              "text": "4",
+              "enabled": true
+            }
+          ],
+          "methods": "",
+          "instances": [
+            {
+              "deviceId": "e2daf0461f1ea36243cdfc88e5668f897852ac338f83f44af741f7ab031ebac5",
+              "methods": "",
+              "id": "5a3b62e6-8916-4a46-93ef-6fffd27d5067",
+              "name": "DANCER / Client"
             }
           ],
           "id": "34fba4b1-389b-44d4-90bb-01c958869ba8",
           "name": "测试资源"
         },
         {
-          "backendRevision": "fe0eb870-01e3-4773-af07-d07bc04c5407",
+          "backendRevision": "7aaed648-8c38-49c6-ac22-f25fb84c6640",
           "argumentType": "PlayerBuilder, Game.Editor",
           "fields": [
             {
@@ -208,26 +93,12 @@
               "name": "runtime",
               "kind": "String",
               "text": "Assembly",
-              "enabled": true,
-              "enumValues": {
-                "Native": "0",
-                "Assembly": "1"
-              }
+              "enabled": true
             },
             {
               "name": "playMode",
               "kind": "String",
               "text": "HostPlayMode",
-              "enabled": true,
-              "enumValues": {
-                "OfflinePlayMode": "0",
-                "HostPlayMode": "1"
-              }
-            },
-            {
-              "name": "resUrl",
-              "kind": "String",
-              "text": "http://{LanIP}:{DownloadPort}",
               "enabled": true
             },
             {
@@ -240,23 +111,13 @@
               "name": "rawMode",
               "kind": "String",
               "text": "Rebuild",
-              "enabled": true,
-              "enumValues": {
-                "Rebuild": "0",
-                "Empty": "1",
-                "Reuse": "2"
-              }
+              "enabled": true
             },
             {
               "name": "resMode",
               "kind": "String",
               "text": "Rebuild",
-              "enabled": true,
-              "enumValues": {
-                "Rebuild": "0",
-                "Empty": "1",
-                "Reuse": "2"
-              }
+              "enabled": true
             },
             {
               "name": "rawVersion",
@@ -269,46 +130,15 @@
               "kind": "String",
               "text": "",
               "enabled": true
-            },
-            {
-              "name": "upmethod",
-              "kind": "String",
-              "text": "ftp",
-              "enabled": true,
-              "enumValues": {
-                "ssh": "0",
-                "ftp": "1"
-              }
-            },
-            {
-              "name": "url",
-              "kind": "String",
-              "text": "ftp://{LanIP}:{FtpPort}",
-              "enabled": true
-            },
-            {
-              "name": "path",
-              "kind": "String",
-              "text": "",
-              "enabled": false
             }
           ],
           "methods": "",
-          "servers": [
+          "instances": [
             {
-              "host": "{LanIP}",
-              "port": "{RpcPort}",
-              "scheme": "http",
-              "projects": [
-                {
-                  "path": "../../Client",
-                  "methods": null,
-                  "id": "8956dc82-76c0-4379-985f-61969b0ee5b3",
-                  "name": "PC"
-                }
-              ],
-              "id": "9f2ade77-3307-4855-94dc-6780cba79e39",
-              "name": "win"
+              "deviceId": "e2daf0461f1ea36243cdfc88e5668f897852ac338f83f44af741f7ab031ebac5",
+              "methods": "",
+              "id": "2be4f13b-446e-45ab-a9b8-202755e7e82b",
+              "name": "DANCER / Client"
             }
           ],
           "id": "bba0bfb6-66b6-42af-ad27-70717fa20317",

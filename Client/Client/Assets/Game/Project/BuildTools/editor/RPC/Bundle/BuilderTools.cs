@@ -8,25 +8,30 @@ using UnityEditor;
 public sealed class Builder : BuilderArgs
 {
     [RPCQuery]
-    static BuilderQueryResult query(Builder args) => new BuilderQueryResult { vs = YooAssetPackageBuilder.LatestPublishedVersion(args.PackageName) ?? "" };
+    static async Task<BuilderQueryResult> query(Builder args) =>
+        new BuilderQueryResult { vs = await args.PublishedVersion(args.PackageName) };
 
     [RPC(1)]
     static Task GitOrSvnPull(Builder args) => BuildSource.GitOrSvnPull();
 
     [RPC(3)]
-    static void Build_Bundle(Builder args) => BuilderTools.BuildBundle(args);
+    static async Task<string> Build_Bundle(Builder args)
+    {
+        var version = await args.ResourceVersion(args.PackageName, args.vs);
+        return BuilderTools.BuildBundle(args, version);
+    }
 
     [RPC(4)]
     static IAsyncEnumerable<string> Up_Bundles(Builder args) =>
-        BuilderTools.UploadBundlesAsync(args, args.PackageName, args.vs, args.uploadConcurrency);
+        BuilderTools.UploadBundlesAsync(args, args.PackageName,
+            args.MethodResults.TryGetValue(nameof(Build_Bundle), out var version) ? version : args.vs?.Trim(),
+            args.uploadConcurrency);
 }
 
 static class BuilderTools
 {
-    public static void BuildBundle(BuilderArgs args)
-    {
-        args.vs = YooAssetPackageBuilder.Build(args.PackageName, args.vs, PrepareFonts);
-    }
+    public static string BuildBundle(BuilderArgs args, string version) =>
+        YooAssetPackageBuilder.Build(args.PackageName, version, PrepareFonts);
 
     static void PrepareFonts()
     {
@@ -42,19 +47,19 @@ static class BuilderTools
     }
 
     public static async IAsyncEnumerable<string> UploadBundlesAsync(UploadArgs args, ResourcePackageName package,
-        string version, int lanes = 4)
+        string version, int lanes = 4, List<Action> deferredCleanup = null)
     {
         string versionDir = YooAssetPackageBuilder.GetPublishedDirectory(package, version);
         if (lanes < 1 || lanes > 16) throw new ArgumentOutOfRangeException(nameof(lanes), "并发数必须为 1 到 16");
-        string directory = (args.path ?? "").TrimEnd('/');
+        string directory = (args.uploadPath ?? "").TrimEnd('/');
         directory += "/" + package;
         if (package != ResourcePackageName.Raw)
             directory += "/" + EditorUserBuildSettings.activeBuildTarget;
-        if (string.IsNullOrEmpty(args.path)) directory = directory.TrimStart('/');
-        var connect = BuildTransfer.ConnectionFactory(args.upmethod, args.url,
-            args.user, args.pass, args.sshKey,
+        if (string.IsNullOrEmpty(args.uploadPath)) directory = directory.TrimStart('/');
+        var connect = BuildTransfer.ConnectionFactory(args.uploadMethod, args.uploadHost,
+            args.username, args.password, args.sshKey,
             directory, lanes);
-        await foreach (var message in BundleUpload.Run(versionDir, lanes, connect))
+        await foreach (var message in BundleUpload.Run(versionDir, lanes, connect, deferredCleanup))
             yield return message;
         yield return $"版本={Path.GetFileName(versionDir)}";
     }

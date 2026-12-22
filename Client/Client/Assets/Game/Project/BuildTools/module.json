@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "name": "",
   "displayName": "构建工具",
   "description": "一键生成项目代码和配置，通过 RPC 查询版本、更新源码、构建并上传资源包，按构建机当前平台远程生成并上传 Android APK 或 Windows 客户端。",

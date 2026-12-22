@@ -190,9 +190,14 @@ public static class UnityRPCWorker
         return new { id = TypeId(type), name = type.Name, defaults, enumValues, ranges, backendOnly };
     }
 
-    static RPCArgs ReadArguments(Type type, JObject fields)
+    static RPCArgs ReadArguments(Type type, JObject command)
     {
+        var fields = (JObject)command["fields"];
+        var seconds = (long?)command["batchUnixSeconds"] ?? throw new InvalidDataException("缺少 RPC 批次时间，请更新 Web 和 Server。");
         var args = (RPCArgs)Activator.CreateInstance(type, true);
+        var offset = (int?)command["batchOffsetMinutes"] ?? throw new InvalidDataException("缺少 Web 时区偏移，请更新 RPC Server。");
+        args.BatchTime = DateTimeOffset.FromUnixTimeSeconds(seconds).ToOffset(TimeSpan.FromMinutes(offset));
+        args.MethodResults = command["methodResults"]?.ToObject<Dictionary<string, string>>() ?? new Dictionary<string, string>();
         var serializer = JsonSerializer.Create(new JsonSerializerSettings { MetadataPropertyHandling = MetadataPropertyHandling.Ignore });
         foreach (var field in ArgumentFields(type))
             if (fields.TryGetValue(field.Name, out var value))
@@ -246,11 +251,18 @@ public static class UnityRPCWorker
             if (queries.Length > 1) throw new InvalidOperationException(type.Name + " 有多个 RPCQuery");
             var query = queries[0];
             var resultType = query.ReturnType;
+            if (resultType.IsGenericType && resultType.GetGenericTypeDefinition() == typeof(Task<>))
+                resultType = resultType.GetGenericArguments()[0];
             if (!resultType.IsClass || resultType == typeof(object) || typeof(Task).IsAssignableFrom(resultType) ||
                 !(JsonSerializer.Create().ContractResolver.ResolveContract(resultType) is JsonObjectContract))
                 throw new InvalidOperationException(query.Name + " 的返回类型必须是查询结果类");
-            var args = ReadArguments(type, (JObject)command["fields"]);
+            var args = ReadArguments(type, command);
             var value = query.Invoke(null, new object[] { args });
+            if (value is Task pending)
+            {
+                await pending;
+                value = query.ReturnType.GetProperty("Result").GetValue(pending);
+            }
             return value == null ? null : JObject.FromObject(value);
         }
 
@@ -265,7 +277,7 @@ public static class UnityRPCWorker
 
         string methodName = (string)command["method"];
         var method = methods.FirstOrDefault(m => Name(m) == methodName) ?? throw new MissingMethodException(methodName);
-        var arguments = ReadArguments(type, (JObject)command["fields"]);
+        var arguments = ReadArguments(type, command);
         string id = (string)command["id"];
         object result = method.Invoke(null, new object[] { arguments });
         if (result is IAsyncEnumerable<string> events)

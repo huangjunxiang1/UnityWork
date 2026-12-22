@@ -9,6 +9,11 @@ const el = (tag, cls, text) => {
 };
 const wrap = (cls, ...children) => { const node = el('div', cls); node.append(...children.filter(Boolean)); return node; };
 const glyphs = {
+    dots: 'M5 12h.1M12 12h.1M19 12h.1',
+    rename: 'M4 20l4-1 12-12-4-4L4 15zM13 6l4 4',
+    up: 'M12 20V4m-7 7 7-7 7 7',
+    down: 'M12 4v16m-7-7 7 7 7-7',
+    trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
     task: 'M5 4h14v16H5z M9 9h6 M9 14h4',
     settings: 'M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z',
     server: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1',
@@ -60,8 +65,6 @@ let copiedParameters = null;
 const runDrafts = new WeakMap();
 const visitedTasks = new Set();
 const typeCatalogs = new Map();
-const pendingProjectQueries = new Map(), submittingProjectQueries = new WeakSet();
-let displayedSingleKey = '';
 function notice(message, error = false) {
     $('toast').textContent = message;
     $('toast').className = error ? 'error' : '';
@@ -70,8 +73,18 @@ function notice(message, error = false) {
     timer = setTimeout(() => { $('toast').hidden = true; }, 5000);
 }
 function changed() { dirty = true; $('save').textContent = '保存配置 ·'; }
+// A duplicated tab can inherit sessionStorage. Allocate a fresh slot on each sign-in.
+function newLoginTab() {
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
+    sessionStorage.setItem('rpc-login-tab', id);
+    return id;
+}
+let loginTab = sessionStorage.getItem('rpc-login-tab') || newLoginTab();
+$('authForm').addEventListener('submit', () => {
+    $('loginTab').value = loginTab = newLoginTab();
+});
 async function api(path, method = 'GET', data, signal) {
-    const r = await fetch('/api/' + path, { method, signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-RPC-Web': '1' },
+    const r = await fetch('/api/' + path, { method, signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-RPC-Web': '1', 'X-RPC-Tab':loginTab },
         body: data === undefined ? undefined : JSON.stringify(data) });
     if (!r.ok) {
         const problem = await r.json().catch(() => ({}));
@@ -84,6 +97,9 @@ async function api(path, method = 'GET', data, signal) {
 }
 async function showLogin() {
     generation++;
+    devices = [];
+    $('devicesPage').hidden = true;
+    $('deviceList').replaceChildren();
     if ($('logDialog').open) $('logDialog').close();
     currentUser = null;
     $('viewTabs').hidden = true;
@@ -91,12 +107,10 @@ async function showLogin() {
     $('accountList').replaceChildren();
     $('desk').hidden = true;
     $('dialog').close();
-    $('auth').hidden = false;
+    $('auth').hidden = true;
     groups = [];
     savedGroups = [];
     typeCatalogs.clear();
-    pendingProjectQueries.clear();
-    displayedSingleKey = '';
     activity = { jobs: [], logs: [] };
     revision = '';
     dirty = false;
@@ -107,24 +121,25 @@ async function showLogin() {
         $(key).replaceChildren();
     delete $('logs').dataset.key;
     clearBefore = '';
-    const state = await api('session');
+    let state;
+    try { state = await api('session'); }
+    catch (error) { $('auth').hidden = false; throw error; }
     if (state.authenticated) {
         await enter(state.user);
         return;
     }
-    $('password').value = '';
-    $('authMessage').classList.remove('error');
-    $('authMessage').textContent = '';
+    $('auth').hidden = false;
+    const failed = location.search === '?login=failed';
+    $('authMessage').classList.toggle('error', failed);
+    $('authMessage').textContent = failed ? '账号或密码错误，请重新输入。' : '';
+    if (failed) history.replaceState(null, '', '/');
 }
-$('authForm').onsubmit = e => { e.preventDefault(); login(false); };
-$('guestLogin').onclick = () => login(true);
-async function login(guest) {
+$('guestLogin').onclick = async () => {
     if ($('authButton').disabled) return;
     $('authButton').disabled = $('guestLogin').disabled = true;
     try {
-        if (guest) await api('guest', 'POST');
-        else await api('login', 'POST', { username: $('username').value, password: $('password').value });
-        $('password').value = '';
+        loginTab = newLoginTab();
+        await api('guest', 'POST');
         await showLogin();
     }
     catch (err) {
@@ -134,20 +149,23 @@ async function login(guest) {
     finally {
         $('authButton').disabled = $('guestLogin').disabled = false;
     }
-}
-let serverDefaults;
+};
+let devices = [];
 async function enter(user) {
     currentUser = user;
     const w = await api('workspace');
-    serverDefaults = { host: w.defaultHost, port: w.defaultPort };
+    devices = await api("devices");
     groups = w.groups;
     savedGroups = structuredClone(groups);
     revision = w.revision;
     dirty = false;
     current = groups.find(g => g.id === sessionStorage.getItem('rpc-group'))?.id || groups[0]?.id || '';
     $('who').replaceChildren(icon('user'), user.username);
-    $('viewTabs').hidden = !user.isAdmin;
-    setPage(false);
+    $('viewTabs').hidden = false;
+    $('accountsTab').hidden = !user.isAdmin;
+    $('devicesPage').classList.toggle('readonly', !user.isAdmin);
+    $('deviceTitle').textContent = user.isAdmin ? '构建机授权' : '构建机列表';
+    setPage('work');
     $('auth').hidden = true;
     $('desk').hidden = false;
     $('save').textContent = '保存配置';
@@ -169,9 +187,9 @@ function sameField(a, b) {
 function applyType(t, type, enableNew) {
     const fields = type.fields.map(f => {
         const previous = t.fields.find(old => old.name === f.name);
+        if (previous?.backendOnly && !f.backendOnly) return {...f, enabled:false};
         if (previous && sameField(previous, f)) {
             const field = {...f, enabled: previous.enabled, text: previous.text};
-            if (previous.backendOnly && t.argumentType === type.id) field.backendOnly = true;
             if (f.enumValues && !previous.enabled && !Object.hasOwn(f.enumValues, field.text)) field.text = f.text;
             return field;
         }
@@ -184,26 +202,19 @@ function applyType(t, type, enableNew) {
     if (t.argumentType === type.id && JSON.stringify(fields) === JSON.stringify(t.fields)) return false;
     t.argumentType = type.id;
     t.fields = fields;
-    changed();
+    updateSaveState();
     return true;
 }
 
 function activeTargets(t) {
-    return t.servers.flatMap(server => server.projects
-        .filter(project => !t.singleProjectId || project.id === t.singleProjectId)
-        .map(project => ({server, project})));
+    return t.instances.map(project => ({server:project, project}));
 }
 function configuredTargets(t) {
-    return activeTargets(t).filter(({project}) => project.path?.trim());
+    return activeTargets(t).filter(({server, project}) => server.deviceId);
 }
-function endpointOf(s) {
-    try {
-        const target = address(s);
-        return new URL(target.includes('://') ? target : 'http://' + target).href;
-    } catch { return ''; }
-}
+function endpointOf(s) { return s?.deviceId || ""; }
 function typeCatalogKey(t) {
-    return JSON.stringify(configuredTargets(t).map(({server, project}) => [project.id, endpointOf(server), project.path]));
+    return JSON.stringify(configuredTargets(t).map(({server, project}) => [project.id, endpointOf(server)]));
 }
 function catalogFor(t) {
     const catalog = t && typeCatalogs.get(t.id);
@@ -220,38 +231,32 @@ function setChoices(control, choices, value) {
 
 async function queryTypes(t) {
     const seq = generation;
-    const state = {key: typeCatalogKey(t), types: catalogFor(t)?.types, loading: '', error: ''};
-    typeCatalogs.set(t.id, state);
+    const state = {key:typeCatalogKey(t), loading:true, error:''};
+    typeCatalogs.set(t.id,state);
     const current = () => seq === generation && catalogFor(t) === state;
-    const errors = [];
-    let empty = false;
+    paint();
     try {
-        for (const {server, project} of configuredTargets(t)) {
-            if (activity.jobs.some(j => !j.done && j.project === project.id)) continue;
-            state.loading = project.id;
-            paint();
-            let types;
-            try {
-                types = await api('projects/' + project.id + '/types', 'POST', { revision });
-            } catch (e) {
-                if (!current()) return false;
-                errors.push(server.name + ' / ' + project.name + '：' + e.message);
-                continue;
-            }
-            if (!current()) return false;
-            if (!types.length) { empty = true; continue; }
-            state.types = types;
-            const selected = selectedType(types, t.argumentType);
-            if (selected && applyType(t, selected, false)) render();
-            return true;
+        if (!t.instances.length) throw Error('请选择工程实例');
+        if (t.instances.some(i => !devices.some(d => d.id === i.deviceId && d.online))) throw Error('工程实例离线或未授权');
+        if (!savedTask(t) || typeCatalogKey(savedTask(t)) !== state.key) throw Error('请保存工程实例后刷新');
+        const types = await api('tasks/' + t.id + '/types', 'POST', {revision});
+        if (!current()) return false;
+        state.types = types;
+        const selected = selectedType(types,t.argumentType);
+        if (!selected && t.argumentType) throw Error('所选工程未提供一致的参数定义');
+        if (selected && currentUser.canEdit) applyType(t,selected,false);
+        else if (selected) {
+            t.fields = selected.fields;
+            savedTask(t).fields = structuredClone(t.fields);
+            runDrafts.delete(t);
         }
-        if (errors.length) state.error = errors.join('；');
-        else if (empty) state.types = [];
-        else state.error = '当前没有可查询参数定义的空闲工程。';
-        return current();
+        return true;
+    } catch (e) {
+        if (current()) state.error = '未同步 · ' + e.message;
+        return false;
     } finally {
-        state.loading = '';
-        if (seq === generation) paint();
+        state.loading = false;
+        if (current()) render();
     }
 }
 
@@ -281,9 +286,9 @@ function typeControls(t, parameterToggle) {
         if (t.argumentType && !match)
             options.unshift([t.argumentType, t.argumentType.split(',')[0] + (types ? '（此工程未提供）' : '')]);
         setChoices(picker, [['', '选择具体类型'], ...options], match?.id || t.argumentType);
-        picker.title = t.singleProjectId ? '点击「刷新」更新可选类型' : '点击「刷新全部」更新可选类型';
+        picker.title = t.instances.length === 1 ? '点击「刷新」更新可选类型' : '点击「刷新全部」更新可选类型';
         message.textContent = catalog?.loading ? '正在查询类型…' :
-            catalog?.error || (types && !types.length ? '未从工程实例中找到具体的 RPC 参数类型。' : '');
+            catalog?.error || (!types ? (t.instances.length ? '未同步 · ' + picker.title : '请选择工程实例') : '');
         message.className = catalog?.error ? 'hint error' : 'hint';
     };
     return row;
@@ -311,7 +316,7 @@ function savedTask(t) {
 
 function hasSavedFields(t, saved) {
     return saved && saved.argumentType === t.argumentType && saved.fields.length === t.fields.length &&
-        t.fields.every((f, i) => sameField(f, saved.fields[i]));
+        t.fields.every((f, i) => sameField(f, saved.fields[i]) && !!f.backendOnly === !!saved.fields[i].backendOnly);
 }
 
 function explicitBaseline(t) {
@@ -355,7 +360,7 @@ function taskParameterBar(t) {
     control.setAttribute('aria-expanded', String(expanded));
     control.setAttribute('aria-controls', 'taskFields');
     const bar = wrap('parameter-bar task-param-bar', typeControls(t, control));
-    if (expanded) {
+    if (expanded && catalogFor(t)?.types && !catalogFor(t)?.error) {
         const fields = editableTaskFields(t);
         const undo = button('撤销修改', () => {
             const base = explicitBaseline(t);
@@ -382,18 +387,82 @@ function taskParameterBar(t) {
     return bar;
 }
 
-function parseAddress(value) {
-    if (!/^(?:https?:\/\/)?(?:\[[\da-f:.]+\]|[^:/?#@\s]+):\d{1,5}$/i.test(value.trim()))
-        throw Error('地址格式为 主机:端口。');
-    const url = new URL(value.includes('://') ? value : 'http://' + value);
-    const port = Number(value.match(/:(\d+)$/)[1]);
-    if (!port || port > 65535)
-        throw Error('端口必须在 1–65535 之间。');
-    return { host: url.hostname.replace(/^\[|\]$/g, ''), port, scheme: url.protocol.slice(0, -1) };
+function deviceLabel(d) {
+    return d.name + ' / ' + (d.projectRoot || d.project) + ' · ' + d.platform + ' · ' + (d.online ? '在线' : '离线') + ' · ' + d.id.slice(0, 10);
 }
-function address(s) { return (s.scheme === 'https' ? 'https://' : '') + (s.host.includes(':') ? '[' + s.host.replace(/^\[|\]$/g, '') + ']' : s.host) + ':' + s.port; }
+function address(s) {
+    const d = devices.find(d => d.id === s.deviceId && d.state === 'approved');
+    return d ? deviceLabel(d) : s.deviceId ? '未授权 · ' + s.deviceId.slice(0, 10) : '请选择构建机';
+}
+const updatingDevices = new Set();
+function drawDevices() {
+    const list = $('deviceList');
+    list.replaceChildren();
+    if (!devices.length) list.append(el('p','hint','暂无工程实例。请先在构建机启动 Server。'));
+    const sorted = [...devices].sort((a,b) => a.name.localeCompare(b.name) ||
+        (a.project || '').localeCompare(b.project || '') || a.id.localeCompare(b.id));
+    for (const d of sorted) {
+        const allowed = d.state === 'approved';
+        const state = allowed ? (d.online ? '在线' : '离线') : d.state === 'pending' ? '待授权' : '已禁用';
+        const identity = wrap('device-machine',el('strong','',d.name),d.address && el('small','',d.address));
+        const line = wrap('device-grid',identity,el('strong','device-path',d.projectRoot || d.project),el('span','',d.platform),
+            el('span','device-state ' + (allowed && d.online ? 'online' : d.state),state));
+        if (!currentUser.isAdmin) {
+            list.append(wrap('device-row',line));
+            continue;
+        }
+        const name = d.name + ' / ' + (d.projectRoot || d.project);
+        const toggle = el('input','bool-switch');
+        toggle.type = 'checkbox';
+        toggle.setAttribute('role','switch');
+        toggle.setAttribute('aria-label','允许 ' + name + ' ' + d.id.slice(0,8));
+        toggle.checked = allowed;
+        toggle.disabled = updatingDevices.has(d.id);
+        const confirm = wrap('device-confirm');
+        confirm.hidden = true;
+        toggle.onchange = () => {
+            toggle.checked = allowed;
+            confirm.hidden = !confirm.hidden;
+        };
+        const apply = button(allowed ? '确认撤销' : '确认允许', async () => {
+            if (updatingDevices.has(d.id)) return;
+            const action = allowed ? 'revoke' : 'approve';
+            updatingDevices.add(d.id);
+            toggle.disabled = true;
+            $('deviceError').textContent = '';
+            try {
+                await api('devices/' + d.id + '/' + action,'POST');
+                devices = await api('devices');
+                render();
+            } catch (e) {
+                $('deviceError').textContent = e.message;
+            } finally {
+                updatingDevices.delete(d.id);
+                drawDevices();
+            }
+        },allowed ? 'mini' : 'primary');
+        confirm.append(el('span','',allowed ? '撤销后会断开此工程的连接，停止接收新任务。' : '指纹与控制台一致，允许此工程接收任务？'),
+            button('取消',()=>{confirm.hidden=true;toggle.focus();},'mini'),apply);
+        const control = el('label','device-allow');
+        control.append(toggle);
+        line.append(control);
+        const fingerprint = wrap('device-fingerprint',el('span','','设备指纹'),el('code','',d.id));
+        list.append(wrap('device-row',line,fingerprint,confirm));
+    }
+    $('deviceCount').textContent = devices.length + ' 个工程实例 · ' + devices.filter(d=>d.online).length + ' 在线' +
+        (currentUser.isAdmin ? ' · ' + devices.filter(d=>d.state === 'pending').length + ' 待授权' : '');
+}
+$('devicesTab').onclick = () => {
+    if (!currentUser) return;
+    $('deviceError').textContent = '';
+    setPage('devices');
+    drawDevices();
+};
+function storedConfig(value) {
+    return JSON.stringify(value, (key, item) => key === 'enumValues' || key === 'range' ? undefined : item);
+}
 function updateSaveState() {
-    dirty = JSON.stringify(groups) !== JSON.stringify(savedGroups);
+    dirty = storedConfig(groups) !== storedConfig(savedGroups);
     $('save').textContent = dirty ? '保存配置 ·' : '保存配置';
 }
 async function save() {
@@ -405,7 +474,7 @@ async function save() {
     }
     if (!dirty)
         return;
-    const submitted = structuredClone(groups), seq = generation;
+    const submitted = JSON.parse(storedConfig(groups)), seq = generation;
     saving = api('workspace', 'PUT', { revision, groups: submitted }).then(result => {
         if (seq !== generation) return;
         revision = result.revision;
@@ -487,18 +556,18 @@ $('cancel').onclick = () => $('dialog').close();
 
 const roles = [['Runner', '执行'], ['Operator', '配置执行']];
 let permissionGroups = [];
-function setPage(accounts) {
-    $('workspacePage').hidden = accounts;
-    $('accountsPage').hidden = !accounts;
-    $('groups').hidden = accounts;
-    $('save').hidden = accounts || !currentUser?.canEdit;
-    $('workTab').setAttribute('aria-pressed', String(!accounts));
-    $('accountsTab').setAttribute('aria-pressed', String(accounts));
+function setPage(page) {
+    const work = page === 'work';
+    $('workspacePage').hidden = !work;
+    $('groups').hidden = !work;
+    $('save').hidden = !work || !currentUser?.canEdit;
+    for (const key of ['accounts','devices']) $(key+'Page').hidden = page !== key;
+    for (const key of ['work','accounts','devices']) $(key+'Tab').setAttribute('aria-pressed',String(page === key));
 }
-$('workTab').onclick = () => setPage(false);
+$('workTab').onclick = () => setPage('work');
 $('accountsTab').onclick = () => {
     if (!currentUser?.isAdmin) return;
-    setPage(true);
+    setPage('accounts');
     $('accountList').replaceChildren();
     $('addAccount').disabled = true;
     loadAccounts().catch(e => notice(e.message, true));
@@ -606,66 +675,102 @@ async function loadAccounts() {
 }
 function add(label, fn) { dialog('添加' + label, [[label + '名称', '']], name => { if (!name.trim())
     throw Error('请填写名称。'); fn(name.trim()); changed(); render(); }, '添加'); }
-function actions(item, list, kind, onRemove, extra = []) {
+function actions(item, list, kind, onRemove) {
     if (!currentUser.canEdit) return null;
-    const deleteLabel = kind === '任务组' ? '删除任务组' : '删除';
-    const remove = button(deleteLabel, () => dialog('删除“' + item.name + '”？', [], () => {
+    const label = kind + '操作 · ' + item.name;
+    const menu = el('div', 'operation-menu');
+    menu.id = item.id + '-actions';
+    menu.popover = 'auto';
+    menu.setAttribute('role', 'group');
+    menu.ariaLabel = label;
+    const heading = el('strong', '', item.name);
+    heading.title = item.name;
+    menu.append(heading);
+    const trigger = el('button', 'more');
+    trigger.type = 'button';
+    trigger.title = label;
+    trigger.ariaLabel = label;
+    trigger.popoverTargetElement = menu;
+    trigger.append(icon('dots'));
+    menu.addEventListener('beforetoggle', e => {
+        if (e.newState !== 'open') return;
+        const r = trigger.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(r.left, innerWidth - 200)) + 'px';
+        menu.style.top = Math.max(8, Math.min(r.bottom + 6, innerHeight - 222)) + 'px';
+    });
+    function command(text, glyph, fn, disabled = false) {
+        const btn = button(text, () => {
+            menu.hidePopover();
+            trigger.focus({preventScroll:true});
+            return fn();
+        }, glyph);
+        btn.prepend(icon(glyph));
+        btn.disabled = disabled;
+        menu.append(btn);
+    }
+    command('重命名', 'rename', () => dialog('重命名' + kind, [['名称', item.name]], value => {
+        if (!value.trim()) throw Error('请填写名称。');
+        item.name = value.trim();
+        changed();
+        render();
+    }));
+    function move(step) {
+        const i = list.indexOf(item), j = i + step;
+        if (i < 0 || j < 0 || j >= list.length) return;
+        [list[i], list[j]] = [list[j], list[i]];
+        changed();
+        render();
+        $(menu.id)?.previousElementSibling?.focus({preventScroll:true});
+    }
+    command('上移', 'up', () => move(-1), list[0] === item);
+    command('下移', 'down', () => move(1), list.at(-1) === item);
+    command('删除' + kind, 'trash', () => dialog('删除“' + item.name + '”？', [], () => {
         const index = list.indexOf(item);
         if (index < 0) return;
         list.splice(index, 1);
         onRemove?.();
         changed();
         render();
-    }, '删除'), 'mini', deleteLabel + ' ' + item.name);
-    const move = step => { const i = list.indexOf(item), j = i + step; if (j < 0 || j >= list.length)
-        return; [list[i], list[j]] = [list[j], list[i]]; changed(); render(); };
-    const up = button('↑', () => move(-1), '', '上移 ' + item.name), down = button('↓', () => move(1), '', '下移 ' + item.name);
-    up.disabled = list[0] === item;
-    down.disabled = list.at(-1) === item;
-    const options = wrap('actions', up, down, button('改名', () => dialog('重命名', [['名称', item.name]], v => {
-        if (!v.trim())
-            throw Error('请填写名称。');
-        item.name = v.trim();
-        changed();
-        render();
-    })), remove, ...extra);
-    return actionMenu(item.id + '-actions', kind + '操作 · ' + item.name, options);
+    }, '删除'));
+    menu.onkeydown = e => {
+        if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        const buttons = [...menu.querySelectorAll('button:enabled')];
+        const i = buttons.indexOf(document.activeElement);
+        buttons[(i + (e.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length].focus();
+    };
+    return wrap('item-actions', trigger, menu);
 }
-function actionMenu(key, label, options) {
-    options.id = key;
-    options.hidden = !open.has(key);
-    const more = button('⚙', () => {
-        options.hidden = !options.hidden;
-        if (options.hidden) open.delete(key); else open.add(key);
-        more.setAttribute('aria-expanded', String(!options.hidden));
-    }, 'mini more', label);
-    more.setAttribute('aria-label', label);
-    more.setAttribute('aria-controls', key);
-    more.setAttribute('aria-expanded', String(!options.hidden));
-    return wrap('item-actions', more, options);
+function dismissActions(e) {
+    const menu = document.querySelector('.operation-menu:popover-open');
+    if (menu && e.target !== menu) menu.hidePopover();
 }
+window.addEventListener('resize', dismissActions);
+document.addEventListener('scroll', dismissActions, true);
 const group = () => groups.find(g => g.id === current);
 function setGroup(id) { current = id; sessionStorage.setItem('rpc-group', id); render(); }
-const newProject = name => ({ id: uid(), name, path: '', methods: '' });
-const newServer = name => ({ id: uid(), name, scheme: 'http', ...serverDefaults, projects: [] });
 function newTask(name) {
-    return { id: uid(), name, argumentType: '', fields: [], methods: '', servers: [] };
+    return { id: uid(), name, argumentType: '', fields: [], methods: '', instances: [] };
 }
 function status(id, scope) { const n = el('span', 'badge'); n.dataset.status = id; n.dataset.scope = scope; return n; }
 function render() {
     const g = group();
     $('addTask').hidden = !g || !currentUser.canEdit;
-    const addGroup = currentUser.isAdmin && button('添加工程组', () => add('工程组', name => {
+    const addGroup = currentUser.isAdmin && button('＋', () => add('工程组', name => {
         const created = { id: uid(), name, tasks: [] };
         groups.push(created);
         current = created.id;
         sessionStorage.setItem('rpc-group', current);
-    }), 'mini');
+    }), 'mini', '添加工程组');
     const controls = g ? actions(g, groups, '工程组', () => {
         current = groups[0]?.id || '';
         sessionStorage.setItem('rpc-group', current);
-    }, [addGroup]) : addGroup && actionMenu('group-actions', '工程组操作', wrap('actions', addGroup));
+    }) : null;
     $('groupTools').replaceChildren();
+    if (addGroup) {
+        addGroup.ariaLabel = '添加工程组';
+        $('groupTools').append(addGroup);
+    }
     $('groupTabs').replaceChildren();
     for (const item of groups) {
         const tab = button(item.name, () => setGroup(item.id), '', item.name);
@@ -694,7 +799,6 @@ function renderTasks(g) {
     panel.replaceChildren();
     panel.removeAttribute('aria-labelledby');
     if (!g?.tasks.length) {
-        displayedSingleKey = '';
         panel.append(el('p', 'empty', g ? '此组暂无任务。' : '暂无工程组。'));
         return;
     }
@@ -724,7 +828,7 @@ function renderTasks(g) {
     if (!visitedTasks.has(active.id)) {
         visitedTasks.add(active.id);
         parameterPanels.set(active, 'task');
-        for (const s of active.servers) open.add(s.id);
+
     }
     panel.setAttribute('aria-labelledby', 'task-tab-' + active.id);
     panel.append(taskView(g, active));
@@ -753,161 +857,59 @@ function itemList(className, owner, itemName, rows) {
     return list;
 }
 
-function singleTaskSettings(t) {
-    const choices = [['all', '多工程 · 全部工程']];
-    for (const s of t.servers) {
-        const machine = s.name + '（' + address(s) + '）';
-        for (const p of s.projects)
-            choices.push([p.id, '单任务 · ' + machine + ' / ' + p.name + (p.path ? ' · ' + p.path : '')]);
-        if (!s.projects.length) choices.push([s.id, '单任务 · ' + machine + ' / 新建工程']);
-    }
-    if (!t.servers.length) choices.push(['new', '单任务 · 新建物理机和工程']);
-    dialog('单任务设置', [['执行目标', t.singleProjectId || 'all', false, choices]], id => {
-        if (id === (t.singleProjectId || 'all')) return;
-        if (id === 'all') delete t.singleProjectId;
-        else {
-            let machine = t.servers.find(s => s.id === id);
-            if (id === 'new') {
-                machine = newServer('物理机');
-                t.servers.push(machine);
-            }
-            if (machine) {
-                const project = newProject('工程');
-                machine.projects.push(project);
-                id = project.id;
-            }
-            if (!t.singleProjectId) parameterPanels.delete(t);
-            t.singleProjectId = id;
-        }
+function instanceCheck(t, d, selected) {
+    if (!currentUser.canEdit) return null;
+    const check = el('input', 'target-check');
+    check.type = 'checkbox';
+    check.checked = selected;
+    check.ariaLabel = '执行目标 ' + (d.name || '') + ' / ' + (d.projectRoot || d.project || d.id);
+    check.onchange = () => {
+        t.instances = t.instances.filter(s => s.deviceId !== d.id);
+        if (check.checked) t.instances.push({id:uid(), name:d.name + ' / ' + d.project, deviceId:d.id, methods:''});
         changed();
         render();
-    });
-}
-
-function projectPathPicker(input, machine, addressInput) {
-    const manual = ':manual:';
-    const picker = el('select');
-    const selectedPath = el('span', 'selected-path');
-    selectedPath.setAttribute('aria-hidden', 'true');
-    const label = input.parentElement;
-    input.replaceWith(wrap('project-path-select', picker, selectedPath));
-    input.required = false;
-    input.ariaLabel = '手动输入工程路径';
-    input.placeholder = '构建机上的工程路径';
-    const message = el('small', 'hint');
-    message.setAttribute('role', 'status');
-    const rescan = button('重新扫描', () => query(true), 'mini');
-    label.after(input, wrap('discovery-status', message, rescan));
-    let paths = [], endpoint, source, request;
-
-    function showSelectedPath() {
-        selectedPath.textContent = input.value;
-        selectedPath.hidden = !input.hidden || !input.value;
-        picker.title = selectedPath.hidden ? '' : input.value;
-    }
-    function choices() {
-        const current = input.hidden && paths.find(p => p.configPath === input.value || p.fullPath === input.value);
-        if (current) input.value = current.configPath;
-        const value = input.hidden ? input.value : manual;
-        const options = [['', '请选择 Unity 工程']];
-        if (input.hidden && value && !current) options.push([value, '保留当前路径']);
-        for (const path of paths) options.push([path.configPath, path.fullPath]);
-        options.push([manual, '手动输入路径…']);
-        setChoices(picker, options, value);
-        showSelectedPath();
-    }
-    picker.onchange = () => {
-        input.hidden = picker.value !== manual;
-        if (input.hidden) input.value = picker.value;
-        else input.focus();
-        showSelectedPath();
     };
-    async function query(refresh) {
-        request?.abort();
-        request = new AbortController();
-        const {signal} = request;
-        message.className = 'hint';
-        if (!source) {
-            rescan.disabled = true;
-            message.textContent = '请先保存物理机地址，再选择磁盘上的工程。';
-            return;
-        }
-        rescan.disabled = true;
-        message.textContent = '正在从构建机获取工程，首次扫盘可能较慢…';
-        try {
-            const found = await api('servers/' + source.id + '/projects', 'POST', {revision, refresh, includeFullPaths: true}, signal);
-            if (signal.aborted) return;
-            paths = found;
-            choices();
-            message.textContent = paths.length ? '已发现 ' + paths.length + ' 个 Unity 工程' : '这台构建机未发现可访问的 Unity 工程。';
-        } catch (err) {
-            if (signal.aborted) return;
-            message.className = 'error';
-            message.textContent = err.message;
-        } finally {
-            if (!signal.aborted) rescan.disabled = false;
-        }
-    }
-    function selectMachine() {
-        let next = '';
-        try { next = endpointOf(addressInput ? parseAddress(addressInput.value.trim()) : machine); } catch { }
-        if (next === endpoint) return;
-        if (endpoint !== undefined) input.value = '';
-        endpoint = next;
-        paths = [];
-        input.hidden = true;
-        choices();
-        const known = savedGroups.flatMap(g => g.tasks.flatMap(t => t.servers)).filter(s => endpoint && endpointOf(s) === endpoint);
-        source = known.find(s => s.id === machine.id) || known[0];
-        query(false);
-    }
-    selectMachine();
-    addressInput?.addEventListener('input', selectMachine);
-    $('dialog').addEventListener('close', () => request?.abort(), {once: true});
-    if (label === $('modalBody').firstElementChild) picker.focus();
+    return check;
 }
 
-function editSingleTarget(s, p) {
-    const controls = dialog('修改执行目标', [['物理机名称', s.name], ['IP:端口', address(s)], ['工程名称', p.name], ['工程路径', p.path]],
-        (machine, endpoint, project, path) => {
-            if (!machine.trim() || !project.trim()) throw Error('请填写物理机和工程名称。');
-            Object.assign(s, parseAddress(endpoint.trim()), {name: machine.trim()});
-            Object.assign(p, {name: project.trim(), path: path.trim()});
-            changed();
-            render();
-        });
-    projectPathPicker(controls[3], s, controls[1]);
+function instancePicker(t) {
+    const box = el('div', 'instance-picker');
+    const selected = new Map(t.instances.map(p => [p.deviceId, p]));
+    for (const d of devices.filter(d => d.state === 'approved' && d.project)) {
+        const p = selected.get(d.id);
+        if (p) {
+            box.append(projectView(t, p, instanceCheck(t, d, true)));
+            selected.delete(d.id);
+        } else if (currentUser.canEdit) {
+            const label = el('label','instance-option');
+            label.append(instanceCheck(t, d, false), el('span','',deviceLabel(d)));
+            box.append(label);
+        }
+    }
+    for (const p of selected.values())
+        box.append(projectView(t, p, instanceCheck(t, {id:p.deviceId, name:p.name}, true)));
+    if (!box.childElementCount)
+        box.append(el('span','hint', currentUser.canEdit ? '暂无可选工程。请启动工程 Server，并由管理员在「构建机」中授权。' : '暂无执行目标'));
+    return box;
 }
 
 function taskView(g, t) {
     const card = el('article', 'task');
     const index = g.tasks.indexOf(t);
-    const addMachine = addChildButton(t.name, '物理机', name => {
-        const s = newServer(name);
-        t.servers.push(s);
-        open.add(s.id);
-    });
     const targets = activeTargets(t);
-    const single = t.singleProjectId ? targets[0] : null;
-    const viewKey = single && currentUser.canRun && t.argumentType && single.project.path?.trim()
-        ? JSON.stringify([t.id, single.project.id, endpointOf(single.server), single.project.path, t.argumentType]) : '';
-    if (viewKey !== displayedSingleKey) {
-        displayedSingleKey = viewKey;
-        if (viewKey) pendingProjectQueries.set(single.project, {task: t, server: single.server, viewKey});
-    }
-    const settings = button('单任务设置', () => singleTaskSettings(t), 'mini');
-    const controls = actions(t, g.tasks, '任务组', () => {
+    const single = t.instances.length === 1 ? targets[0] : null;
+    const controls = actions(t, g.tasks, '任务', () => {
         const next = g.tasks[Math.min(index, g.tasks.length - 1)];
         if (next) sessionStorage.setItem('rpc-task-' + g.id, next.id);
-    }, t.singleProjectId ? [settings] : [settings, addMachine]);
+    });
     card.append(wrap('row taskhead', el('h2', 'task-title', t.name), controls, status(t.id, 'task'),
-        wrap('task-buttons', runButton(t.singleProjectId ? '刷新' : '刷新全部', t, single?.project, 'refresh', null, !targets.length),
-            runButton(t.singleProjectId ? '执行' : '执行全部', t, single?.project, 'run', null, !targets.length))));
+        wrap('task-buttons', runButton(t.instances.length === 1 ? '刷新' : '刷新全部', t, single?.project, 'refresh', null, !targets.length),
+            runButton(t.instances.length === 1 ? '执行' : '执行全部', t, single?.project, 'run', null, !targets.length))));
     const box = el('div', 'body');
     card.append(box);
     const layout = wrap('parameter-layout', wrap('pane-title', icon('settings'), '任务参数'), taskParameterBar(t));
     box.append(layout);
-    if (parameterPanels.get(t) === 'task') {
+    if (parameterPanels.get(t) === 'task' && catalogFor(t)?.types && !catalogFor(t)?.error) {
         const params = el('div', 'params task-fields');
         params.id = 'taskFields';
         for (const field of editableTaskFields(t))
@@ -917,9 +919,7 @@ function taskView(g, t) {
     const targetsPane = wrap('targets-pane', wrap('pane-title', icon('server'), '执行目标',
         el('small', '', targets.length + ' 个工程')));
     box.append(targetsPane);
-    if (single) targetsPane.append(projectView(t, single.server, single.project));
-    else if (t.singleProjectId) targetsPane.append(el('span', 'hint error', '选定的工程不存在，请重新设置执行目标。'));
-    else targetsPane.append(itemList('machines', t.name, '物理机', t.servers.map(s => serverView(t, s))));
+    targetsPane.append(instancePicker(t));
     return card;
 }
 function parameterRow(field) {
@@ -972,26 +972,21 @@ function parameterRow(field) {
     return wrap(field.backendOnly ? 'field backend-field' : 'field', check, label, editor);
 }
 
-function treeFold(id, name, addressText, onExpand) {
+function treeFold(id, name) {
     const control = button(name, () => {
         const expanding = !open.has(id);
         if (expanding) open.add(id); else open.delete(id);
         render();
-        if (expanding) onExpand?.();
     }, 'fold tree-fold');
     control.setAttribute('aria-expanded', String(open.has(id)));
     control.replaceChildren(el('span', 'node-name', name));
-    if (addressText && addressText !== name) {
-        control.append(' ', el('span', 'machine-address', addressText));
-        control.title = name + ' · ' + addressText;
-    }
     return control;
 }
 
 function itemHeader(kind, ...children) {
     const row = wrap('row item-head ' + kind, ...children);
     row.addEventListener('click', e => {
-        if (!e.target.closest('button, .item-actions')) row.querySelector('.tree-fold').click();
+        if (!e.target.closest('button, input, .item-actions')) row.querySelector('.tree-fold').click();
     });
     return row;
 }
@@ -1007,72 +1002,19 @@ function paintConnections(machines) {
         const state = online === true ? 'online' : online === false ? 'offline' : 'unknown';
         if (dot.dataset.state === state) continue;
         dot.dataset.state = state;
-        dot.title = online === true ? '物理机在线' : online === false ? '物理机离线' : '物理机连接状态待确认';
+        dot.title = online === true ? '构建机在线' : online === false ? '构建机离线' : '构建机连接状态待确认';
         dot.setAttribute('aria-label', dot.title);
     }
 }
-function serverView(t, s) {
-    const box = el('section', 'endpoint');
-    const addr = address(s);
-    const changeAddress = button('修改地址', () => dialog('修改物理机地址', [['IP:端口', addr]], text => {
-        Object.assign(s, parseAddress(text.trim()));
-        changed();
-        render();
-    }), 'mini');
-    const machine = treeFold(s.id, s.name, addr);
-    machine.prepend(machineIndicator(s));
-    const addProject = button('添加工程实例', () => {
-        const controls = dialog('添加工程实例', [['工程实例名称', ''], ['工程路径', '']], (name, path) => {
-            if (!name.trim()) throw Error('请填写工程实例名称。');
-            s.projects.push({...newProject(name.trim()), path: path.trim()});
-            open.add(s.id);
-            changed();
-            render();
-        }, '添加');
-        projectPathPicker(controls[1], s);
-    }, 'mini', '向' + s.name + '添加工程实例');
-    box.append(itemHeader('machine-head', machine, status(s.id, 'connection'),
-        actions(s, t.servers, '物理机', null, [changeAddress, addProject])));
-    if (!open.has(s.id))
-        return box;
-    box.append(itemList('projects', s.name, '工程实例', s.projects.map(p => projectView(t, s, p))));
-    return box;
-}
-function projectView(t, s, p) {
-    const single = !!t.singleProjectId;
+function projectView(t, p, check) {
+    const single = t.instances.length === 1;
     const project = el('div', single ? 'project single-target' : 'project');
-    const editPath = () => {
-        const [input] = dialog('修改工程路径 · ' + p.name, [['工程路径', p.path]], value => {
-            const next = value.trim();
-            if (!next) throw Error('请选择或填写构建机上的工程路径。');
-            if (p.path === next) return;
-            p.path = next;
-            changed();
-            render();
-        });
-        projectPathPicker(input, s);
-    };
-    const pathClass = p.path ? 'project-path' : 'project-path missing';
-    const path = el('span', pathClass, p.path || '未设置工程路径');
-    path.title = p.path || '';
+    const title = address(p);
     if (single) {
-        const machine = el('span', 'machine-address', address(s));
-        machine.title = s.name;
-        const edit = button('⚙', () => editSingleTarget(s, p), 'mini more', '修改目标 · ' + p.name);
-        edit.setAttribute('aria-label', edit.title);
-        edit.setAttribute('aria-haspopup', 'dialog');
-        edit.setAttribute('aria-controls', 'dialog');
-        project.append(wrap('row item-head single-project-head',
-            el('span', 'node-name', p.name), wrap('project-identity', machineIndicator(s), machine, path), currentUser.canEdit && wrap('item-actions', edit)));
+        project.append(wrap('row item-head single-project-head', check, machineIndicator(p), el('span','node-name',title)));
     } else {
-        const fold = treeFold(p.id, p.name, null, () => {
-            if (!currentUser.canRun) return;
-            pendingProjectQueries.set(p, { task: t, server: s });
-            flushProjectQueries();
-        });
-        project.append(itemHeader('projecthead', wrap('project-identity', fold, path), status(p.id, 'project'),
-            actions(p, s.projects, '工程', null, [button('修改路径', editPath, 'mini')]),
-            runButton('执行', t, p, 'run')));
+        const fold = treeFold(p.id, title);
+        project.append(itemHeader('projecthead',wrap('project-identity',check,machineIndicator(p),fold),status(p.id,'project'),runButton('执行',t,p,'run')));
     }
     if (single || open.has(p.id)) {
         for (const [operation, label] of [['describe', '远程函数'], ['query', '环境变量']]) {
@@ -1088,53 +1030,16 @@ function projectView(t, s, p) {
     return project;
 }
 const refreshing = new WeakSet();
-function flushProjectQueries() {
-    for (const [project, { task, server, viewKey }] of pendingProjectQueries) {
-        const visible = viewKey ? viewKey === displayedSingleKey : open.has(project.id);
-        if (!visible || (task.singleProjectId && task.singleProjectId !== project.id)) {
-            pendingProjectQueries.delete(project);
-            continue;
-        }
-        if (submittingProjectQueries.has(project) || refreshing.has(task) ||
-            activity.jobs.some(j => !j.done && j.project === project.id)) continue;
-        if (!task.argumentType || !project.path?.trim()) {
-            pendingProjectQueries.delete(project);
-            notice('请先选择任务参数类型并填写工程路径。');
-            continue;
-        }
-        const saved = savedTask(task);
-        const machine = saved?.servers.find(s => s.id === server.id);
-        if (viewKey && saved?.singleProjectId !== project.id) continue;
-        if (saved?.argumentType !== task.argumentType || (saved?.singleProjectId && saved.singleProjectId !== project.id) ||
-            !machine || endpointOf(machine) !== endpointOf(server) ||
-            machine.projects.find(p => p.id === project.id)?.path !== project.path) {
-            if (viewKey) continue; // Wait for the selected target to be saved.
-            pendingProjectQueries.delete(project);
-            notice('请先保存工程配置，再展开刷新。');
-            continue;
-        }
-        pendingProjectQueries.delete(project);
-        const seq = generation;
-        const fields = editableTaskFields(task).filter(f => !f.backendOnly && saved.fields.some(old =>
-            sameField(old, f) && (old.enabled !== f.enabled || old.text !== f.text)));
-        submittingProjectQueries.add(project);
-        api('jobs', 'POST', { revision, task: task.id, project: project.id, operation: 'query', fields })
-            .then(() => { if (seq === generation) return poll(); })
-            .catch(e => { if (seq === generation) notice(e.message, true); })
-            .finally(() => submittingProjectQueries.delete(project));
-    }
-}
-
 function runButton(label, t, p, operation, method = null, disabled = false) {
     const n = button(label, async () => {
-        const discover = operation === 'refresh' && currentUser.canEdit;
+        const discover = operation === 'refresh';
         if (discover && refreshing.has(t)) return;
         if (discover) refreshing.add(t);
         const seq = generation;
         try {
             if (discover) {
                 paint();
-                await save();
+                if (currentUser.canEdit) await save();
                 if (seq !== generation || !await queryTypes(t) || !t.argumentType) return;
             }
             let fields;
@@ -1142,7 +1047,6 @@ function runButton(label, t, p, operation, method = null, disabled = false) {
             else fields = runDrafts.get(t)?.filter((f, i) => f.enabled !== t.fields[i].enabled || f.text !== t.fields[i].text);
             if (seq !== generation) return;
             await api('jobs', 'POST', { revision, task: t.id, project: p?.id ?? null, operation, method, fields });
-            if (p && pendingProjectQueries.get(p)?.viewKey) pendingProjectQueries.delete(p);
             await poll();
         } finally {
             if (discover) { refreshing.delete(t); if (seq === generation) paint(); }
@@ -1192,12 +1096,12 @@ function paintStatus(n, jobs) {
 
 function paintCatalog(n, jobs) {
     const task = group()?.tasks.find(t => t.id === n.dataset.task);
-    const server = task?.servers.find(s => s.projects.some(p => p.id === n.dataset.catalog));
+    const server = task?.instances.find(p => p.id === n.dataset.catalog);
     if (!server) return;
-    const project = server.projects.find(p => p.id === n.dataset.catalog);
+    const project = server;
     const url = endpointOf(server);
-    const rows = jobs.filter(j => j.project === project.id && j.argumentType === task.argumentType && j.path === project.path &&
-        (j.sourceUrl ? j.sourceUrl === url : url && j.endpoint === new URL(url).host));
+    const rows = jobs.filter(j => j.project === project.id && j.argumentType === task.argumentType &&
+        j.endpoint === url);
     const functions = n.dataset.section === 'describe';
     const row = functions ? rows.findLast(j => j.methods != null) : rows.findLast(j => j.hasResult || j.result != null);
     const data = functions ? row?.methods : row?.result;
@@ -1209,12 +1113,14 @@ function paintCatalog(n, jobs) {
         for (const name of data || [])
             n.append(wrap('row methodrow', el('span', 'method grow', name), runButton('执行', task, project, 'run', name)));
     } else if (data != null) {
-        const result = JSON.parse(data);
-        for (const [name, value] of Object.entries(result || {})) {
+        const entries = Object.entries(JSON.parse(data) || {});
+        if (entries.length) n.append(el('div','environment-heading','环境变量'));
+        for (const [name, value] of entries) {
             const field = el('input');
             field.readOnly = true;
             field.ariaLabel = name;
-            field.value = typeof value === 'string' ? value : JSON.stringify(value);
+            field.value = value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
+            field.placeholder = '未返回值';
             if (/pass(word)?$/i.test(name)) field.type = 'password';
             n.append(wrap('field', el('span', '', name), field));
         }
@@ -1232,17 +1138,15 @@ function paint() {
         const task = group()?.tasks.find(t => t.id === n.dataset.taskId);
         if (n.dataset.operation === 'refresh') {
             const available = task && configuredTargets(task).some(({project}) => !jobs.some(j => !j.done && j.project === project.id));
-            n.disabled = !currentUser.canRun || refreshing.has(task) || (!currentUser.canEdit && !task?.argumentType) || !available;
-            n.title = !available ? '当前没有已填写路径的空闲工程' : currentUser.canEdit ?
-                '更新参数类型，并刷新已选类型的空闲工程' : '刷新已填写路径的空闲工程';
+            n.disabled = !currentUser.canRun || !!catalogFor(task)?.loading || refreshing.has(task) || (!currentUser.canEdit && !task?.argumentType) || !available;
+            n.title = !available ? '当前没有可用的空闲工程' : currentUser.canEdit ?
+                '更新参数类型，并刷新已选类型的空闲工程' : '刷新可用的空闲工程';
             continue;
         }
         const targets = task ? activeTargets(task).map(x => x.project).filter(p => !n.dataset.projectId || p.id === n.dataset.projectId) : [];
         const catalog = catalogFor(task);
-        const missingPaths = targets.some(p => !p.path?.trim());
-        n.disabled = !currentUser.canRun || n.dataset.invalid === 'true' || !task?.argumentType || !targets.length || missingPaths ||
-            (catalog?.types && !selectedType(catalog.types, task.argumentType)) ||
-            (catalog?.loading && targets.some(p => p.id === catalog.loading)) ||
+        n.disabled = !catalog?.types || !!catalog.error || !currentUser.canRun || n.dataset.invalid === 'true' || !task?.argumentType || !targets.length ||
+            !selectedType(catalog.types, task.argumentType) ||
             jobs.some(j => !j.done && (j.task === n.dataset.run || j.project === n.dataset.run));
     }
     const logs = activity.logs.filter(l => (!clearBefore || l.time > clearBefore) && (!$('groupFilter').value || l.group === $('groupFilter').value) && (!$('level').value || l.level === $('level').value));
@@ -1265,11 +1169,15 @@ async function poll() {
     polling = true;
     const seq = generation;
     try {
-        const result = await api('activity');
+        const [result, next] = await Promise.all([api('activity'),api('devices')]);
         if (seq === generation) {
             activity = result;
+            if (JSON.stringify(devices) !== JSON.stringify(next)) {
+                devices = next;
+                if (!$('devicesPage').hidden) drawDevices();
+                if (!$('dialog').open && !$('tasks').contains(document.activeElement)) render();
+            }
             paint();
-            flushProjectQueries();
         }
     }
     catch (err) {

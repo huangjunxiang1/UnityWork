@@ -5,37 +5,27 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-sealed class UnityRunner(string projectBaseDirectory)
+sealed class UnityRunner(string root)
 {
     delegate Task<JsonNode?> Call(string op, string? method = null);
 
     public async Task Run(Invocation request, Func<Update, Task> emit, CancellationToken token)
     {
         if (request.Operation is not ("types" or "describe" or "run" or "query") ||
-            (request.Operation != "types" && string.IsNullOrWhiteSpace(request.ArgumentType)) ||
-            string.IsNullOrWhiteSpace(request.ProjectPath)) throw new InvalidDataException("请选择有效的操作、参数类型和工程。");
-        var root = Path.GetFullPath(request.ProjectPath, projectBaseDirectory);
-        if (!UnityProjectCatalog.IsProject(root))
+            (request.Operation != "types" && string.IsNullOrWhiteSpace(request.ArgumentType)))
+            throw new InvalidDataException("请选择有效的操作和参数类型。");
+        if (!Directory.Exists(Path.Combine(root, "Assets")) || !File.Exists(Path.Combine(root, "ProjectSettings", "ProjectVersion.txt")))
             throw new InvalidDataException($"找不到 Unity 工程：{root}");
         var dir = Directory.CreateDirectory(Path.Combine(root, "Library", "RpcHost")).FullName;
         using var projectLock = Lock(dir);
-        bool keepWarm = request.Operation != "run";
-        if (!keepWarm)
-        {
-            // Build steps can change code and switch platforms. Release the query editor first.
-            using var background = RegisteredEditor(dir, "background", out var marker);
-            if (background != null)
-            {
-                File.WriteAllText(marker + ".stop", "");
-                await WaitForUnity(background.WaitForExitAsync(token), background, "等待后台编辑器退出");
-            }
-        }
         string[] selected = [];
+        var methodResults = new Dictionary<string, string>();
         async Task Invoke(Call call, int index)
         {
             var method = selected[index];
             await emit(new("progress", method, Index: index, Total: selected.Length));
             var value = await call("invoke", method);
+            if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text)) methodResults[method] = text;
             if (value != null) await emit(new("log", value.ToString()));
         }
         async Task Query(Call call)
@@ -94,7 +84,7 @@ sealed class UnityRunner(string projectBaseDirectory)
             using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var editor = RegisteredEditor(dir, "editor", out var marker) ??
-                (keepWarm ? RegisteredEditor(dir, "background", out marker) : null);
+                RegisteredEditor(dir, "background", out marker);
             var invitation = marker == null ? null : marker + ".pipe";
             Process? process = null;
             string? log = null;
@@ -116,7 +106,7 @@ sealed class UnityRunner(string projectBaseDirectory)
                     foreach (var arg in new[] { "-batchmode", "-projectPath", root, "-logFile", log, "-executeMethod", "UnityRPCWorker.Start" })
                         start.ArgumentList.Add(arg);
                     start.Environment["POWERSHELL_BUILD_PIPE"] = pipeName;
-                    if (keepWarm) start.Environment["UNITY_RPC_OWNER_PID"] = Environment.ProcessId.ToString();
+                    start.Environment["UNITY_RPC_OWNER_PID"] = Environment.ProcessId.ToString();
                     process = Process.Start(start) ?? throw new IOException("无法启动 Unity。");
                 }
                 try
@@ -131,6 +121,8 @@ sealed class UnityRunner(string projectBaseDirectory)
                         throw new IOException(log == null ? "Unity 编辑器已退出，请重新查询。" : $"Unity 启动失败，日志 {log}");
                     }
                     await connected;
+                    // A registered worker belongs to the Server, even if the task itself fails.
+                    retained = process != null && File.Exists(Path.Combine(dir, $"background-{process.Id}.ready"));
                 }
                 finally { startup.Cancel(); }
                 using (var reader = new StreamReader(pipe, Encoding.UTF8, false, 4096, true))
@@ -139,7 +131,9 @@ sealed class UnityRunner(string projectBaseDirectory)
                     await operation(async (op, method) =>
                     {
                         var id = Guid.NewGuid().ToString("N");
-                        var command = new { id, op, type = request.ArgumentType, method, fields = request.Fields };
+                        var command = new { id, op, type = request.ArgumentType, method, fields = request.Fields,
+                            batchUnixSeconds = request.BatchTime.ToUnixTimeSeconds(),
+                            batchOffsetMinutes = (int)request.BatchTime.Offset.TotalMinutes, methodResults };
                         await writer.WriteLineAsync(JsonSerializer.Serialize(command).AsMemory(), token);
                         while (true)
                         {
@@ -159,14 +153,10 @@ sealed class UnityRunner(string projectBaseDirectory)
                     });
                 }
                 pipe.Dispose();
-                if (process != null)
+                if (process != null && !retained)
                 {
-                    retained = keepWarm && File.Exists(Path.Combine(dir, $"background-{process.Id}.ready")) && !process.HasExited;
-                    if (!retained)
-                    {
-                        await WaitForUnity(process.WaitForExitAsync(token), process, "等待 Unity 退出");
-                        if (process.ExitCode != 0) throw new IOException($"Unity 退出码 {process.ExitCode}，日志 {log}");
-                    }
+                    await WaitForUnity(process.WaitForExitAsync(token), process, "等待 Unity 退出");
+                    if (process.ExitCode != 0) throw new IOException($"Unity 退出码 {process.ExitCode}，日志 {log}");
                 }
             }
             finally

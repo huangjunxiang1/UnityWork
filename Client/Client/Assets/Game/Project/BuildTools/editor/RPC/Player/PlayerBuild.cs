@@ -31,7 +31,6 @@ public sealed class PlayerBuilder : UploadArgs
     public CodeRuntime runtime = CodeRuntime.Native;
 
     public ClientMode playMode = ClientMode.OfflinePlayMode;
-    public string resUrl = "";
     public string fallBackResUrl = "";
 
     public ResourceMode rawMode = ResourceMode.Rebuild;
@@ -96,13 +95,17 @@ public sealed class PlayerBuilder : UploadArgs
     }
 
     [RPC(2)]
-    static string Build_Player(PlayerBuilder args)
+    static async System.Threading.Tasks.Task<string> Build_Player(PlayerBuilder args)
     {
         try
         {
             if (SSetting.CoreSetting.Debug != args.debug ||
                 PlayerSettings.GetScriptingDefineSymbols(CurrentTarget).Split(';').Contains(SSetting.CoreSetting.DebugEnableString) != args.debug)
                 throw new InvalidOperationException("DebugEnable 与打包参数不一致。请选择 PrepareBuild 和 Build_Player，或使用当前已编译的调试设置。");
+            if (args.rawMode == ResourceMode.Rebuild)
+                args.rawVersion = await args.ResourceVersion(ResourcePackageName.Raw, args.rawVersion);
+            if (args.resMode == ResourceMode.Rebuild)
+                args.resVersion = await args.ResourceVersion(ResourcePackageName.Res, args.resVersion);
             return Build(args);
         }
         finally { RestoreDefines(); }
@@ -121,7 +124,7 @@ public sealed class PlayerBuilder : UploadArgs
     [RPC(3)]
     static async System.Collections.Generic.IAsyncEnumerable<string> Up_Player(PlayerBuilder args)
     {
-        if (string.IsNullOrWhiteSpace(args.url))
+        if (string.IsNullOrWhiteSpace(args.uploadHost))
         {
             yield return "未配置上传地址，跳过资源和客户端上传。";
             yield break;
@@ -135,13 +138,14 @@ public sealed class PlayerBuilder : UploadArgs
             .OrderByDescending(d => d.Name, StringComparer.Ordinal).FirstOrDefault() : null;
         if (build == null) throw new InvalidOperationException($"未找到成功构建的 {target} {version}，请先执行 Build_Player。");
         var destination = $"{target}/{version}/{build.Name}";
-        if (!string.IsNullOrEmpty(args.path)) destination = args.path.TrimEnd('/') + "/" + destination;
-        var connect = BuildTransfer.ConnectionFactory(args.upmethod, args.url, args.user, args.pass, args.sshKey, destination, 1);
+        if (!string.IsNullOrEmpty(args.uploadPath)) destination = args.uploadPath.TrimEnd('/') + "/" + destination;
+        var connect = BuildTransfer.ConnectionFactory(args.uploadMethod, args.uploadHost, args.username, args.password, args.sshKey, destination, 1);
         // Older receipts contain only the player filename.
         var receipt = File.ReadAllLines(build.FullName + ".complete");
         if (receipt.Length == 0) throw new InvalidDataException("构建记录为空。");
         var fileName = receipt[0];
         bool android = target == BuildTarget.Android;
+        var cleanup = new System.Collections.Generic.List<Action>();
         foreach (var line in receipt.Skip(1))
         {
             var parts = line.Split('=');
@@ -149,11 +153,21 @@ public sealed class PlayerBuilder : UploadArgs
                 !Enum.IsDefined(typeof(ResourcePackageName), package) || !Version.TryParse(parts[1], out _))
                 throw new InvalidDataException($"构建记录中的资源版本无效：{line}");
             yield return $"上传重建资源 {package} {parts[1]}";
-            await foreach (var message in BuilderTools.UploadBundlesAsync(args, package, parts[1]))
+            await foreach (var message in BuilderTools.UploadBundlesAsync(args, package, parts[1], deferredCleanup: cleanup))
                 yield return $"[{package}] {message}";
         }
         yield return $"准备上传 {build.FullName} 到 {destination}";
         var name = await System.Threading.Tasks.Task.Run(() => PlayerUpload.PublishPlayer(build, fileName, android, connect));
+        if (cleanup.Count > 0)
+        {
+            // A later Up_Player retry should only need the retained player.
+            var record = build.FullName + ".complete";
+            var tmp = record + "." + Guid.NewGuid().ToString("N");
+            File.WriteAllLines(tmp, new[] { fileName });
+            File.Replace(tmp, record, null);
+            foreach (var remove in cleanup) await System.Threading.Tasks.Task.Run(remove);
+            yield return "已清理本次上传的本地资源版本";
+        }
         yield return $"上传完成 {destination}/{name}";
     }
 
@@ -190,7 +204,7 @@ public sealed class PlayerBuilder : UploadArgs
             throw new ArgumentException("客户端仅支持 HostPlayMode 或 OfflinePlayMode。");
         if (args.playMode == ClientMode.HostPlayMode)
         {
-            ValidateUrl(args.resUrl);
+            ValidateUrl(args.downloadUrl);
             if (!string.IsNullOrWhiteSpace(args.fallBackResUrl)) ValidateUrl(args.fallBackResUrl);
         }
         using var packages = new BuiltinPackages();
@@ -287,7 +301,7 @@ public sealed class PlayerBuilder : UploadArgs
                 start.Debug = args.debug;
                 start.Runtime = args.runtime;
                 start.playMode = args.playMode == ClientMode.HostPlayMode ? EPlayMode.HostPlayMode : EPlayMode.OfflinePlayMode;
-                start.resUrl = args.resUrl;
+                start.resUrl = args.downloadUrl;
                 start.fallBackResUrl = args.fallBackResUrl;
                 if (PrefabUtility.IsPartOfPrefabInstance(start)) PrefabUtility.RecordPrefabInstancePropertyModifications(start);
                 EditorSceneManager.MarkSceneDirty(scene);

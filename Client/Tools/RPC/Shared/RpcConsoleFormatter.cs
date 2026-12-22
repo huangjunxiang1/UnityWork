@@ -95,12 +95,13 @@ sealed class RpcConsoleFormatter() : ConsoleFormatter("rpc")
             var listen = cli["listen"];
             if (listen == null)
             {
-                var value = cli["port"] ?? (portKey != "RpcWebPort" ? Environment.GetEnvironmentVariable("UNITY_RPC_PORT") : null);
+                var value = cli["port"];
                 if (!int.TryParse(value ?? RpcNetwork.Port(portKey).ToString(), out var port) || port is < 1 or > 65535)
                     throw new ArgumentException("启动端口必须是 1 到 65535 之间的整数。");
-                listen = new UriBuilder("http", cli["host"] ?? "0.0.0.0", port).Uri.GetLeftPart(UriPartial.Authority);
+                listen = new UriBuilder("https", cli["host"] ?? "0.0.0.0", port).Uri.GetLeftPart(UriPartial.Authority);
             }
             var address = new UriBuilder(listen);
+            if (address.Scheme != "https") throw new ArgumentException("工作台仅支持 HTTPS");
             while (true)
             {
                 // Windows can allow a wildcard listener to overlap an existing interface-specific listener.

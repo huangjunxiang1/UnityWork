@@ -7,26 +7,14 @@ using static BuildTransfer;
 
 internal static class BundleUpload
 {
-    internal static async IAsyncEnumerable<string> Run(string directory, int lanes, Func<Remote> connect)
+    internal static async IAsyncEnumerable<string> Run(string directory, int lanes, Func<Remote> connect, List<Action> deferredCleanup = null)
     {
         var root = new DirectoryInfo(directory);
-        var files = await Task.Run(() =>
-        {
-            var collected = CollectFiles(root);
-            // 旧构建或从 YooAsset 窗口直接生成的版本也可能包含报告。
-            collected.RemoveAll(file =>
-            {
-                if (!YooAssetPackageBuilder.IsBuildReport(file.Name)) return false;
-                File.Delete(file.LocalPath);
-                return true;
-            });
-            return collected;
-        }).ConfigureAwait(false);
-        if (files.Count == 0)
-        {
-            yield return "版本目录为空，无待传文件";
-            yield break;
-        }
+        if (!Version.TryParse(root.Name, out _)) throw new InvalidDataException("资源版本目录无效");
+        var snapshot = await Task.Run(() => CollectFiles(root)).ConfigureAwait(false);
+        var files = snapshot.Where(f => !YooAssetPackageBuilder.IsBuildReport(f.Name)).ToList();
+        if (!files.Any(f => f.Name.EndsWith(".version", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("资源包缺少版本文件，已停止上传。");
 
         var sessions = new Remote[Math.Min(lanes, files.Count)];
         var pending = new List<FileEntry>();
@@ -47,23 +35,20 @@ internal static class BundleUpload
                         bool exists = entries.TryGetValue(Path.GetFileName(file.Name), out bool isFile);
                         if (exists && !isFile)
                             throw new IOException($"远端同名条目不是普通文件: {file.Name}");
-                        if (exists && !file.Name.EndsWith(".version", StringComparison.OrdinalIgnoreCase))
-                            File.Delete(file.LocalPath);
-                        else
+                        if (!exists || file.Name.EndsWith(".version", StringComparison.OrdinalIgnoreCase))
                             pending.Add(file);
                         scanned++;
                     }
                 }).ConfigureAwait(false);
                 if (progress.ElapsedMilliseconds >= 1000)
                 {
-                    yield return $"已比对 {scanned}/{files.Count}，已移除本地同名文件 {scanned - pending.Count}";
+                    yield return $"已比对 {scanned}/{files.Count}，已跳过远端同名文件 {scanned - pending.Count}";
                     progress.Restart();
                 }
             }
 
             long total = pending.Sum(file => file.Size);
-            yield return $"文件名比对完成：已移除本地同名文件 {files.Count - pending.Count}，待上传 {pending.Count} 个，共 {total:N0} 字节";
-            if (pending.Count == 0) yield break;
+            yield return $"文件名比对完成：已跳过远端同名文件 {files.Count - pending.Count}，待上传 {pending.Count} 个，共 {total:N0} 字节";
 
             int completed = 0;
             long bytes = 0;
@@ -86,6 +71,26 @@ internal static class BundleUpload
         finally
         {
             foreach (var session in sessions) session?.Dispose();
+        }
+
+        // Only a fully consumed, successful transfer reaches this point.
+        void Cleanup()
+        {
+            var current = CollectFiles(root);
+            var sizes = snapshot.ToDictionary(f => f.Name, f => f.Size, StringComparer.Ordinal);
+            if (current.Count != snapshot.Count || current.Any(f => !sizes.TryGetValue(f.Name, out var size) || size != f.Size))
+                throw new IOException($"上传后目录已变化，保留本地文件：{root.FullName}");
+            foreach (var file in current) File.Delete(file.LocalPath);
+            foreach (var child in root.GetDirectories("*", SearchOption.AllDirectories).OrderByDescending(d => d.FullName.Length))
+                child.Delete();
+            root.Delete();
+            File.Delete(root.FullName + ".player");
+        }
+        if (deferredCleanup != null) deferredCleanup.Add(Cleanup);
+        else
+        {
+            await Task.Run(Cleanup).ConfigureAwait(false);
+            yield return $"已清理本地资源版本 {root.FullName}";
         }
     }
 

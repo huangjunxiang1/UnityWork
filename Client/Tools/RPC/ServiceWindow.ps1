@@ -55,7 +55,7 @@ public static class ServiceConsole {
         }
         $folder = $folder.Parent
     }
-    $key = if ($Name -eq 'web') { 'RpcWebPort' } else { 'RpcPort' }
+    $key = 'RpcWebPort'
     if (!$folder) { throw 'Repository.config not found' }
     if (!$settings.ContainsKey($key)) { throw "Missing $key in Repository.config" }
     $ports = $settings[$key]
@@ -64,7 +64,13 @@ public static class ServiceConsole {
     $null = Get-Command dotnet.exe
 
     $listeners = @(Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in $ports })
-    $owners = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
+    $owners = @(if ($Name -eq 'web') {
+        @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
+    } else {
+        @(Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'" | Where-Object {
+            $_.CommandLine -and $_.CommandLine.Contains($entry)
+        } | Select-Object -ExpandProperty ProcessId)
+    })
     if ($owners.Count -gt 1) { throw "Ports $ports are in use by different processes." }
     if ($owners.Count) {
         $id = $owners[0]
@@ -84,7 +90,7 @@ public static class ServiceConsole {
     $exe = 'dotnet.exe'
     $arguments = if (Test-Path -LiteralPath $entry) { '"' + $entry + '"' }
     else { 'run --no-launch-profile --project "' + $PSScriptRoot + '\' + $(if ($Name -eq 'web') { 'WebServer' } else { 'RpcServer' }) + '" -c Release --' }
-    $arguments = @($arguments,'--config',('"' + $PSScriptRoot + '\config.json"'),'--port',"$ports",'--manual-window','true')
+    $arguments = @($arguments,'--config',('"' + $PSScriptRoot + '\config.json"'),'--manual-window','true')
     foreach ($value in $extra) { $arguments += '"' + $value.Replace('"','\"') + '"' }
     $tray = [Windows.Forms.NotifyIcon]::new()
     $tray.Icon = [Drawing.SystemIcons]::Application
@@ -113,7 +119,9 @@ public static class ServiceConsole {
     })
     $timer.Start()
     [Windows.Forms.Application]::Run()
-    if ($child.ExitCode -ne 0) { throw "Service exited with code $($child.ExitCode)." }
+    # Windows PowerShell can lose the exit code after an external restart.
+    $code = $child.ExitCode
+    if ($null -ne $code -and $code -notin 0, -1, -1073741510) { throw "Service exited with code $code." }
 } catch {
     if ($window) { Show-ServiceConsole }
     Write-Host $_ -ForegroundColor Red

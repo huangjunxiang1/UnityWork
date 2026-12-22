@@ -42,7 +42,11 @@ sealed class LocalAccountStore(string configPath, Func<List<Group>> workspaceGro
             }
             if (currentFormat) return;
             if (!list.Any(a => SameName(a.Username, AdminName)))
-                list.Insert(0, NewAccount(AdminName, "11111111", AccountRole.Operator, true, [], []));
+            {
+                var initial = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+                list.Insert(0, NewAccount(AdminName, initial, AccountRole.Operator, true, [], []));
+                Console.WriteLine($"首次登录 admin，初始密码 {initial}，请立即修改。");
+            }
             if (!list.Any(a => a.IsGuest))
                 list.Add(new(Guid.Empty, "游客", "", AccountRole.Runner, Guid.NewGuid(), false, [], []));
             Write(list);

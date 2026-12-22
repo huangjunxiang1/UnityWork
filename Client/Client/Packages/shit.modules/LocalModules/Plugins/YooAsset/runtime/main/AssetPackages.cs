@@ -120,7 +120,7 @@ public static class AssetPackages
             return $"{bytes / (float)(1024 * 1024 * 1024):0.00#}GB";
         return $"{bytes / (float)(1024 * 1024):0.00#}MB";
     }
-    private static string GetPackageUrl(string baseUrl, ResourcePackageName name)
+    public static string GetPackageUrl(string baseUrl, ResourcePackageName name)
     {
         string root = $"{baseUrl.TrimEnd('/')}/{name}/";
         if (name == ResourcePackageName.Raw) return root;

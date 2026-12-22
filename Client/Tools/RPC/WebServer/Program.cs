@@ -18,15 +18,24 @@ async Task StartService(string path, string listen)
         if (!root.TryGetProperty("groups", out var groups)) throw new InvalidDataException("网页服务需要包含工程组的 config.json。");
         if (root.EnumerateObject().Any(p => p.Name.Equals("account", StringComparison.OrdinalIgnoreCase))) store.MigrateAccount(accounts);
         bool Missing(JsonElement row) => !row.TryGetProperty("id", out _) ||
-            new[] { "tasks", "servers", "projects" }.Any(k => row.TryGetProperty(k, out var children) && children.EnumerateArray().Any(Missing));
+            new[] { "tasks", "instances" }.Any(k => row.TryGetProperty(k, out var children) && children.EnumerateArray().Any(Missing));
         if (groups.EnumerateArray().Any(Missing)) store.Change(_ => { });
     }
     accounts.Initialize();
     var builder = WebApplication.CreateBuilder(args);
     builder.Services.AddSingleton(store);
     builder.Services.AddSingleton(_ => new RpcDispatcher(path));
-    builder.Services.AddSingleton<MachineHeartbeat>();
-    builder.Services.AddHostedService(sp => sp.GetRequiredService<MachineHeartbeat>());
+    var directory = RpcProtocol.IdentityDirectory(path);
+    using var certificate = RpcIdentity.Certificate(directory, true);
+    Console.WriteLine($"工作台公钥指纹 {RpcIdentity.Fingerprint(certificate)}");
+    Console.WriteLine($"工作台证书 {Path.Combine(directory, "web.cer")}");
+    builder.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(tls => {
+        tls.ServerCertificate = certificate;
+        tls.ClientCertificateMode = Microsoft.AspNetCore.Server.Kestrel.Https.ClientCertificateMode.AllowCertificate;
+        // TLS proves possession. Unregistered self-signed devices can only request pairing.
+        tls.ClientCertificateValidation = (cert, _, _) => cert.NotBefore.ToUniversalTime() <= DateTime.UtcNow &&
+            cert.NotAfter.ToUniversalTime() > DateTime.UtcNow;
+    }));
     RpcConsoleFormatter.Configure(builder.Logging);
     builder.WebHost.UseUrls(listen);
     builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 4 * 1024 * 1024);
@@ -54,7 +63,7 @@ async Task StartService(string path, string listen)
     });
     var access = new Access(accounts);
     var dispatcher = app.Services.GetRequiredService<RpcDispatcher>();
-    var heartbeat = app.Services.GetRequiredService<MachineHeartbeat>();
+
     var jobs = new JobBoard(store, services, dispatcher, app.Logger, app.Lifetime.ApplicationStopping);
     app.Use(async (ctx, next) =>
     {
@@ -83,6 +92,15 @@ async Task StartService(string path, string listen)
         }
     });
     app.UseRateLimiter();
+    app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15), KeepAliveTimeout = TimeSpan.FromSeconds(15) });
+    app.MapGet("/devices/connect", (HttpContext c) => dispatcher.Accept(c, app.Lifetime.ApplicationStopping));
+    app.MapGet("/api/devices", (HttpContext c) => dispatcher.List(Actor(c).Info.IsAdmin));
+    app.MapPost("/api/devices/{id}/{action}", (HttpContext c, string id, string action) => {
+        if (action == "approve" && accounts.Authenticate(Actor(c).Username, "11111111") != null)
+            throw new ApiError(403, "请先在账号管理中修改初始密码，再授权设备。");
+        dispatcher.Decide(id, action);
+        return Results.NoContent();
+    }).AddEndpointFilter(Require(u => u.IsAdmin));
     foreach (var (route, file, mime) in new[] { ("/", "index.html", "text/html; charset=utf-8"), ("/app.js", "app.js", "text/javascript"), ("/style.css", "style.css", "text/css") })
     {
         app.MapGet(route, () => Results.Stream(Assembly.GetExecutingAssembly().GetManifestResourceStream("web/" + file)!, mime));
@@ -92,6 +110,25 @@ async Task StartService(string path, string listen)
         var user = access.Session(c)?.Info;
         return new { service = "UnityRPC-Web", authenticated = user != null, username = user?.Username, user };
     });
+    app.MapPost("/login", async (HttpContext c) =>
+    {
+        var request = c.Request;
+        if (!request.IsHttps || !string.Equals(request.Headers.Origin.ToString(),
+                "https://" + request.Host.Value, StringComparison.OrdinalIgnoreCase))
+            return Results.StatusCode(403);
+        if (!request.HasFormContentType) return Results.StatusCode(415);
+        var fields = await request.ReadFormAsync(c.RequestAborted);
+        try
+        {
+            c.Request.Headers["X-RPC-Tab"] = fields["tab"].ToString();
+            access.Login(c, new Login(fields["username"].ToString(), fields["password"].ToString()));
+            return Results.Redirect("/");
+        }
+        catch (ApiError e) when (e.Status is 400 or 401)
+        {
+            return Results.Redirect("/?login=failed");
+        }
+    }).RequireRateLimiting("login");
     app.MapPost("/api/login", (HttpContext c, Login form) => { access.Login(c, form); return Results.NoContent(); }).RequireRateLimiting("login");
     app.MapPost("/api/guest", (HttpContext c) => { access.LoginGuest(c); return Results.NoContent(); }).RequireRateLimiting("login");
     app.MapPost("/api/logout", (HttpContext c) => { access.Logout(c); return Results.NoContent(); });
@@ -141,39 +178,39 @@ async Task StartService(string path, string listen)
         foreach (var g in groups)
             foreach (var t in g.Tasks)
                 services.LoadFields(g.Id, t, user.CanEdit);
-        return new { groups, revision, defaultHost = RpcNetwork.Host, defaultPort = RpcNetwork.Port("RpcPort") };
+        return new { groups, revision };
     });
-    app.MapPost("/api/servers/{id:guid}/projects", async (HttpContext c, Guid id, DiscoveryRequest request, CancellationToken token) =>
+    app.MapPost("/api/tasks/{id:guid}/types", async (HttpContext c, Guid id, TypeRequest request, CancellationToken token) =>
     {
         var (cfg, revision) = store.Read();
-        if (revision != request.Revision) throw new ApiError(409, "配置已修改，请刷新页面后再选择工程。");
+        if (revision != request.Revision) throw new ApiError(409, "配置已修改，请重新加载工作台。");
         var user = Actor(c).Info;
-        var source = (from g in cfg.Groups from t in g.Tasks where user.Sees(g.Id, t.Id)
-                      from s in t.Servers where s.Id == id select (Group: g, Task: t, Server: s)).FirstOrDefault();
-        if (source.Server == null) throw new ApiError(404, "物理机不存在。");
-        return await jobs.DiscoverProjects(source.Group, source.Task, source.Server, request, user, ClientIp(c), token);
-    }).AddEndpointFilter(Require(u => u.CanEdit));
-    app.MapPost("/api/projects/{id:guid}/types", async (HttpContext c, Guid id, TypeRequest request, CancellationToken token) =>
-    {
-        var (cfg, revision) = store.Read();
-        if (revision != request.Revision) throw new ApiError(409, "配置已修改，请刷新后再查询。");
-        var user = Actor(c).Info;
-        var source = (from g in cfg.Groups from t in g.Tasks where user.Sees(g.Id, t.Id)
-                      from target in t.ActiveProjects() where target.Project.Id == id
-                      select (Group: g, Task: t, target.Server, target.Project)).FirstOrDefault();
-        if (source.Project == null) throw new ApiError(404, "工程不存在。");
-        if (string.IsNullOrWhiteSpace(source.Project.Path)) throw new ApiError(400, "请先填写构建机上的工程路径。");
-
-        var types = await jobs.QueryTypes(source.Group, source.Task, source.Project, source.Server.Address(), user, ClientIp(c), token);
-        return types.Select(t => new { t.Id, t.Name, fields = t.Defaults.Select(f =>
-            Parameter.From(f.Key, f.Value, t.EnumValues?.GetValueOrDefault(f.Key)) with {
-                Range = t.Ranges?.GetValueOrDefault(f.Key), BackendOnly = t.BackendOnly?.Contains(f.Key) == true }) });
-    }).AddEndpointFilter(Require(u => u.CanEdit));
+        var group = cfg.Groups.FirstOrDefault(g => user.Sees(g.Id, id) && g.Tasks.Any(t => t.Id == id))
+            ?? throw new ApiError(404, "任务不存在。");
+        var task = group.Tasks.Single(t => t.Id == id);
+        services.Invalidate(task);
+        RemoteArgumentType[]? types = null;
+        foreach (var target in task.Instances)
+        {
+            var next = await jobs.QueryTypes(group, task, target, target.DeviceId, user, ClientIp(c), token);
+            if (next.Any(t => t.BackendOnly == null)) throw new ApiError(409, "Unity 未提供字段权限定义。");
+            types = types == null ? next : types.Where(t => next.Any(n => n.Id == t.Id &&
+                JsonSerializer.Serialize(n.Fields()) == JsonSerializer.Serialize(t.Fields()))).ToArray();
+        }
+        if (types == null || types.Length == 0) throw new ApiError(409, "没有可用的共同参数定义，请检查工程实例。");
+        services.Publish(task, types);
+        if (user.CanEdit) return Results.Json(types.Select(t => new { t.Id, t.Name, fields = t.Fields() }));
+        var selected = services.Definition(task) ?? throw new ApiError(409, "工程未提供一致的任务参数定义。");
+        services.Read(group.Id, task).RestoreSchema(task);
+        services.Synchronize(task);
+        task.Fields.RemoveAll(f => f.BackendOnly);
+        return Results.Json(new[] { new { selected.Id, selected.Name, fields = task.Fields } });
+    }).AddEndpointFilter(Require(u => u.CanRun));
     app.MapPut("/api/workspace", (HttpContext c, Edit edit) => new { revision = accounts.SaveWorkspace(Actor(c), store, edit, services) }).AddEndpointFilter(Require(u => u.CanEdit));
     app.MapGet("/api/activity", (HttpContext c) =>
     {
         var user = Actor(c).Info;
-        return Results.Bytes(jobs.Activity(user, heartbeat.VisibleTo(user)), "application/json");
+        return Results.Bytes(jobs.Activity(user, dispatcher.Status(user, store.Read().Config)), "application/json");
     });
     app.MapPost("/api/jobs", (HttpContext c, ActionRequest request) => new { batch = jobs.Start(request, Actor(c).Info, ClientIp(c)) }).AddEndpointFilter(Require(u => u.CanRun));
     app.Lifetime.ApplicationStarted.Register(() => RpcConsoleFormatter.WriteStartupAddress("Web 工作台", listen));
@@ -186,14 +223,18 @@ static string ClientIp(HttpContext c) => c.Connection.RemoteIpAddress is { } ip
 static Account Actor(HttpContext c) => c.Features.Get<Account>() ?? throw new ApiError(401, "请先登录。");
 
 static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Require(Func<AccountInfo, bool> allowed) =>
-    (context, next) => allowed(Actor(context.HttpContext).Info) ? next(context) : throw new ApiError(403, "当前账号没有此操作的权限。");
+    (context, next) => allowed(Actor(context.HttpContext).Info) ? next(context) : throw new ApiError(403, $"当前账号 {Actor(context.HttpContext).Username} 没有此操作的权限。");
 
 sealed record CreateAccount(string Username, string Password, AccountRole? Role, Guid[]? GroupIds, Guid[]? TaskIds);
 sealed record ChangeRole(AccountRole? Role, Guid[]? GroupIds, Guid[]? TaskIds, Guid? Revision);
 sealed record GroupMembers(Guid[] Previous, Guid[] Selected);
 sealed record ChangePassword(string Password);
 sealed record TypeRequest(string Revision);
-sealed record DiscoveryRequest(string Revision, bool Refresh, bool IncludeFullPaths = false);
 sealed record RemoteArgumentType(string Id, string Name, System.Text.Json.Nodes.JsonObject Defaults,
     Dictionary<string, Dictionary<string, string>>? EnumValues = null,
-    Dictionary<string, ParameterRange>? Ranges = null, string[]? BackendOnly = null);
+    Dictionary<string, ParameterRange>? Ranges = null, string[]? BackendOnly = null)
+{
+    public Parameter[] Fields() => Defaults.Select(f =>
+        Parameter.From(f.Key, f.Value, EnumValues?.GetValueOrDefault(f.Key)) with {
+            Range = Ranges?.GetValueOrDefault(f.Key), BackendOnly = BackendOnly!.Contains(f.Key) }).ToArray();
+}

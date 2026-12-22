@@ -10,6 +10,7 @@ sealed record Parameter(string Name, JsonValueKind Kind, string Text, bool Enabl
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ParameterRange? Range = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool BackendOnly = false)
 {
+    public Parameter Stored() => this with { EnumValues = null, Range = null };
     public static Parameter From(string name, JsonNode? value, Dictionary<string, string>? choices = null)
     {
         var kind = value?.GetValueKind() ?? JsonValueKind.Null;
@@ -56,14 +57,7 @@ sealed class BuildTask : Row
     public string ArgumentType { get; set; } = "";
     public List<Parameter> Fields { get; set; } = [];
     public string Methods { get; set; } = "";
-    public List<Connection> Servers { get; set; } = [];
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? SingleProjectId { get; set; }
-
-    public IEnumerable<(Connection Server, Project Project)> ActiveProjects() =>
-        from server in Servers from project in server.Projects
-        where server.Host != RpcNetwork.UnconfiguredHost && (SingleProjectId == null || project.Id == SingleProjectId)
-        select (server, project);
+    public List<Project> Instances { get; set; } = [];
 
     // The workspace gives each job request its own deserialized task.
     public void ApplyRunFields(Parameter[] changes)
@@ -89,7 +83,7 @@ sealed class BuildTask : Row
         foreach (var taskField in Fields)
         {
             var service = Array.Find(services, s => s.Name == taskField.Name && s.Enabled);
-            var field = service == null ? taskField : taskField with { Text = service.Value!, Enabled = true };
+            var field = service == null ? taskField : taskField with { Text = RpcNetwork.Expand(service.Value!), Enabled = true };
             if (!field.Enabled) continue;
             if (field.EnumValues != null || field.Range != null) field.ValidateText(field.Text);
             try { result[field.Name] = field.Value(); }
@@ -99,23 +93,14 @@ sealed class BuildTask : Row
         return result;
     }
 }
-sealed class Connection : Row
-{
-    public required string Host { get; set; }
-    public required int Port { get; set; }
-    public string Scheme { get; set; } = "http";
-    public List<Project> Projects { get; set; } = [];
-    public Uri Address() => new UriBuilder(Scheme, Host.Trim('[', ']'), Port).Uri;
-}
 sealed class Project : Row
 {
-    public string Path { get; set; } = "";
+    public string DeviceId { get; set; } = "";
     public string? Methods { get; set; }
 }
 sealed class Settings
 {
     public int Version { get; init; } = 3;
-    public string? RpcTrustedKey { get; init; }
     public List<Group> Groups { get; set; } = [];
 }
 sealed record Edit(string Revision, List<Group> Groups);
@@ -135,26 +120,14 @@ sealed class Workspace(string path)
         foreach (var group in root["groups"]?.AsArray() ?? [])
         foreach (var task in group!["tasks"]?.AsArray() ?? [])
         {
-            foreach (var server in task!["servers"]?.AsArray() ?? [])
-                foreach (var key in new[] { "host", "port" })
-                    yield return ($"{server!["id"]}/{key}", server, key);
-            foreach (var field in task["fields"]?.AsArray() ?? [])
+            foreach (var field in task!["fields"]?.AsArray() ?? [])
                 yield return ($"{task["id"]}/{field!["name"]}", field, "text");
         }
     }
 
     static JsonNode Resolve(string key, string value)
     {
-        var resolved = RpcNetwork.Expand(value);
-        if (key == "port")
-        {
-            if (int.TryParse(resolved, out var port) && port is > 0 and <= 65535) return JsonValue.Create(port);
-            throw new InvalidDataException($"端口 {value} 无法解析，请检查 Repository.config");
-        }
-        if (key == "host" && resolved.Contains('{'))
-            throw new InvalidDataException($"主机 {value} 无法解析，请检查 Repository.config");
-        if (key == "host" && resolved.Length == 0) resolved = RpcNetwork.UnconfiguredHost;
-        return JsonValue.Create(resolved);
+        return JsonValue.Create(RpcNetwork.Expand(value));
     }
 
     public (Settings Config, string Revision) Read() => Read(null);
@@ -197,6 +170,8 @@ sealed class Workspace(string path)
 
     static byte[] Serialize(Settings config, Dictionary<string, string> references)
     {
+        foreach (var task in config.Groups.SelectMany(g => g.Tasks))
+            task.Fields = task.Fields.Select(f => f.Stored()).ToList();
         var root = JsonSerializer.SerializeToNode(config, Json)!;
         foreach (var (id, node, key) in Endpoints(root))
             if (references.TryGetValue(id, out var value) && JsonNode.DeepEquals(node[key], Resolve(key, value)))
@@ -320,7 +295,8 @@ sealed class Workspace(string path)
             using var writer = LockFile();
             var references = new Dictionary<string, string>();
             var config = Read(references).Config;
-            bool changed = false;
+            bool changed = config.Groups.SelectMany(g => g.Tasks).SelectMany(t => t.Fields)
+                .Any(f => f.EnumValues != null || f.Range != null);
             foreach (var group in config.Groups)
             {
                 services.Migrate(group);
@@ -329,24 +305,22 @@ sealed class Workspace(string path)
                     if (task.BackendRevision.HasValue)
                     {
                         changed |= services.MigrateSnapshot(group.Id, task);
+                        if (task.Fields.Any(f => f.BackendOnly))
+                        {
+                            services.LoadFields(group.Id, task, true);
+                            services.StoreFields(group.Id, task, null);
+                            changed = true;
+                        }
                         continue;
                     }
                     var stored = services.Read(group.Id, task);
                     if (!task.Fields.Any(f => f.BackendOnly) && stored.Parameters.Length == 0) continue;
-                    var approved = stored.Parameters.Length == 0 ? null : task.Servers.SelectMany(s => s.Projects
-                        .Where(p => stored.Targets.Contains(ServiceSettings.Target(task, s, p, stored.Parameters, legacy: true)))
-                        .Select(p => (Server: s, Project: p))).ToArray();
                     task.Fields = task.Fields.Select(f => {
                         var p = stored.Parameters.FirstOrDefault(x => x.Name == f.Name);
                         if (p == null) return f;
                         return f with { BackendOnly = true, Text = f.Enabled ? f.Text : p.Value!, Enabled = true };
                     }).ToList();
-                    var enabled = task.Fields.Where(f => f.BackendOnly && f.Enabled)
-                        .Select(f => new ServiceParameter(Guid.Empty, f.Name, f.Text, f.Kind)).ToArray();
-                    var routeTask = new BuildTask { ArgumentType = task.ArgumentType,
-                        Fields = task.Fields.Select(f => f.BackendOnly ? f with { Enabled = false } : f).ToList() };
-                    var targets = approved?.Select(x => ServiceSettings.Target(routeTask, x.Server, x.Project, enabled)).ToArray();
-                    services.StoreFields(group.Id, task, null, targets);
+                    services.StoreFields(group.Id, task, null);
                     changed = true;
                 }
             }
@@ -376,17 +350,14 @@ sealed class Workspace(string path)
             foreach (var t in g.Tasks)
             {
                 Check(t);
-                var addresses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var s in t.Servers)
+                var devices = new HashSet<string>();
+                foreach (var s in t.Instances)
                 {
                     Check(s);
-                    if (Uri.CheckHostName(s.Host.Trim('[', ']')) == UriHostNameType.Unknown || s.Port is < 1 or > 65535 ||
-                        s.Scheme is not ("http" or "https") || !addresses.Add(s.Address().AbsoluteUri))
-                        throw new ApiError(400, "同一任务的服务器地址必须有效且唯一。");
-                    foreach (var p in s.Projects) Check(p);
+                    if (string.IsNullOrEmpty(s.DeviceId) || (
+                        (!System.Text.RegularExpressions.Regex.IsMatch(s.DeviceId, @"\A[a-f0-9]{64}\z") || !devices.Add(s.DeviceId))))
+                        throw new ApiError(400, "构建机标识无效或同一任务重复选择了同一设备。");
                 }
-                if (t.SingleProjectId.HasValue && !t.ActiveProjects().Any())
-                    throw new ApiError(400, $"任务 {t.Name} 选定的单任务工程不存在。");
             }
         }
     }
