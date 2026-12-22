@@ -1,3 +1,4 @@
+import {isIPv4} from 'node:net';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +7,32 @@ import {startFtp} from './ftp.mjs';
 import {pipeline} from 'node:stream/promises';
 
 const root = fileURLToPath(new URL('./WebRoot',import.meta.url));
-const port = Number(process.argv[2] || 8091);
+function readSettings(dir) {
+  for (;;) {
+    const file = path.join(dir, 'Repository.config');
+    if (fs.existsSync(file)) {
+      const settings = new Map();
+      for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+        const i = line.indexOf('=');
+        if (i > 0) settings.set(line.slice(0,i).trim(), line.slice(i+1).trim());
+      }
+      return settings;
+    }
+    if (dir === path.dirname(dir)) throw Error('Repository.config not found');
+    dir = path.dirname(dir);
+  }
+}
+const settings = readSettings(path.dirname(root));
+const host = settings.get('LanIP');
+if (!host || !isIPv4(host) || host === '0.0.0.0') throw Error('Missing or invalid LanIP in Repository.config');
+function portNumber(arg, key) {
+  const value = Number(arg ?? settings.get(key));
+  if (!Number.isInteger(value) || value < 1 || value > 65535) throw Error('Missing or invalid '+key);
+  return value;
+}
+const port = portNumber(process.argv[2], 'DownloadPort');
+const ftpPort = portNumber(process.argv[3], 'FtpPort');
+if (port === ftpPort) throw Error('DownloadPort and FtpPort must differ');
 fs.mkdirSync(root,{recursive:true});
 if(fs.lstatSync(root).isSymbolicLink()) throw Error('WebRoot 不能是链接');
 
@@ -43,7 +69,7 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
   try {
-    if (req.headers.host!=='127.0.0.1:'+port && req.headers.host!=='localhost:'+port) return send(403,'Invalid host');
+    if (req.headers.host!==host+':'+port && !(port===80 && req.headers.host===host)) return send(403,'Invalid host');
     const key=decodeURIComponent(req.url.split('?')[0]);
     if (!['GET','HEAD'].includes(req.method)) return send(405,'Read only');
     if (key==='/') return send(200,fs.readFileSync(new URL('./index.html',import.meta.url)),'text/html; charset=utf-8');
@@ -72,5 +98,5 @@ const server=http.createServer(async(req,res)=>{
     else res.destroy();
   }
 });
-startFtp(root,resolveFile,Number(process.argv[3] || 2121));
-server.listen(port,'127.0.0.1',()=>console.log('http://127.0.0.1:'+port,root));
+startFtp(root,resolveFile,ftpPort,host,settings.get('MacIP'));
+server.listen(port,host,()=>console.log('http://'+host+':'+port,root));

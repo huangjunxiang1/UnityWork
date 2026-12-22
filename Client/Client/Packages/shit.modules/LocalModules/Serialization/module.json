@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "",
   "displayName": "二进制序列化",
   "description": "通过 DBuffer 在流或字节数组中读写二进制数据。",

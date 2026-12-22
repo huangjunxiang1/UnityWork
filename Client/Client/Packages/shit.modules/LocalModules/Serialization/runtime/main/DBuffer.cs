@@ -1065,7 +1065,9 @@ public class DBuffer : IDisposable
         }
         return ret | (((ulong)stream.ReadByte()) << (7 * 9));
     }
+#if UNITY_2019_4_OR_NEWER
     [Conditional(SSetting.CoreSetting.DebugEnableString)]
+#endif
     void checkArrayLengthLimit(int len)
     {
         //byte[] is verry long, so we dont check it

@@ -59,8 +59,7 @@ sealed class RpcConsoleFormatter() : ConsoleFormatter("rpc")
             catch (NetworkInformationException) { hosts = []; }
             if (hosts.Length == 0) hosts = [Dns.GetHostName()];
         }
-        var lan = hosts.Where(ip => ip.StartsWith("192.168.", StringComparison.Ordinal)).ToArray();
-        foreach (var host in lan.Length > 0 ? lan : hosts)
+        foreach (var host in hosts.OrderByDescending(ip => ip == RpcNetwork.Host))
         {
             address.Host = host;
             Console.Write($"{service}地址：");
@@ -80,7 +79,7 @@ sealed class RpcConsoleFormatter() : ConsoleFormatter("rpc")
         catch (NetworkInformationException) { return false; } // The actual bind still checks the port.
     }
 
-    public static async Task<int> Run(string[] args, int defaultPort, Func<string, string, Task> start)
+    public static async Task<int> Run(string[] args, string portKey, Func<string, string, Task> start)
     {
         try
         {
@@ -92,11 +91,12 @@ sealed class RpcConsoleFormatter() : ConsoleFormatter("rpc")
             };
             var cli = new ConfigurationBuilder().AddCommandLine(args, switches).Build();
             var configPath = RpcProtocol.ResolveConfigPath(cli["config"]);
+            RpcNetwork.Load(configPath);
             var listen = cli["listen"];
             if (listen == null)
             {
-                var port = defaultPort;
-                if (cli["port"] is {} value && (!int.TryParse(value, out port) || port is < 1 or > 65535))
+                var value = cli["port"] ?? (portKey != "RpcWebPort" ? Environment.GetEnvironmentVariable("UNITY_RPC_PORT") : null);
+                if (!int.TryParse(value ?? RpcNetwork.Port(portKey).ToString(), out var port) || port is < 1 or > 65535)
                     throw new ArgumentException("启动端口必须是 1 到 65535 之间的整数。");
                 listen = new UriBuilder("http", cli["host"] ?? "0.0.0.0", port).Uri.GetLeftPart(UriPartial.Authority);
             }

@@ -15,7 +15,8 @@ namespace Shit.Editor
     {
         const string Entry = "Main.EntryPoint.csproj";
         const string PendingFile = "UnityWork.GamePlay.OpenFile";
-        const string Targets = "Packages/Shit/Editor/ProjectGeneration/GamePlay.targets";
+        const string TargetFile = "Editor/ProjectGeneration/GamePlay.targets";
+        static readonly string Targets;
         static readonly string Root = Path.GetDirectoryName(Application.dataPath);
         static readonly SynchronizationContext Context = SynchronizationContext.Current;
         static readonly FileSystemWatcher Watcher;
@@ -23,6 +24,9 @@ namespace Shit.Editor
 
         static GamePlayEntryPoint()
         {
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(GamePlayEntryPoint).Assembly);
+            if (package == null) return;
+            Targets = Path.GetRelativePath(Root, Path.Combine(package.resolvedPath, TargetFile)).Replace('\\', '/');
             if (!File.Exists(Path.Combine(Root, Targets)) ||
                 (!File.Exists(Path.Combine(Root, Entry)) && !Directory.Exists(Path.Combine(Root, "Library/MSBuild"))))
                 return;
@@ -200,10 +204,16 @@ namespace Shit.Editor
         internal static string AddImport(string content)
         {
             var project = XDocument.Parse(content, LoadOptions.PreserveWhitespace).Root;
-            if ((string)project.Attribute("Sdk") != "Unity.EntryPoint.Sdk" ||
-                project.Elements("Import").Any(item => string.Equals(
-                    ((string)item.Attribute("Project"))?.Replace('\\', '/'), Targets, StringComparison.OrdinalIgnoreCase)))
-                return content;
+            if (Targets == null || (string)project.Attribute("Sdk") != "Unity.EntryPoint.Sdk") return content;
+            var existing = project.Elements("Import").Where(item =>
+                ((string)item.Attribute("Project"))?.Replace('\\', '/').EndsWith("/" + TargetFile, StringComparison.OrdinalIgnoreCase) == true).ToList();
+            if (existing.Count > 0)
+            {
+                if (existing.Count == 1 && (string)existing[0].Attribute("Project") == Targets) return content;
+                existing[0].SetAttributeValue("Project", Targets);
+                foreach (var duplicate in existing.Skip(1)) duplicate.Remove();
+                return project.Document.ToString(SaveOptions.DisableFormatting);
+            }
 
             string newline = content.Contains("\r\n") ? "\r\n" : "\n";
             var import = new XElement("Import", new XAttribute("Project", Targets));

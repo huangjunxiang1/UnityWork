@@ -12,7 +12,7 @@ Unity 工程在 [Client/Client](Client/Client)。启动场景固定在 [Assets/G
 
 ## 目录约定
 
-框架公共模块保存在嵌入包 [Packages/shit.modules/](Client/Client/Packages/shit.modules)。其余项目目录 `_Gen/`、`GamePlay/` 和 `Project/` 相对 `Assets/Game/`。表中 `<模块包>` 指 `Packages/shit.modules/LocalModules/`、`Packages/shit.modules/RemoteModules/<仓库名>/` 或 `Assets/Game/` 下含 `module.json` 的目录。新模板创建 `runtime/`、`assets/`、`editor/` 和 `test/`。`runtime/` 下区分 `core/`、`main/` 与 `hotfix/`，`assets/` 下区分 `res/`、`raw/` 与 `Resources/`，实际开发时可删除用不到的目录及其 `.meta`。
+框架公共模块保存在嵌入包 [Packages/shit.modules/](Client/Client/Packages/shit.modules)。其余项目目录 `GamePlay/` 和 `Project/` 相对 `Assets/Game/`。表中 `<模块包>` 指 `Packages/shit.modules/LocalModules/`、`Packages/shit.modules/RemoteModules/<仓库名>/` 或 `Assets/Game/` 下含 `module.json` 的目录。新模板创建 `runtime/`、`assets/`、`editor/` 和 `test/`。`runtime/` 下区分 `core/`、`main/` 与 `hotfix/`，`assets/` 下区分 `res/`、`raw/` 与 `Resources/`，实际开发时可删除用不到的目录及其 `.meta`。
 
 | 位置 | 放什么 |
 | --- | --- |
@@ -22,7 +22,7 @@ Unity 工程在 [Client/Client](Client/Client)。启动场景固定在 [Assets/G
 | `Packages/shit.modules/RemoteModules/<仓库名>/` | 存放从 Git 安装的模块，按仓库名分目录。版本切换和移除仅操作远程模块。 |
 | `Packages/shit.modules/LocalModules/` | 存放本地维护的模块和模块组清单。核心算法和测试应能在另一项目独立使用。表结构、协议消息与语言包随对应模块维护。 |
 | `<模块包>/runtime/main/_Gen/`、`<模块包>/runtime/hotfix/_Gen/` | Luban 表和 PB 协议的生成代码随所属模块存放，分别编入 `Game.Main` 和 `Game.HotFix`。 |
-| `_Gen/hotfix/` | 保留工程级程序集入口。资源地址类 `AssetAddresses` 生成到 `Plugins/YooAsset/runtime/hotfix/_Gen/`。生成代码通过修改输入或生成器重新生成。 |
+| `Plugins/YooAsset/runtime/hotfix/_Gen/` | 存放资源地址类 `AssetAddresses`。生成代码通过修改输入或生成器重新生成。 |
 | `<模块包>/runtime/core/` | 核心扩展，通过具名 `Shit.Runtime.asmref` 编入框架程序集。 |
 | `<模块包>/runtime/main/` | 主程序集代码，通过 `runtime/main/Game.Main.asmref` 编入 `Game.Main`。 |
 | `<模块包>/runtime/hotfix/` | 热更程序集代码，包括玩法入口、规则、状态与手写 UI。可继承 `Packages/shit.modules/` 或三个项目模块组根目录下的 `Game.HotFix.asmref`，也可在此单独指定。 |
@@ -61,17 +61,21 @@ Unity 工程在 [Client/Client](Client/Client)。启动场景固定在 [Assets/G
 
 新建时在选定目录下创建 `<模块名>/`，包含 `module.json` 和 `assets/res/`、`assets/raw/`、`assets/Resources/` 三个资源目录。模板在 `runtime/core/`、`runtime/main/`、`runtime/hotfix/`、`editor/`、`test/` 中分别放置指向 `Shit.Runtime`、`Game.Main`、`Game.HotFix`、`Game.Editor` 和 `Game.Test` 的具名 `.asmref`，在任意父目录下都能指定编译归属。`runtime/core/<模块名>Core.cs`、`runtime/main/<模块名>Main.cs` 和 `runtime/hotfix/<模块名>Module.cs` 各定义一个普通空类。`test/<模块名>Tests.cs` 包含一个空的 `[Test] public void Test()`，可在 Unity Test Runner 的 Edit Mode 页运行。
 
-在 VS 和 Rider 的解决方案树中，展开 `GamePlay` 可浏览工程级生成代码，以及各模块的清单、手写代码、生成代码、资源和空目录。解决方案隐藏 `Game.Main`、`Game.Editor` 和 `Game.Test` 的独立节点。VS 在 `GamePlay` 中联合索引 Main、HotFix、Editor 和 Test 的脚本，使用 Unity 启用的包宏和对应程序集的依赖，支持跨模块查找引用。各程序集自己的 `AssemblyInfo.cs` 按原归属处理。Unity 2022 及以上使用传统工程生成器时，通过 `AssetPostprocessor` 处理 `.sln` 或 `.slnx`，`GamePlay.csproj` 仍输出 `Game.HotFix.dll`。Unity 7 启用 MSBuild 时，`Main.EntryPoint.csproj` 在生成解决方案后调用 `Packages/Shit/Editor/ProjectGeneration/GamePlay.targets`，仅为 IDE 生成 `GamePlay` 视图。由入口工程按原有四个程序集构建，保留 `.asmdef`、`.asmref` 和 DLL 名称。分别在 `Packages/shit.modules/`、`Assets/Game/GamePlay/`、`Assets/Game/Project/`、`Assets/Game/_Gen/hotfix/` 放置默认 `Game.HotFix.asmref`。包内四个程序集各自由对应的 .asmdef 划定边界。Shit.Editor 加载后检查入口工程，并监听该文件的创建、改写和重命名。仅在缺失时补入 `GamePlay.targets` 并请求重新编译。Unity 7 使用 MSBuild 时，从 Unity 打开 C# 脚本若发现本地工程文件缺失，先恢复 SDK 配置并调用 Unity 自带的 MSBuild 生成解决方案，必要时请求重新编译，等解决方案包含 `GamePlay.csproj` 后再打开最后一次请求的脚本。Unity 2022 至 6 沿用原有打开流程。提交生成规则，Unity 工程根目录的 `Main.EntryPoint.csproj`、`global.json`、`NuGet.config` 仅保留在本地，生成的工程文件与解决方案也不提交。
+在 VS 和 Rider 的解决方案树中，展开 `GamePlay` 可浏览各模块的清单、手写代码、生成代码、资源和空目录。解决方案隐藏 `Game.Main`、`Game.Editor` 和 `Game.Test` 的独立节点。VS 在 `GamePlay` 中联合索引 Main、HotFix、Editor 和 Test 的脚本，使用 Unity 启用的包宏和对应程序集的依赖，支持跨模块查找引用。各程序集自己的 `AssemblyInfo.cs` 按原归属处理。Unity 2022 及以上使用传统工程生成器时，通过 `AssetPostprocessor` 处理 `.sln` 或 `.slnx`，`GamePlay.csproj` 仍输出 `Game.HotFix.dll`。Unity 7 启用 MSBuild 时，`Main.EntryPoint.csproj` 在生成解决方案后调用 `Packages/Shit/Editor/ProjectGeneration/GamePlay.targets`，仅为 IDE 生成 `GamePlay` 视图。由入口工程按原有四个程序集构建，保留 `.asmdef`、`.asmref` 和 DLL 名称。分别在 `Packages/shit.modules/`、`Assets/Game/GamePlay/`、`Assets/Game/Project/` 放置默认 `Game.HotFix.asmref`。包内四个程序集各自由对应的 .asmdef 划定边界。Shit.Editor 加载后检查入口工程，并监听该文件的创建、改写和重命名。仅在缺失时补入 `GamePlay.targets` 并请求重新编译。Unity 7 使用 MSBuild 时，从 Unity 打开 C# 脚本若发现本地工程文件缺失，先恢复 SDK 配置并调用 Unity 自带的 MSBuild 生成解决方案，必要时请求重新编译，等解决方案包含 `GamePlay.csproj` 后再打开最后一次请求的脚本。Unity 2022 至 6 沿用原有打开流程。提交生成规则，Unity 工程根目录的 `Main.EntryPoint.csproj`、`global.json`、`NuGet.config` 仅保留在本地，生成的工程文件与解决方案也不提交。
 
 右键入口支持用点分隔模块名，生成 C# 类型名时将点替换成下划线。ModuleGraph 和 YooAsset 使用同一份模块目录索引。需要从登录菜单进入时，在模块中实现属于 `Game.HotFix` 的玩法 `Scene`。
 
-通用模块工具目录以 `Module` 开头。Unity 菜单和生成器位于 Shit 的 [Editor/ModuleTemplate](Client/Client/Packages/Shit/Editor/ModuleTemplate)，由 `Shit.Editor` 编译。各入口共用的模板原件位于 [Client/Tools/ModuleMenu/ModuleTemplate](Client/Tools/ModuleMenu/ModuleTemplate)。Unity、VS 和 Rider 创建或补全时从目标目录向上查找仓库根，读取 `Repository.config` 的 `Tools`，再定位 `ModuleMenu/ModuleTemplate/`，每次从磁盘读取模板。找不到目录时，VS 和 Rider 使用 DLL 内嵌模板，Unity 使用当前工程对应的模板目录。已有模板目录缺少所需文件时会报错。
+同一工具目录内的入口可以共用实现。不同工具目录各自维护启动和运行代码，不依赖其他工具目录或 Tools 根目录的公共启动脚本。
+
+通用模块工具目录以 `Module` 开头。Unity 菜单和生成器位于 Shit 的 [Editor/ModuleTemplate](Client/Client/Packages/Shit/Editor/ModuleTemplate)，由 `Shit.Editor` 编译。各入口共用的模板原件位于 [Client/Tools/ModuleMenu/ModuleTemplate](Client/Tools/ModuleMenu/ModuleTemplate)。Unity、VS 和 Rider 创建或补全时从目标目录向上查找最近的 `Repository.config`，读取其中的 `Tools`，再定位 `ModuleMenu/ModuleTemplate/`，每次从磁盘读取模板。找不到目录时，VS 和 Rider 使用 DLL 内嵌模板，Unity 使用当前工程对应的模板目录。已有模板目录缺少所需文件时会报错。
 
 Shit 的 Runtime 目录直接按功能组织，Game.cs 和公共入口放在根目录。模块的 runtime/core 仍用于通过具名 asmref 扩展 Shit.Runtime。核心初始化、事件、计时器、对象管理和帧更新入口由 `Packages/Shit/Runtime/Game.cs` 的 `partial Game` 直接提供。核心工具和测试不依赖具体场景实例。
 
 模块需要扩展框架核心时使用 `runtime/core/`，用具名 `Shit.Runtime.asmref` 编入 `Shit.Runtime`。模板默认生成该目录，无需扩展核心时可删除。核心扩展可通过 `partial Game` 提供入口，框架主文件不直接引用可选模块类型。生命周期复用框架的 `[Event]` 静态事件处理方法，顺序值越小越先执行。`runtime/core/` 在 GamePlay 工程树中作为浏览项显示，在 Shit.Runtime 工程树中隐藏，编译仍由 Shit.Runtime 负责。
 
-仓库根的 `Repository.config` 保存通用配置。使用 UTF-8 无 BOM，每行一个唯一的 `Key=Value`，等号两侧不留空格，注释行以 `#` 开头。工具从脚本、工程或操作目标目录向上查找最近的 `.git`（含工作树文件）或 `.svn` 根。通用读取类放在 `Packages/Shit/Editor/Util/RepositoryConfig.cs`，普通值用 `RepositoryConfig.Read`，目录用 `GetPath`。`Client/Tools/Repository.props` 只解析配置和公共路径，工具按需引用 `$(RepoConfigSource)`。模板专用路径由 `ModuleMenu/Project/ModuleTemplate.props` 管理。Client、Tools、Excel、PB 相对仓库根，路径统一用正斜杠。模块目录不写入仓库配置。外部导出工具在 Client 的 Assets 和 Packages/shit.modules 下按目录名和 module.json 定位 Luban、Protobuf、Localization，跳过顶层 ShareAssets、Art、StreamingAssets 资源目录，缺失或重名时停止。语言包导出脚本通过 ExportLanguage 启动导出。ExcelToDB 使用同一份模块清单定位源码和 assets/raw 输出目录。跨目录工具通过配置定位，移动目录时同步调整对应键。
+配置文件已定义的默认值，代码和脚本直接读取，不再硬编码一份作为兜底。
+
+仓库根的 `Repository.config` 保存通用配置。使用 UTF-8 无 BOM，每行一个唯一的 `Key=Value`，等号两侧不留空格，注释行以 `#` 开头。工具从脚本、工程或操作目标目录向上查找最近的 `Repository.config`，以文件所在目录为配置根目录，不要求存在 `.git` 或 `.svn`。通用读取类放在 `Packages/Shit/Editor/Util/RepositoryConfig.cs`，普通值用 `RepositoryConfig.Read`，目录用 `GetPath`。ExcelToDB.csproj 和 ModuleMenu/Project/ModuleTemplate.props 各自向上查找最近的 Repository.config，编译时无需 .git 或 .svn。单独复制工具目录时，可用 -p:RepoClient=绝对路径 指定含所需源码的 Unity 工程。Client、Tools、Excel、PB 相对仓库根，路径统一用正斜杠。模块目录不写入仓库配置。外部导出工具在 Client 的 Assets 和 Packages 下按目录名和 module.json 定位 Luban、Protobuf、Localization、Serialization，跳过顶层 ShareAssets、Art、StreamingAssets 资源目录，缺失或重名时停止。语言包导出脚本通过 ExportLanguage 启动导出。ExcelToDB 使用同一份模块清单定位源码和 assets/raw 输出目录。ModuleMenu 编译时按 Packages 下 package.json 的 name 定位 com.shit.game。跨目录工具通过配置定位，移动目录时同步调整对应键。
 
 IDE 扩展工程位于 [ModuleMenu/Project](Client/Tools/ModuleMenu/Project)，用 [Build.ps1](Client/Tools/ModuleMenu/Build.ps1) 打包。`bin/` 存放 Git 忽略的本地构建产物，`publish/` 存放随仓库提交的安装包。调整 VS 菜单时同步递增 `ProvideMenuResource` 菜单修订号和 VSIX 版本。
 
@@ -168,7 +172,10 @@ Shader、Compute Shader 和 HLSL 源文件按功能放进所属模块的 `assets
 | --- | --- |
 | 增加或移动可加载资源 | 在 [YooAsset 收集设置](Client/Client/Packages/shit.modules/LocalModules/Plugins/YooAsset/editor/AssetBundleCollectorSetting.asset) 核对收集路径、目录 GUID、分组和寻址规则。移动时保留 `.meta` 和已使用的资源地址。运行 `Tools/YooAsset Location Generator`，使用生成的 `AssetAddresses` 加载。 |
 | 修改 UI 包或预制体 | 公共绑定生成工具在 `UI.Core/editor/`。使用 `Tools/生成FGUI代码` 或 `Tools/生成UGUI代码` 将绑定写入对应 UI 模块的 `runtime/hotfix/_Gen/`。再次生成时，确认手写逻辑完好且只有一份。 |
-| 本地发布测试 | 在装有 Node.js 的构建机运行 `Client/Tools/WebDownload/Start.cmd`。资源包和运行包均使用现有 `ftp`，地址 `ftp://127.0.0.1:2121`，默认账号 `unity`、密码 `local`，可通过环境变量 `LOCAL_FTP_USER`、`LOCAL_FTP_PASS` 覆盖。path 留空时在 `http://127.0.0.1:8091` 下载，若指定子目录，客户端 resUrl 要带上该目录。仅监听本机，FTP 只支持构建工具使用的被动上传命令。发布文件存放于工具下的 WebRoot，已忽略。资源增量上传会清理本地同名文件，需留存请先备份。 |
+| 服务地址 | 根目录 `Repository.config` 配置 `LanIP`、`RpcWebPort`、`RpcPort`、`MacIP`、`MacRpcPort`、`DownloadPort` 和 `FtpPort`。修改后重启对应服务和工作台。任务中的花括号引用随配置解析，手动改成具体地址可单独覆盖。目标地址变化后需重新确认后台凭据。 |
+| macOS 构建服务 | 单独运行 `Client/Tools/RPC/server.command`，不需要启动网页或下载服务。源码启动安装 .NET 11 SDK，已有完整的 `bin/server/` 发布目录时可使用 ASP.NET Core 11 运行时。默认读取仓库 `MacRpcPort`，可用环境变量 `UNITY_RPC_PORT` 或启动参数 `--port` 覆盖。跨机器时在 Mac 的服务配置中设置 `rpcTrustedKey` 为工作台的 `public.key` 内容，仅复制公钥。在仓库配置填写 MacIP，工作台填写 Mac 上的工程路径。服务与 Unity 使用相同的 macOS 用户。 |
+| Windows 服务窗口 | 双击 `RPC/server.bat`、`RPC/web.bat` 或 `WebDownload/Start.bat`。Ctrl+B 隐藏当前服务，双击原入口或托盘图标恢复窗口和日志。Ctrl+C 或托盘菜单停止服务。首次接管未使用窗口脚本启动的后台实例会重启该服务，请避开构建和上传过程。 |
+| 本地发布测试 | 在装有 Node.js 的构建机运行 `Client/Tools/WebDownload/Start.bat`。资源包和运行包均使用现有 `ftp`，地址 `ftp://{LanIP}:{FtpPort}`，默认账号 `unity`、密码 `local`，可通过环境变量 `LOCAL_FTP_USER`、`LOCAL_FTP_PASS` 覆盖。path 留空时在 `http://{LanIP}:{DownloadPort}` 下载，若指定子目录，客户端 resUrl 要带上该目录。HTTP 在指定局域网地址提供匿名下载，FTP 仅接受本机和 MacIP 的连接，跨机时请更改默认口令。FTP 只支持构建工具使用的被动上传命令。发布文件存放于工具下的 WebRoot，已忽略。资源增量上传会清理本地同名文件，需留存请先备份。 |
 | 远程构建客户端 | 在 RPC 工作台选择 `PlayerBuilder → Build_Player`。全流程依次执行 `GitOrSvnPull`、`PrepareBuild` 、`Build_Player` 和 `Up_Player`。选择执行时只运行所选方法，单独打包使用构建机现有源码。直接按构建机 Unity 当前平台生成 Android APK 或 Windows 客户端，不自动切换平台。使用启用的构建场景，使用启动场景副本设置 Debug、运行方式、资源模式与主备地址。`PrepareBuild` 同步当前平台的 DebugEnable，`Build_Player` 核对编译结果并在结束时还原。单独打包时 Debug 要与当前编译宏一致。异常中断可用 Tools/恢复中断构建的编译宏。HybridCLR 复用 Raw 时需要同版本的 .player 记录且调试状态一致。applicationIdentifier（如 `com.company.game`）和应用版本留空、Android 版本号为 0 时沿用项目值。包名只覆盖本次构建的当前平台。Raw、Res 分别选择 Empty（不内置）、Rebuild（重建并内置，版本留空自动递增）或 Reuse（复用当前平台的已有构建，版本留空按版本标记写入时间取最近一次）。未内置的包需要联机下载，离线模式无法读取缺失的资源。输出到构建机工程的 `Builds/<平台>/<应用版本>/<UTC 时间>/`，Windows 需保留整个目录。`Up_Player` 通过 SFTP 或 FTP 上传当前平台和应用版本最近一次带 .complete 标记的成功构建，构建文件以 Player Settings 的 Product Name 命名，上传以 .complete 记录的实际文件名为准，目标为 `path/平台/应用版本/UTC 时间/<产品名>.apk` 或 `<产品名>.zip`。`Up_Player` 先按 .complete 记录上传该次 Rebuild 的 Raw、Res，再上传客户端。Empty、Reuse 和旧记录不触发资源上传。url 留空跳过上传，重传只选 Up_Player。 |
 | 修改场景生命周期 | 从 Init 进入模块，切出后再进入，检查相机、UI、事件订阅和资源释放。所有平台共用 [RenderPipeline.asset](Client/Client/Assets/URP/RenderPipeline.asset) 和 Ultra 画质。管线引用同目录的 `Renderer.asset` 和 `PipelineVolumeProfile.asset`，统一使用无平台前缀的名称。 |
 | 修改 PB 协议 | 运行 `PB/pb_cs.bat`，将 `PB/main/` 和 `PB/hot/` 中的协议分别生成到 `Plugins/Protobuf/runtime/main/_Gen/pb.cs` 和 `Plugins/Protobuf/runtime/hotfix/_Gen/pb.cs`。通用序列化和兼容性测试在模块的 `test/` 中。 |

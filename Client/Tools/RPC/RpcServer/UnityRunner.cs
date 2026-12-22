@@ -89,7 +89,9 @@ sealed class UnityRunner(string projectBaseDirectory)
         async Task Session(Func<Call, Task> operation)
         {
             var name = "unity-build-" + Guid.NewGuid().ToString("N");
-            using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            // Finder, Hub and a terminal may have different TMPDIRs. Keep the Unix socket path short.
+            var pipeName = OperatingSystem.IsMacOS() ? "/tmp/" + name : name;
+            using var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             using var editor = RegisteredEditor(dir, "editor", out var marker) ??
                 (keepWarm ? RegisteredEditor(dir, "background", out marker) : null);
@@ -104,7 +106,7 @@ sealed class UnityRunner(string projectBaseDirectory)
                 if (invitation != null)
                 {
                     var temp = invitation + "." + name;
-                    try { File.WriteAllText(temp, name); File.Move(temp, invitation, true); }
+                    try { File.WriteAllText(temp, pipeName); File.Move(temp, invitation, true); }
                     finally { File.Delete(temp); }
                 }
                 else
@@ -113,7 +115,7 @@ sealed class UnityRunner(string projectBaseDirectory)
                     var start = new ProcessStartInfo(Editor(root)) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root };
                     foreach (var arg in new[] { "-batchmode", "-projectPath", root, "-logFile", log, "-executeMethod", "UnityRPCWorker.Start" })
                         start.ArgumentList.Add(arg);
-                    start.Environment["POWERSHELL_BUILD_PIPE"] = name;
+                    start.Environment["POWERSHELL_BUILD_PIPE"] = pipeName;
                     if (keepWarm) start.Environment["UNITY_RPC_OWNER_PID"] = Environment.ProcessId.ToString();
                     process = Process.Start(start) ?? throw new IOException("无法启动 Unity。");
                 }

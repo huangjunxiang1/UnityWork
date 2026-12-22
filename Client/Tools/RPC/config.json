@@ -37,7 +37,7 @@
             {
               "name": "url",
               "kind": "String",
-              "text": "ftp://127.0.0.1:2121",
+              "text": "ftp://{LanIP}:{FtpPort}",
               "enabled": true
             },
             {
@@ -61,8 +61,8 @@
           "methods": "",
           "servers": [
             {
-              "host": "127.0.0.1",
-              "port": 8888,
+              "host": "{LanIP}",
+              "port": "{RpcPort}",
               "scheme": "http",
               "projects": [
                 {
@@ -113,7 +113,7 @@
             {
               "name": "url",
               "kind": "String",
-              "text": "ftp://127.0.0.1:2121",
+              "text": "ftp://{LanIP}:{FtpPort}",
               "enabled": true
             },
             {
@@ -137,8 +137,8 @@
           "methods": "",
           "servers": [
             {
-              "host": "127.0.0.1",
-              "port": 8888,
+              "host": "{LanIP}",
+              "port": "{RpcPort}",
               "scheme": "http",
               "projects": [
                 {
@@ -158,8 +158,8 @@
               "name": "win"
             },
             {
-              "host": "127.0.0.1",
-              "port": 8889,
+              "host": "{MacIP}",
+              "port": "{MacRpcPort}",
               "scheme": "http",
               "projects": [
                 {
@@ -227,7 +227,7 @@
             {
               "name": "resUrl",
               "kind": "String",
-              "text": "http://127.0.0.1:8091",
+              "text": "http://{LanIP}:{DownloadPort}",
               "enabled": true
             },
             {
@@ -283,7 +283,7 @@
             {
               "name": "url",
               "kind": "String",
-              "text": "ftp://127.0.0.1:2121",
+              "text": "ftp://{LanIP}:{FtpPort}",
               "enabled": true
             },
             {
@@ -296,8 +296,8 @@
           "methods": "",
           "servers": [
             {
-              "host": "127.0.0.1",
-              "port": 8888,
+              "host": "{LanIP}",
+              "port": "{RpcPort}",
               "scheme": "http",
               "projects": [
                 {

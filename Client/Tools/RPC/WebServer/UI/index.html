@@ -11,15 +11,17 @@
   <button type="button" class="primary" id="guestLogin">游客登录</button>
 </form></section>
 <main id="desk" hidden>
-  <header><div class="brand"><i class="mark" aria-hidden="true"></i>Unity RPC <span>工作台</span></div>
+  <header><div class="brand"><i class="mark" aria-hidden="true"></i>Unity RPC</div>
     <div class="view-tabs" id="viewTabs" role="group" aria-label="页面" hidden><button id="workTab" aria-pressed="true">工作台</button><button id="accountsTab" aria-pressed="false">账号管理</button></div>
     <div class="tools"><span id="who"></span><button id="save" class="primary">保存配置</button><button id="logout">退出</button></div></header>
   <div id="workspacePage">
-  <nav id="groups" aria-label="工程组"><small>工程组</small><div id="groupTabs"></div><div id="groupTools"></div></nav>
+  <div class="task-rail">
+    <nav id="groups" aria-label="工程组"><div class="rail-title">工程组<div id="groupTools"></div></div><div id="groupTabs"></div></nav>
+    <div class="rail-title">构建任务<button type="button" id="addTask" class="mini" title="添加任务" aria-label="添加任务" hidden>＋</button></div>
+    <div id="taskTabs" role="tablist" aria-label="任务组" aria-orientation="vertical"></div>
+  </div>
   <section class="work">
-    <div class="task-layout"><div class="task-rail"><div id="taskTabs" role="tablist" aria-label="任务组" aria-orientation="vertical"></div>
-    <button type="button" id="addTask" class="mini" title="添加任务" aria-label="添加任务" hidden>＋</button></div>
-    <div id="tasks" role="tabpanel" tabindex="0" aria-label="任务详情"></div></div>
+    <div id="tasks" role="tabpanel" tabindex="0" aria-label="任务详情"></div>
     <aside id="logPanel" aria-label="执行日志"><div class="section-head log-head"><h2><button id="logFullscreen" type="button" title="全屏显示执行日志" aria-controls="logPanel" aria-pressed="false"><i class="signal"></i>执行日志</button></h2>
     <div class="filters"><select id="groupFilter" aria-label="日志工程组"></select><select id="level" aria-label="日志级别"><option value="">全部级别</option><option value="error">错误</option><option value="success">成功</option><option value="info">信息</option></select></div><button id="clear" class="quiet">清空</button></div>
     <div id="logs" role="log"></div></aside><dialog id="logDialog" aria-label="全屏执行日志"></dialog></section></div>

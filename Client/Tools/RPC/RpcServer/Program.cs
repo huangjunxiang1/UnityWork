@@ -3,7 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
 
 Console.OutputEncoding = new System.Text.UTF8Encoding(false);
-return await RpcConsoleFormatter.Run(args, 8888, StartService);
+return await RpcConsoleFormatter.Run(args, OperatingSystem.IsMacOS() ? "MacRpcPort" : "RpcPort", StartService);
 
 async Task StartService(string configPath, string listen)
 {

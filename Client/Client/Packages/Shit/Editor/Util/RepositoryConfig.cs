@@ -9,16 +9,19 @@ namespace Shit.Editor
         {
             for (var dir = new DirectoryInfo(start); dir != null; dir = dir.Parent)
             {
-                string git = Path.Combine(dir.FullName, ".git");
-                if (Directory.Exists(git) || File.Exists(git) || Directory.Exists(Path.Combine(dir.FullName, ".svn")))
+                if (File.Exists(Path.Combine(dir.FullName, "Repository.config")))
                     return dir.FullName;
             }
             return null;
         }
 
-        public static string Read(string start, string key)
+        static string RequireRoot(string start) =>
+            FindRoot(start) ?? throw new FileNotFoundException("Repository.config not found above " + start);
+
+        public static string Read(string start, string key) => ReadValue(RequireRoot(start), key);
+
+        static string ReadValue(string root, string key)
         {
-            string root = FindRoot(start) ?? throw new DirectoryNotFoundException("Git/SVN root not found: " + start);
             string config = Path.Combine(root, "Repository.config");
             foreach (string line in File.ReadLines(config))
             {
@@ -30,9 +33,9 @@ namespace Shit.Editor
 
         public static string GetPath(string start, string key)
         {
-            string value = Read(start, key);
+            string root = RequireRoot(start);
+            string value = ReadValue(root, key);
             if (string.IsNullOrWhiteSpace(value)) throw new InvalidDataException("Empty path: " + key);
-            string root = FindRoot(start);
             return Path.GetFullPath(Path.Combine(root, value));
         }
     }

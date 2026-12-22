@@ -62,7 +62,7 @@ sealed class BuildTask : Row
 
     public IEnumerable<(Connection Server, Project Project)> ActiveProjects() =>
         from server in Servers from project in server.Projects
-        where SingleProjectId == null || project.Id == SingleProjectId
+        where server.Host != RpcNetwork.UnconfiguredHost && (SingleProjectId == null || project.Id == SingleProjectId)
         select (server, project);
 
     // The workspace gives each job request its own deserialized task.
@@ -101,8 +101,8 @@ sealed class BuildTask : Row
 }
 sealed class Connection : Row
 {
-    public string Host { get; set; } = "127.0.0.1";
-    public int Port { get; set; } = 8888;
+    public required string Host { get; set; }
+    public required int Port { get; set; }
     public string Scheme { get; set; } = "http";
     public List<Project> Projects { get; set; } = [];
     public Uri Address() => new UriBuilder(Scheme, Host.Trim('[', ']'), Port).Uri;
@@ -129,13 +129,50 @@ sealed class Workspace(string path)
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
     readonly object gate = new();
-    public (Settings Config, string Revision) Read()
+    // Keep references on disk if an edit leaves the resolved endpoint unchanged.
+    static IEnumerable<(string Id, JsonNode Node, string Key)> Endpoints(JsonNode root)
+    {
+        foreach (var group in root["groups"]?.AsArray() ?? [])
+        foreach (var task in group!["tasks"]?.AsArray() ?? [])
+        {
+            foreach (var server in task!["servers"]?.AsArray() ?? [])
+                foreach (var key in new[] { "host", "port" })
+                    yield return ($"{server!["id"]}/{key}", server, key);
+            foreach (var field in task["fields"]?.AsArray() ?? [])
+                yield return ($"{task["id"]}/{field!["name"]}", field, "text");
+        }
+    }
+
+    static JsonNode Resolve(string key, string value)
+    {
+        var resolved = RpcNetwork.Expand(value);
+        if (key == "port")
+        {
+            if (int.TryParse(resolved, out var port) && port is > 0 and <= 65535) return JsonValue.Create(port);
+            throw new InvalidDataException($"端口 {value} 无法解析，请检查 Repository.config");
+        }
+        if (key == "host" && resolved.Contains('{'))
+            throw new InvalidDataException($"主机 {value} 无法解析，请检查 Repository.config");
+        if (key == "host" && resolved.Length == 0) resolved = RpcNetwork.UnconfiguredHost;
+        return JsonValue.Create(resolved);
+    }
+
+    public (Settings Config, string Revision) Read() => Read(null);
+
+    (Settings Config, string Revision) Read(Dictionary<string, string>? references)
     {
         lock (gate)
         {
             var bytes = File.ReadAllBytes(path);
             var text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
-            var config = JsonSerializer.Deserialize<Settings>(text, Json) ?? throw new InvalidDataException("config.json 为空");
+            var root = JsonNode.Parse(text)!;
+            foreach (var (id, node, key) in Endpoints(root))
+            {
+                if (node[key] is not JsonValue item || !item.TryGetValue<string>(out var value) || !value.Contains('{')) continue;
+                node[key] = Resolve(key, value);
+                if (references != null) references[id] = value;
+            }
+            var config = root.Deserialize<Settings>(Json) ?? throw new InvalidDataException("config.json 为空");
             if (config.Version != 3) throw new InvalidDataException("不支持的 config.json 版本");
             return (config, Convert.ToHexString(SHA256.HashData(bytes)));
         }
@@ -146,15 +183,25 @@ sealed class Workspace(string path)
         lock (gate)
         {
             using var writer = LockFile();
-            var (config, revision) = Read();
+            var references = new Dictionary<string, string>();
+            var (config, revision) = Read(references);
             if (expected != null && expected != revision) throw new ApiError(409, "配置已在其他窗口更改，请刷新后再编辑。");
             edit(config);
             Validate(config.Groups);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(config, Json);
+            var bytes = Serialize(config, references);
             Write(bytes);
             saved?.Invoke();
             return (config, Convert.ToHexString(SHA256.HashData(bytes)));
         }
+    }
+
+    static byte[] Serialize(Settings config, Dictionary<string, string> references)
+    {
+        var root = JsonSerializer.SerializeToNode(config, Json)!;
+        foreach (var (id, node, key) in Endpoints(root))
+            if (references.TryGetValue(id, out var value) && JsonNode.DeepEquals(node[key], Resolve(key, value)))
+                node[key] = value;
+        return JsonSerializer.SerializeToUtf8Bytes(root, Json);
     }
 
     FileStream LockFile() => new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
@@ -271,7 +318,8 @@ sealed class Workspace(string path)
         lock (gate)
         {
             using var writer = LockFile();
-            var config = Read().Config;
+            var references = new Dictionary<string, string>();
+            var config = Read(references).Config;
             bool changed = false;
             foreach (var group in config.Groups)
             {
@@ -302,7 +350,7 @@ sealed class Workspace(string path)
                     changed = true;
                 }
             }
-            if (changed) Write(JsonSerializer.SerializeToUtf8Bytes(config, Json));
+            if (changed) Write(Serialize(config, references));
             services.CleanUnusedSnapshots(config.Groups);
         }
     }

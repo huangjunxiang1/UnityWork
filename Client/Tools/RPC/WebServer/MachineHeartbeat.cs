@@ -24,6 +24,7 @@ sealed class MachineHeartbeat(Workspace store, RpcDispatcher rpc, ILogger<Machin
             try
             {
                 targets = (from g in store.Read().Config.Groups from t in g.Tasks from s in t.Servers
+                           where s.Host != RpcNetwork.UnconfiguredHost
                            select new Target(g.Id, t.Id, s.Address())).ToArray();
                 var endpoints = targets.Select(t => t.Endpoint).ToHashSet();
                 foreach (var removed in online.Keys.Where(key => !endpoints.Contains(key))) online.TryRemove(removed, out _);

@@ -2,8 +2,8 @@
 set -eu
 excelPath=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)
 repo=$excelPath
-while [ ! -e "$repo/.git" ] && [ ! -d "$repo/.svn" ]; do
-    [ "$repo" != / ] || { echo "Git/SVN root not found" >&2; exit 1; }
+while [ ! -f "$repo/Repository.config" ]; do
+    [ "$repo" != / ] || { echo "Repository.config not found" >&2; exit 1; }
     repo=$(dirname "$repo")
 done
 read_path() {

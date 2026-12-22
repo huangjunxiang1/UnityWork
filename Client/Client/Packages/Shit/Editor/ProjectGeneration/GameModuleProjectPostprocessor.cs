@@ -38,8 +38,7 @@ internal sealed class GameModuleProjectPostprocessor : AssetPostprocessor
                 .OrderBy(assembly => assembly.name, StringComparer.Ordinal).ToArray();
             var sources = indexedAssemblies.SelectMany(assembly => assembly.sourceFiles.Append(
                 CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name)));
-            content = ModuleProjectPostprocessor.IncludeModuleFolders(path, content, folders,
-                sources.Prepend(GameModuleCatalog.GameRoot + "/_Gen/**/*"));
+            content = ModuleProjectPostprocessor.IncludeModuleFolders(path, content, folders, sources);
             content = IncludeDesignTimeSources(content, indexedAssemblies);
         }
         return GamePlayProjectName.OnGeneratedProject(path, content);

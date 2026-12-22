@@ -6,7 +6,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 
 Console.OutputEncoding = new System.Text.UTF8Encoding(false);
-return await RpcConsoleFormatter.Run(args, 8088, StartService);
+return await RpcConsoleFormatter.Run(args, "RpcWebPort", StartService);
 
 async Task StartService(string path, string listen)
 {
@@ -141,7 +141,7 @@ async Task StartService(string path, string listen)
         foreach (var g in groups)
             foreach (var t in g.Tasks)
                 services.LoadFields(g.Id, t, user.CanEdit);
-        return new { groups, revision };
+        return new { groups, revision, defaultHost = RpcNetwork.Host, defaultPort = RpcNetwork.Port("RpcPort") };
     });
     app.MapPost("/api/servers/{id:guid}/projects", async (HttpContext c, Guid id, DiscoveryRequest request, CancellationToken token) =>
     {

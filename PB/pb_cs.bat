@@ -2,15 +2,14 @@
 setlocal DisableDelayedExpansion
 for %%D in ("%~dp0.") do set "repo=%%~fD"
 :findRepo
-if exist "%repo%\.git" goto readPaths
-if exist "%repo%\.svn\" goto readPaths
+if exist "%repo%\Repository.config" goto readPaths
 for %%D in ("%repo%\..") do (
-    if /i "%%~fD"=="%repo%" (echo Git/SVN root not found. 1>&2 & exit /b 1)
+    if /i "%%~fD"=="%repo%" (echo Repository.config not found. 1>&2 & exit /b 1)
     set "repo=%%~fD"
 )
 goto findRepo
 :readPaths
-call "%repo%\ReadRepository.cmd" Protobuf
+call "%repo%\ReadRepository.bat" Protobuf
 if errorlevel 1 exit /b 1
 
 set "PB_MODULE=%Repo_Module%"

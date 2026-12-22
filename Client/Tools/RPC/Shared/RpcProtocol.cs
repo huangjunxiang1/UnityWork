@@ -83,3 +83,40 @@ static class RpcProtocol
             "UnityRpcHost", "web-identities", id);
     }
 }
+
+static class RpcNetwork
+{
+    static readonly Dictionary<string, string> settings = new();
+    public static void Load(string configPath)
+    {
+        settings.Clear();
+        for (var dir = new FileInfo(configPath).Directory; dir != null; dir = dir.Parent)
+        {
+            var file = Path.Combine(dir.FullName, "Repository.config");
+            if (!File.Exists(file)) continue;
+            foreach (var line in File.ReadLines(file))
+            {
+                var pair = line.Split('=', 2);
+                if (pair.Length == 2) settings[pair[0].Trim()] = pair[1].Trim();
+            }
+            return;
+        }
+        throw new FileNotFoundException($"从 {configPath} 向上未找到 Repository.config");
+    }
+
+    static string Required(string key) => settings.GetValueOrDefault(key) is { Length: > 0 } value
+        ? value : throw new InvalidDataException($"Repository.config 缺少 {key} 或值为空");
+
+    public static string Host => Required("LanIP");
+    public const string UnconfiguredHost = "mac.invalid";
+    public static string Expand(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text, @"\{([\w.-]+)\}",
+            match => settings.GetValueOrDefault(match.Groups[1].Value, match.Value));
+
+    public static int Port(string key)
+    {
+        var text = Required(key);
+        if (int.TryParse(text, out var port) && port is > 0 and <= 65535) return port;
+        throw new InvalidDataException($"Repository.config 中的 {key} 无效");
+    }
+}

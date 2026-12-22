@@ -15,7 +15,6 @@ public class DirectoryItem
 [CreateAssetMenu(menuName = "Shit/" + nameof(ShitSettings), fileName = nameof(ShitSettings), order = 1)]
 public class ShitSettings : ScriptableObject
 {
-    public string src;
     public float PathNodeDrawLineRadius = 0.5f;
     public bool enableWorldGraphReport = true;
 
@@ -50,7 +49,6 @@ class ShitProvider : SettingsProvider
     {
         var settings = ShitSettings.Inst;
         EditorGUI.BeginChangeCheck();
-        settings.src = EditorGUILayout.TextField(nameof(settings.src), settings.src);
         settings.PathNodeDrawLineRadius = EditorGUILayout.FloatField(nameof(settings.PathNodeDrawLineRadius), settings.PathNodeDrawLineRadius);
         bool wasEnabled = settings.enableWorldGraphReport;
         settings.enableWorldGraphReport = EditorGUILayout.Toggle(

@@ -1,13 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="../../Repository.props" />
-  <ItemGroup>
-    <SerializationManifest Include="$(RepoClient)/Packages/shit.modules/**/Serialization/module.json" />
+  <PropertyGroup>
+    <RepoRoot Condition="'$(RepoClient)' == ''">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'Repository.config'))</RepoRoot>
+    <ClientPath Condition="'$(RepoRoot)' != ''">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepoRoot)/Repository.config')), '(?m)(?&lt;=^Client=)[^\r\n]+').Value)</ClientPath>
+    <RepoClient Condition="'$(RepoClient)' == '' and '$(ClientPath)' != ''">$([System.IO.Path]::Combine('$(RepoRoot)','$(ClientPath)'))</RepoClient>
+  </PropertyGroup>
+  <Target Name="ValidateRepositoryConfig" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(RepoClient)' == '' or !Exists('$(RepoClient)/Assets')" Text="Check Client in Repository.config or specify -p:RepoClient=PATH." />
+  </Target>
+  <ItemGroup Condition="'$(RepoClient)' != ''">
+    <ModuleManifest Include="$(RepoClient)/Assets/**/module.json;$(RepoClient)/Packages/**/module.json"
+                    Exclude="$(RepoClient)/Assets/ShareAssets/**;$(RepoClient)/Assets/Art/**;$(RepoClient)/Assets/StreamingAssets/**">
+      <Folder>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))</Folder>
+    </ModuleManifest>
+    <SerializationManifest Include="@(ModuleManifest->WithMetadataValue('Folder','Serialization'))" />
     <LocalizationManifest Condition="'$(LocalizationDir)' != ''" Include="$(LocalizationDir)/module.json" />
-    <LocalizationManifest Condition="'$(LocalizationDir)' == ''" Include="$(RepoClient)/Assets/**/Localization/module.json;$(RepoClient)/Packages/shit.modules/**/Localization/module.json"
-                          Exclude="$(RepoClient)/Assets/ShareAssets/**;$(RepoClient)/Assets/Art/**;$(RepoClient)/Assets/StreamingAssets/**" />
+    <LocalizationManifest Condition="'$(LocalizationDir)' == ''" Include="@(ModuleManifest->WithMetadataValue('Folder','Localization'))" />
   </ItemGroup>
   <Target Name="ValidateModuleSources" BeforeTargets="PrepareForBuild">
-    <Error Condition="'@(SerializationManifest->Count())' != '1'" Text="Expected one Serialization/module.json under $(RepoClient)/Packages/shit.modules." />
+    <Error Condition="'@(SerializationManifest->Count())' != '1'" Text="Expected one Serialization/module.json under $(RepoClient)." />
     <Error Condition="'@(LocalizationManifest->Count())' != '1'" Text="Expected one Localization/module.json under $(RepoClient)." />
   </Target>
 
@@ -28,11 +38,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="$(RepoConfigSource)" Link="RepositoryConfig.cs" />
     <Compile Include="@(LocalizationManifest->'%(RootDir)%(Directory)editor/CombineLanguage.cs')" Link="CombineLanguage\CombineLanguage.cs" />
     <Compile Include="@(LocalizationManifest->'%(RootDir)%(Directory)editor/LanguageCsv.cs')" Link="Refrence\LanguageCsv.cs" />
     <Compile Include="@(LocalizationManifest->'%(RootDir)%(Directory)editor/LubanTabToLanguage.cs')" Link="LubanTabToLanguage\LubanTabToLanguage.cs" />
-    <Compile Include="$(RepoShit)\Runtime\Util\SSetting.cs" Link="Refrence\SSetting.cs" />
     <Compile Include="@(SerializationManifest->'%(RootDir)%(Directory)runtime/main/DBuffer.cs')" Link="Refrence\DBuffer.cs" />
   </ItemGroup>
 

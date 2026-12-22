@@ -122,11 +122,11 @@ namespace Shit.Editor.Templates
         {
             string root = RepositoryConfig.FindRoot(folder);
 #if UNITY_EDITOR
-            if (root == null || !File.Exists(Path.Combine(root, "Repository.config")))
+            if (root == null)
                 root = UnityEngine.Application.dataPath;
             return Path.Combine(RepositoryConfig.GetPath(root, "Tools"), "ModuleMenu", "ModuleTemplate");
 #else
-            if (root == null || !File.Exists(Path.Combine(root, "Repository.config"))) return null;
+            if (root == null) return null;
             string path = Path.Combine(RepositoryConfig.GetPath(root, "Tools"), "ModuleMenu", "ModuleTemplate");
             return Directory.Exists(path) ? path : null;
 #endif

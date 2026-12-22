@@ -14,19 +14,14 @@ public static class Localization
         else Current = language;
     }
 
-    static System.Func<SystemLanguage, byte[]> readPack;
-
-    public static void Initialize(System.Func<SystemLanguage, byte[]> reader)
-    {
-        readPack = reader ?? throw new System.ArgumentNullException(nameof(reader));
-        LoadLanguagePack(Current);
-    }
+    [Event(-100)]
+    static void InitLanguage(EC_GamePrepare e) => LoadLanguagePack(Current);
 
     static void LoadLanguagePack(SystemLanguage language)
     {
-        if (readPack == null)
-            throw new System.InvalidOperationException("请先调用 Localization.Initialize 注册语言包读取函数");
-        ApplyLanguagePack(language, readPack(language) ?? throw new FileNotFoundException($"找不到语言包 {language}"));
+        var address = $"Module_Localization_{language}";
+        var bytes = Game.Loader.LoadRaw(address);
+        ApplyLanguagePack(language, bytes ?? throw new FileNotFoundException($"找不到语言包 {address}"));
     }
 
     public static void ApplyLanguagePack(SystemLanguage language, byte[] bytes)

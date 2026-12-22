@@ -3,13 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 
-const host='127.0.0.1';
-
 // Only the passive FTP commands used by BuildTransfer. No remote login or shell access.
-export function startFtp(root,resolveFile,port) {
+export function startFtp(root,resolveFile,port,host,macIP) {
   const user=process.env.LOCAL_FTP_USER || 'unity';
   const password=process.env.LOCAL_FTP_PASS || 'local';
   net.createServer(socket=>{
+    if (socket.remoteAddress !== host && socket.remoteAddress !== macIP) return socket.destroy();
     let cwd=root,login='',authorized=false,renameFrom,listener,data,accept;
     let buffer='',queue=Promise.resolve();
     const reply=line=>socket.write(line+'\r\n');
@@ -33,13 +32,14 @@ export function startFtp(root,resolveFile,port) {
         server.listen(0,host,ok);
       });
       const p=server.address().port;
-      accept=new Promise(ok=>server.once('connection',s=>{
+      accept=new Promise(ok=>server.on('connection',s=>{
+        if (s.remoteAddress !== socket.remoteAddress || data) return s.destroy();
         server.close();
         s.on('error',()=>{}).setTimeout(60000,()=>s.destroy());
         data=s;ok(s);
       }));
       reply(extended?'229 Entering Extended Passive Mode (|||'+p+'|)':
-        '227 Entering Passive Mode (127,0,0,1,'+(p>>8)+','+(p&255)+')');
+        '227 Entering Passive Mode ('+host.replaceAll('.',',')+','+(p>>8)+','+(p&255)+')');
     }
     async function transfer(operation){
       if(!accept) return reply('425 Use PASV');

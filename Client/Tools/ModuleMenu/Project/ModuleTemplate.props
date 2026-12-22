@@ -1,14 +1,25 @@
 <Project>
-  <Import Project="../../Repository.props" />
   <PropertyGroup>
-    <TemplateModule>$(RepoShit)/Editor/ModuleTemplate</TemplateModule>
+    <RepoRoot Condition="'$(RepoClient)' == ''">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'Repository.config'))</RepoRoot>
+    <ClientPath Condition="'$(RepoRoot)' != ''">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepoRoot)/Repository.config')), '(?m)(?&lt;=^Client=)[^\r\n]+').Value)</ClientPath>
+    <RepoClient Condition="'$(RepoClient)' == '' and '$(ClientPath)' != ''">$([System.IO.Path]::Combine('$(RepoRoot)','$(ClientPath)'))</RepoClient>
+  </PropertyGroup>
+  <Target Name="ValidateRepositoryConfig" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(RepoClient)' == '' or !Exists('$(RepoClient)/Assets')" Text="Check Client in Repository.config or specify -p:RepoClient=PATH." />
+    <Error Condition="'@(FrameworkManifest->Count())' != '1'" Text="Expected one com.shit.game package under $(RepoClient)/Packages." />
+  </Target>
+  <PropertyGroup>
     <TemplateContent>$(MSBuildThisFileDirectory)..\ModuleTemplate</TemplateContent>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(RepoConfigSource)" Link="RepositoryConfig.cs" />
-    <Compile Include="$(TemplateModule)\ModuleCreator.cs" Link="ModuleCreator.cs" />
-    <Compile Include="$(TemplateModule)\ModuleFolder.cs" Link="ModuleFolder.cs" />
-    <Compile Include="$(RepoShit)\Runtime\ResourcePackageName.cs" Link="ResourcePackageName.cs" />
+    <PackageManifest Condition="'$(RepoClient)' != ''" Include="$(RepoClient)/Packages/*/package.json">
+      <IsFramework>$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '&quot;name&quot;\s*:\s*&quot;com\.shit\.game&quot;'))</IsFramework>
+    </PackageManifest>
+    <FrameworkManifest Include="@(PackageManifest->WithMetadataValue('IsFramework','True'))" />
+    <Compile Include="@(FrameworkManifest->'%(RootDir)%(Directory)Editor/Util/RepositoryConfig.cs')" Link="RepositoryConfig.cs" />
+    <Compile Include="@(FrameworkManifest->'%(RootDir)%(Directory)Editor/ModuleTemplate/ModuleCreator.cs')" Link="ModuleCreator.cs" />
+    <Compile Include="@(FrameworkManifest->'%(RootDir)%(Directory)Editor/ModuleTemplate/ModuleFolder.cs')" Link="ModuleFolder.cs" />
+    <Compile Include="@(FrameworkManifest->'%(RootDir)%(Directory)Runtime/ResourcePackageName.cs')" Link="ResourcePackageName.cs" />
     <EmbeddedResource Include="$(TemplateContent)\runtime\core\Shit.Runtime.asmref" LogicalName="ModuleTemplate.runtime/core/Shit.Runtime.asmref" />
     <EmbeddedResource Include="$(TemplateContent)\runtime\core\ModuleSeedCore.cs" LogicalName="ModuleTemplate.runtime/core/ModuleSeedCore.cs" />
     <EmbeddedResource Include="$(TemplateContent)\module.json" LogicalName="ModuleTemplate.module.json" />

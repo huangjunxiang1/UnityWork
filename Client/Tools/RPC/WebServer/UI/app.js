@@ -8,6 +8,26 @@ const el = (tag, cls, text) => {
     return node;
 };
 const wrap = (cls, ...children) => { const node = el('div', cls); node.append(...children.filter(Boolean)); return node; };
+const glyphs = {
+    task: 'M5 4h14v16H5z M9 9h6 M9 14h4',
+    settings: 'M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z',
+    server: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1',
+    folder: 'M3 6h7l2 2h9v11H3z',
+    save: 'M4 4h13l3 3v13H4z M8 4v6h8V4 M8 20v-6h8v6',
+    run: 'M7 4l13 8-13 8z',
+    refresh: 'M20 10a8 8 0 1 0-1 7M20 4v6h-6',
+    user: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0'
+};
+function icon(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', glyphs[name]);
+    svg.append(path);
+    return svg;
+}
 const button = (label, fn, cls = '', title = '') => {
     const node = el('button', cls, label);
     node.type = 'button';
@@ -115,15 +135,17 @@ async function login(guest) {
         $('authButton').disabled = $('guestLogin').disabled = false;
     }
 }
+let serverDefaults;
 async function enter(user) {
     currentUser = user;
     const w = await api('workspace');
+    serverDefaults = { host: w.defaultHost, port: w.defaultPort };
     groups = w.groups;
     savedGroups = structuredClone(groups);
     revision = w.revision;
     dirty = false;
     current = groups.find(g => g.id === sessionStorage.getItem('rpc-group'))?.id || groups[0]?.id || '';
-    $('who').textContent = user.username;
+    $('who').replaceChildren(icon('user'), user.username);
     $('viewTabs').hidden = !user.isAdmin;
     setPage(false);
     $('auth').hidden = true;
@@ -362,7 +384,7 @@ function taskParameterBar(t) {
 
 function parseAddress(value) {
     if (!/^(?:https?:\/\/)?(?:\[[\da-f:.]+\]|[^:/?#@\s]+):\d{1,5}$/i.test(value.trim()))
-        throw Error('地址格式为 主机:端口，例如 127.0.0.1:8888。');
+        throw Error('地址格式为 主机:端口。');
     const url = new URL(value.includes('://') ? value : 'http://' + value);
     const port = Number(value.match(/:(\d+)$/)[1]);
     if (!port || port > 65535)
@@ -625,7 +647,7 @@ function actionMenu(key, label, options) {
 const group = () => groups.find(g => g.id === current);
 function setGroup(id) { current = id; sessionStorage.setItem('rpc-group', id); render(); }
 const newProject = name => ({ id: uid(), name, path: '', methods: '' });
-const newServer = name => ({ id: uid(), name, scheme: 'http', host: '127.0.0.1', port: 8888, projects: [] });
+const newServer = name => ({ id: uid(), name, scheme: 'http', ...serverDefaults, projects: [] });
 function newTask(name) {
     return { id: uid(), name, argumentType: '', fields: [], methods: '', servers: [] };
 }
@@ -647,6 +669,7 @@ function render() {
     $('groupTabs').replaceChildren();
     for (const item of groups) {
         const tab = button(item.name, () => setGroup(item.id), '', item.name);
+        tab.prepend(icon('folder'));
         tab.setAttribute('aria-current', item.id === current);
         tab.append(status(item.id, 'group'));
         $('groupTabs').append(wrap('tab', tab));
@@ -690,7 +713,7 @@ function renderTasks(g) {
         tab.setAttribute('aria-selected', String(task === active));
         tab.setAttribute('aria-controls', 'tasks');
         tab.tabIndex = task === active ? 0 : -1;
-        tab.append(el('span', 'task-label', task.name), status(task.id, 'task'));
+        tab.append(icon('task'), el('span', 'task-label', task.name), status(task.id, 'task'));
         tab.onkeydown = e => {
             const last = g.tasks.length - 1;
             const next = {ArrowUp: index ? index - 1 : last, ArrowDown: index === last ? 0 : index + 1, Home: 0, End: last}[e.key];
@@ -700,6 +723,7 @@ function renderTasks(g) {
     }
     if (!visitedTasks.has(active.id)) {
         visitedTasks.add(active.id);
+        parameterPanels.set(active, 'task');
         for (const s of active.servers) open.add(s.id);
     }
     panel.setAttribute('aria-labelledby', 'task-tab-' + active.id);
@@ -881,7 +905,7 @@ function taskView(g, t) {
             runButton(t.singleProjectId ? '执行' : '执行全部', t, single?.project, 'run', null, !targets.length))));
     const box = el('div', 'body');
     card.append(box);
-    const layout = wrap('parameter-layout', taskParameterBar(t));
+    const layout = wrap('parameter-layout', wrap('pane-title', icon('settings'), '任务参数'), taskParameterBar(t));
     box.append(layout);
     if (parameterPanels.get(t) === 'task') {
         const params = el('div', 'params task-fields');
@@ -890,9 +914,12 @@ function taskView(g, t) {
             params.append(parameterRow(field));
         layout.append(params);
     }
-    if (single) box.append(projectView(t, single.server, single.project));
-    else if (t.singleProjectId) box.append(el('span', 'hint error', '选定的工程不存在，请重新设置执行目标。'));
-    else box.append(itemList('machines', t.name, '物理机', t.servers.map(s => serverView(t, s))));
+    const targetsPane = wrap('targets-pane', wrap('pane-title', icon('server'), '执行目标',
+        el('small', '', targets.length + ' 个工程')));
+    box.append(targetsPane);
+    if (single) targetsPane.append(projectView(t, single.server, single.project));
+    else if (t.singleProjectId) targetsPane.append(el('span', 'hint error', '选定的工程不存在，请重新设置执行目标。'));
+    else targetsPane.append(itemList('machines', t.name, '物理机', t.servers.map(s => serverView(t, s))));
     return card;
 }
 function parameterRow(field) {
@@ -1122,6 +1149,7 @@ function runButton(label, t, p, operation, method = null, disabled = false) {
         }
     }, operation === 'run' || operation === 'refresh' ? 'run mini' : 'mini');
     n.dataset.run = p?.id || t.id;
+    if (!p) n.prepend(icon(operation === 'run' ? 'run' : 'refresh'));
     n.dataset.operation = operation;
     n.dataset.taskId = t.id;
     n.dataset.projectId = p?.id || '';

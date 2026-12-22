@@ -5,7 +5,7 @@ description: 在 UnityWork 中新增、修改或迁移模块、Demo、UI 和模�
 
 # UnityWork 模块开发
 
-Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/shit.modules/LocalModules/` 和 Git 下载的 `Packages/shit.modules/RemoteModules/<仓库名>/`。同一仓库的不同子目录共用仓库文件夹。按安装记录匹配完整 Git 来源，不按同名推断。项目的 `_Gen/`、`GamePlay/` 和 `Project/` 相对 `Assets/Game/`。GamePlay 和 Project 是项目组，Plugins 和 Localization 位于 Packages/shit.modules/LocalModules 下，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
+Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/shit.modules/LocalModules/` 和 Git 下载的 `Packages/shit.modules/RemoteModules/<仓库名>/`。同一仓库的不同子目录共用仓库文件夹。按安装记录匹配完整 Git 来源，不按同名推断。项目的 `GamePlay/` 和 `Project/` 相对 `Assets/Game/`。GamePlay 和 Project 是项目组，Plugins 和 Localization 位于 Packages/shit.modules/LocalModules 下，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
 
 模块职责、功能和直接依赖统一维护在 `module.json`。模块 `README.md` 可选，只写接入步骤、用法、生命周期与注意事项。根 `README.md` 介绍整体架构和工具入口，`SKILL.md` 记录 AI 开发时须遵守的通用框架规则。修改模块前先读清单与已有文档，避免重复维护模块描述。
 
@@ -42,9 +42,11 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 
 ## 工具和验证
 
-- 从当前目录向上查找 Git 或 SVN 根目录并读取 Repository.config 的 Client 和 Tools。模块位置通过清单解析，外部导出工具在 Client 的 Assets 和 Packages/shit.modules 中查找唯一匹配。
+- 配置文件已定义的默认值，代码和脚本直接读取，不再硬编码一份作为兜底。
+- 工具从脚本、工程或操作目标目录向上查找最近的 Repository.config，以文件所在目录解析相对路径，不依赖 Git 或 SVN 元数据。ExcelToDB 和 ModuleMenu 编译时各自在工程内向上查找最近的 Repository.config，无需版本控制目录，也可通过 -p:RepoClient 指定 Unity 源码工程的绝对路径。模块位置通过清单解析，外部导出工具在 Client 的 Assets 和 Packages 中按目录名和 module.json 查找唯一匹配，跳过 Assets 顶层的 ShareAssets、Art、StreamingAssets。
 - Shit 的 Runtime 目录直接按功能组织，Game.cs 和公共入口放在根目录。模块的 runtime/core 仍用于通过具名 asmref 扩展 Shit.Runtime。
-- Shit 是框架核心，按 `Packages/Shit/Runtime/`、`Editor/`、`Test/` 组织。框架编辑器工具直接归入 `Editor/` 并继承 `Shit.Editor` 程序集，无需套用玩法模块的清单和目录布局。通用模块工具目录以 `Module` 开头。创建菜单和生成器放在 `Packages/Shit/Editor/ModuleTemplate/`，模板原件放在`Client/Tools/ModuleMenu/ModuleTemplate/`，其中的 `.template.config/template.json` 供 `dotnet new` 识别命令和替换模块名。IDE 扩展在 `Client/Tools/ModuleMenu/Project/` 中维护，打包时嵌入同一份模板。Unity、VS 和 Rider 创建或补全时从目标目录向上查找仓库根，读取 `Repository.config` 的 `Tools`，再定位 `ModuleMenu/ModuleTemplate/`，每次从磁盘读取模板。找不到目录时，VS 和 Rider 使用 DLL 内嵌模板，Unity 使用当前工程对应的模板目录。已有模板目录缺少所需文件时会报错。工具的 `bin/` 存放 Git 忽略的本地构建产物，同级 `publish/` 存放随仓库提交的安装包。调整 VS 菜单时同步递增 `ProvideMenuResource` 的菜单修订号和 VSIX 版本，并重新打包。
+- 同一工具目录内的入口可以共用实现。不同工具目录各自维护启动和运行代码，不依赖其他工具目录或 Tools 根目录的公共启动脚本。
+- Shit 是框架核心，按 `Packages/Shit/Runtime/`、`Editor/`、`Test/` 组织。框架编辑器工具直接归入 `Editor/` 并继承 `Shit.Editor` 程序集，无需套用玩法模块的清单和目录布局。通用模块工具目录以 `Module` 开头。创建菜单和生成器放在 `Packages/Shit/Editor/ModuleTemplate/`，模板原件放在`Client/Tools/ModuleMenu/ModuleTemplate/`，其中的 `.template.config/template.json` 供 `dotnet new` 识别命令和替换模块名。IDE 扩展在 `Client/Tools/ModuleMenu/Project/` 中维护，打包时嵌入同一份模板。Unity、VS 和 Rider 创建或补全时从目标目录向上查找最近的 `Repository.config`，读取其中的 `Tools`，再定位 `ModuleMenu/ModuleTemplate/`，每次从磁盘读取模板。找不到目录时，VS 和 Rider 使用 DLL 内嵌模板，Unity 使用当前工程对应的模板目录。已有模板目录缺少所需文件时会报错。工具的 `bin/` 存放 Git 忽略的本地构建产物，同级 `publish/` 存放随仓库提交的安装包。调整 VS 菜单时同步递增 `ProvideMenuResource` 的菜单修订号和 VSIX 版本，并重新打包。
 
 连续修改期间，先完成当前改动，只做能快速完成的检查，例如核对路径、引用和清单格式。Unity 冷导入、完整构建和全量测试等耗时校验集中到最后。用户确认这轮修改完成后，统一验证所有累积改动。
 

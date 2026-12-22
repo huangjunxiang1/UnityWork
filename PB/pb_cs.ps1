@@ -173,8 +173,8 @@ try {
 
     Update-GeneratedCode -TargetDir $staging
     $root = Get-Item $PSScriptRoot
-    while ($root -and !(Test-Path (Join-Path $root.FullName '.git')) -and !(Test-Path (Join-Path $root.FullName '.svn'))) { $root = $root.Parent }
-    if (!$root) { throw 'Git/SVN root not found' }
+    while ($root -and !(Test-Path -LiteralPath (Join-Path $root.FullName 'Repository.config') -PathType Leaf)) { $root = $root.Parent }
+    if (!$root) { throw 'Repository.config not found' }
     $paths = ConvertFrom-StringData (Get-Content (Join-Path $root.FullName 'Repository.config') -Raw -Encoding UTF8)
     if (!$paths.Excel) { throw 'Missing Excel in Repository.config' }
     & (Join-Path $root.FullName "$($paths.Excel)/ps/Merge-GeneratedCSharp.ps1") -SourceDir $staging -OutputFile $OutputFile

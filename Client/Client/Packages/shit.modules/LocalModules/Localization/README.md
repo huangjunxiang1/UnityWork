@@ -1,6 +1,6 @@
 # Localization
 
-在 EC_GamePrepare 时注册 Raw 语言包读取函数。
+收到 `EC_GamePrepare` 时，从 Raw 包加载当前语言。切换语言时复用同一加载流程。
 
 - 本地化使用 `Localization.Current` 读取语言、`Localization.ChangeLanguage(SystemLanguage)` 切换语言。语言包热重载调用 `Localization.ApplyLanguagePack`，与配置表重载分开。
 
