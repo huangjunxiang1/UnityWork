@@ -16,7 +16,11 @@ for /d %%R in ("%Repo_Client%\Assets\*") do (
         if errorlevel 1 exit /b 1
     )
 )
-if not defined Repo_Module (echo Module %~1 not found in "%Repo_Client%\Assets" 1>&2 & exit /b 1)
+if exist "%Repo_Client%\Packages\shit.modules\" (
+    call :scan "%Repo_Client%\Packages\shit.modules" "%~1"
+    if errorlevel 1 exit /b 1
+)
+if not defined Repo_Module (echo Module %~1 not found in "%Repo_Client%" 1>&2 & exit /b 1)
 exit /b 0
 :resolve
 call set "relative=%%Repo_%1%%"

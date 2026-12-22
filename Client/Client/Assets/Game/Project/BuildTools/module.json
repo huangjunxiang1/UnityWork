@@ -1,14 +1,16 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "",
   "displayName": "构建工具",
-  "description": "同步核心目录，一键生成项目代码和配置，通过 RPC 查询版本、更新源码、构建并上传资源包。",
+  "description": "同步核心目录，一键生成项目代码和配置，通过 RPC 查询版本、更新源码、构建并上传资源包，按构建机当前平台远程生成并上传 Android APK 或 Windows 客户端。",
+  "features": ["支持全流程或单独执行源码更新、客户端打包、SFTP 或 FTP 上传客户端", "设置应用版本与启动参数，Raw 和 Res 分别支持空包、重建和复用已构建版本，上传客户端前先上传本次重建的资源"],
   "dependencies": [
     "RPC",
+    "GameStart",
+    "HybridCLR",
     "YooAsset",
     "Luban",
-    "EditorTools",
     "Protobuf",
     "FGUI",
     "UGUI"

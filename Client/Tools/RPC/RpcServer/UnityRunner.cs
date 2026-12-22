@@ -27,7 +27,7 @@ sealed class UnityRunner(string projectBaseDirectory)
             if (background != null)
             {
                 File.WriteAllText(marker + ".stop", "");
-                await background.WaitForExitAsync(token).WaitAsync(TimeSpan.FromMinutes(1), token);
+                await WaitForUnity(background.WaitForExitAsync(token), background, "等待后台编辑器退出");
             }
         }
         string[] selected = [];
@@ -67,6 +67,25 @@ sealed class UnityRunner(string projectBaseDirectory)
             catch (Exception e) when (!token.IsCancellationRequested) { await emit(new("log", "执行后查询失败：" + e.Message, Level: "error")); }
         }
 
+        async Task WaitForUnity(Task pending, Process unity, string stage)
+        {
+            if (!pending.IsCompleted)
+            {
+                var elapsed = Stopwatch.StartNew();
+                using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+                while (!pending.IsCompleted)
+                {
+                    var tick = timer.WaitForNextTickAsync(token).AsTask();
+                    if (await Task.WhenAny(pending, tick) == pending) break;
+                    await tick;
+                    unity.Refresh();
+                    if (pending.IsCompleted || unity.HasExited) break;
+                    await emit(new("log", $"{stage}，Unity 进程 {unity.Id} 仍在运行，已等待 {(int)elapsed.Elapsed.TotalSeconds} 秒。"));
+                }
+            }
+            await pending;
+        }
+
         async Task Session(Func<Call, Task> operation)
         {
             var name = "unity-build-" + Guid.NewGuid().ToString("N");
@@ -81,7 +100,6 @@ sealed class UnityRunner(string projectBaseDirectory)
             try
             {
                 using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
-                startup.CancelAfter(TimeSpan.FromMinutes(invitation == null ? 10 : 2));
                 var connected = pipe.WaitForConnectionAsync(startup.Token);
                 if (invitation != null)
                 {
@@ -101,10 +119,13 @@ sealed class UnityRunner(string projectBaseDirectory)
                 }
                 try
                 {
-                    var exited = (process ?? editor!).WaitForExitAsync(startup.Token);
-                    if (await Task.WhenAny(connected, exited) == exited && !connected.IsCompletedSuccessfully)
+                    var unity = process ?? editor!;
+                    var exited = unity.WaitForExitAsync(startup.Token);
+                    await WaitForUnity(Task.WhenAny(connected, exited), unity, "等待 Unity 连接");
+                    token.ThrowIfCancellationRequested();
+                    if (exited.IsCompleted && !connected.IsCompletedSuccessfully)
                     {
-                        startup.Token.ThrowIfCancellationRequested();
+                        await exited;
                         throw new IOException(log == null ? "Unity 编辑器已退出，请重新查询。" : $"Unity 启动失败，日志 {log}");
                     }
                     await connected;
@@ -120,7 +141,9 @@ sealed class UnityRunner(string projectBaseDirectory)
                         await writer.WriteLineAsync(JsonSerializer.Serialize(command).AsMemory(), token);
                         while (true)
                         {
-                            var line = await reader.ReadLineAsync(token) ?? throw new IOException("Unity 已断开，本次调用已停止。");
+                            var response = reader.ReadLineAsync(token).AsTask();
+                            await WaitForUnity(response, process ?? editor!, $"等待 Unity 返回 {method ?? op}");
+                            var line = await response ?? throw new IOException("Unity 已断开，本次调用已停止。");
                             var reply = JsonNode.Parse(line)?.AsObject() ?? throw new IOException("Unity 响应为空。");
                             if ((string?)reply["id"] != id) throw new IOException("Unity 调用 ID 不匹配。");
                             switch ((string?)reply["kind"])
@@ -139,7 +162,7 @@ sealed class UnityRunner(string projectBaseDirectory)
                     retained = keepWarm && File.Exists(Path.Combine(dir, $"background-{process.Id}.ready")) && !process.HasExited;
                     if (!retained)
                     {
-                        await process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromMinutes(1), token);
+                        await WaitForUnity(process.WaitForExitAsync(token), process, "等待 Unity 退出");
                         if (process.ExitCode != 0) throw new IOException($"Unity 退出码 {process.ExitCode}，日志 {log}");
                     }
                 }

@@ -1,6 +1,4 @@
-﻿using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using UnityEditor;
 using UnityEngine;
 using UnityEditor.Build;
@@ -34,31 +32,18 @@ public class AppSettingEditor : Editor
             NamedBuildTarget.Android,
             NamedBuildTarget.iOS,
         };
-        for (int i = 0; i < groups.Length; i++)
-        {
-            List<string> defs = PlayerSettings.GetScriptingDefineSymbols(groups[i]).Split(';').ToList();
-
-            if (setting.Debug)
-            {
-                if (!defs.Contains(SSetting.CoreSetting.DebugEnableString))
-                    defs.Add(SSetting.CoreSetting.DebugEnableString);
-            }
-            else
-                defs.RemoveAll(t => t == SSetting.CoreSetting.DebugEnableString);
-
-            StringBuilder str1 = new StringBuilder();
-            for (int j = 0; j < defs.Count; j++)
-            {
-                if (j < defs.Count - 1)
-                    str1.Append(defs[j] + ";");
-                else
-                    str1.Append(defs[j]);
-            }
-
-            PlayerSettings.SetScriptingDefineSymbols(groups[i], str1.ToString());
-        }
-
-        AssetDatabase.Refresh();
+        foreach (var group in groups) SetDebug(group, setting.Debug);
     }
 
+    internal static bool SetDebug(NamedBuildTarget target, bool enabled)
+    {
+        string original = PlayerSettings.GetScriptingDefineSymbols(target);
+        string symbol = SSetting.CoreSetting.DebugEnableString;
+        var symbols = original.Split(';').Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+        if (symbols.Contains(symbol) == enabled) return false;
+        if (enabled) symbols.Add(symbol);
+        else symbols.RemoveAll(s => s == symbol);
+        PlayerSettings.SetScriptingDefineSymbols(target, string.Join(";", symbols));
+        return true;
+    }
 }

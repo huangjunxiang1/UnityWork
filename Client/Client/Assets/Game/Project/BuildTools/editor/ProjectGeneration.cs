@@ -16,9 +16,6 @@ internal static class ProjectGeneration
 #if FairyGUI
         FGUIPlayEditor.Generate(false);
 #endif
-        ConfigCodeGenerator.Generate(false);
-        ComputeShaderCodeGenerator.Generate();
-        ShaderPropertyGenerator.Generate();
         YooAssetLocationGenerator.Generate();
         LubanTableEditor.ExportTables();
         ProtobufEditor.Generate();

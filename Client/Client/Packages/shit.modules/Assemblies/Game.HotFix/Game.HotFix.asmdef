@@ -19,9 +19,7 @@
         "Unity.RenderPipelines.Core.Runtime",
         "Luban.Runtime"
     ],
-    "includePlatforms": [
-        "Editor"
-    ],
+    "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": true,
     "overrideReferences": true,

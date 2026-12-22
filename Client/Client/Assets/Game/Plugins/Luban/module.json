@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 2,
-  "version": "1.0.0",
-  "name": "",
-  "displayName": "Luban 配置表",
-  "description": "导出项目的托管表与原生表，读取 Luban 二进制数据，支持运行中重载本地配置。",
-  "dependencies": ["Unity.Framework"],
-  "collect": {"raw":[".bytes"]}
-}

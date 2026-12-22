@@ -448,6 +448,20 @@ namespace Shit.Editor
                 graph.viewTransformChanged += _ => ResizeTitles();
                 ResetView();
                 graph.AddManipulator(new ContentDragger());
+                graph.RegisterCallback<MouseDownEvent>(evt =>
+                {
+                    if (evt.button != 0 || evt.target is not VisualElement hit) return;
+                    if (hit is GraphElement || hit.GetFirstAncestorOfType<GraphElement>() != null) return;
+                    graph.ClearSelection();
+                    if (glow?.parent != null) glow.RemoveFromHierarchy();
+                    glow = null;
+                    focusNode = null;
+                    pinned = null;
+                    Trace(null);
+                    selected = null;
+                    sources.ClearSelection();
+                    details.Clear();
+                }, TrickleDown.TrickleDown);
                 graph.RegisterCallback<KeyDownEvent>(evt =>
                 {
                     if (evt.keyCode != KeyCode.Escape || pinned == null) return;
@@ -918,9 +932,9 @@ namespace Shit.Editor
                     foreach (var route in ModuleDependencyRoute.Build(modules)) DrawRoute(route, ends);
                     DrawEnds(ends);
                     summary.text = $"{modules.Length - packages.Count} 个模块组   ·   {packages.Count} 个模块包   ·   {packages.Values.Sum(m => m.Dependencies.Length)} 条依赖";
-                    var current = modules.FirstOrDefault(m => m.ModulePath == selected) ?? modules.FirstOrDefault();
+                    var current = modules.FirstOrDefault(m => m.ModulePath == selected);
                     if (current != null) graph.AddToSelection(ElementFor(current));
-                    else
+                    else if (modules.Length == 0)
                     {
                         selected = null;
                         details.Add(StyledLabel("尚未发现模块清单", "detail-heading"));

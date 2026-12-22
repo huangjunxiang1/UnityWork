@@ -3,5 +3,5 @@
   "name": "",
   "type": "group",
   "displayName": "项目组",
-  "description": "游戏启动、本地化、构建、编辑器工具和调试功能。"
+  "description": "游戏启动、构建与调试工具。"
 }

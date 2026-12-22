@@ -1,4 +1,4 @@
-﻿using Event;
+using Event;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -7,6 +7,14 @@ public static class Program
 {
     public async static void Main()
     {
+#if DebugEnable
+        const bool compiledDebug = true;
+#else
+        const bool compiledDebug = false;
+#endif
+        if (!Application.isEditor && GameStart.Inst.Runtime == CodeRuntime.Assembly &&
+            (compiledDebug != SSetting.CoreSetting.Debug || compiledDebug != GameStart.Inst.Debug))
+            throw new InvalidOperationException("启动场景、主包和热更代码的 DebugEnable 设置不一致。");
         long tick = DateTime.Now.Ticks;
         List<Type> types = Types.ReflectionAllTypes();
         Game.Initialize(types);
@@ -24,12 +32,12 @@ public static class Program
         Loger.Info("游戏初始化成功");
         Loger.Info($"耗时:{(tick3 - tick2) / 10000}ms");
 
-        //先运行单元测试
+        // 通知已注册的模块测试，Unity Test Runner 测试由编辑器单独执行。
         if (GameStart.Inst.Debug)
         {
             long tick4 = DateTime.Now.Ticks;
             Game.Event.RunEvent(new EC_RunModuleTests());
-            Loger.Info("单元测试完成");
+            Loger.Info("已派发模块测试事件");
             Loger.Info($"耗时:{(tick4 - tick3) / 10000}ms");
         }
 

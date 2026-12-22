@@ -3,5 +3,5 @@
   "name": "",
   "type": "group",
   "displayName": "本地模块",
-  "description": "本地维护的通用模块"
+  "description": "本地维护的框架模块、插件组与本地化资源"
 }

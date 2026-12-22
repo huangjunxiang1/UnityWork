@@ -5,7 +5,7 @@ description: 在 UnityWork 中新增、修改或迁移模块、Demo、UI 和模�
 
 # UnityWork 模块开发
 
-Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/shit.modules/LocalModules/` 和 Git 下载的 `Packages/shit.modules/RemoteModules/<仓库名>/`。同一仓库的不同子目录共用仓库文件夹。按安装记录匹配完整 Git 来源，不按同名推断。项目的 `_Gen/`、`GamePlay/`、`Project/`、`Plugins/` 相对 `Assets/Game/`。三个并列模块组为 GamePlay、Project 和 Plugins，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
+Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/shit.modules/LocalModules/` 和 Git 下载的 `Packages/shit.modules/RemoteModules/<仓库名>/`。同一仓库的不同子目录共用仓库文件夹。按安装记录匹配完整 Git 来源，不按同名推断。项目的 `_Gen/`、`GamePlay/` 和 `Project/` 相对 `Assets/Game/`。GamePlay 和 Project 是项目组，Plugins 和 Localization 位于 Packages/shit.modules/LocalModules 下，组根有 module.json。共享资源独立放在 `Assets/ShareAssets/`。Main 和 HotFix 指程序集。
 
 模块职责、功能和直接依赖统一维护在 `module.json`。模块 `README.md` 可选，只写接入步骤、用法、生命周期与注意事项。根 `README.md` 介绍整体架构和工具入口，`SKILL.md` 记录 AI 开发时须遵守的通用框架规则。修改模块前先读清单与已有文档，避免重复维护模块描述。
 
@@ -15,17 +15,17 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 
 模块包的 `version` 使用三段数字，新建默认 `1.0.0`。组不需要版本。直接依赖写入 `dependencies`，仓库内容通过正常 Git 提交维护，无需额外发布或远程索引。
 - 模块发现使用 Unity 资源索引，覆盖 `Assets/` 和 UPM 已注册包中的 `module.json`，包括嵌入包、外部本地包及 `Library/PackageCache/` 中当前注册的 Git 和 Registry 包。忽略未注册的旧缓存。路径标识统一使用 `Assets/...` 或 `Packages/<包名>/...`，文件读写按包的 `resolvedPath` 解析。只读包可查看、引用和收集资源，不能直接修改清单或向包内生成文件。清单或包变化后缓存失效，重复模块标识会列出冲突路径。每个模块独占一个目录，在其中维护一份清单。普通目录不阻断对子目录的发现。`schemaVersion` 为 `2`。模块包和模块组默认使用 `"name": ""`。缺失、为 null 或仅含空白时使用所在文件夹名，否则使用去掉首尾空白的 `name`。目录改名时默认保持 `name` 为空，同步更新依赖、资源地址和生成工具路径。`displayName` 和 `description` 用于展示。按需填写功能列表 `features` 和直接依赖的模块标识列表 `dependencies`。编辑器按约定发现模块的 `runtime/`、`editor/`、`assets/` 和 `test/`，清单省略文件列表。省略 `type` 或填写 `"module"` 表示模块包，模块包标识全局唯一。填写 `"group"` 表示模块组。组按路径识别，成员归入最近的祖先组，支持嵌套组和独立包。
-- 本地通用模块放在 Packages/shit.modules/LocalModules/，仅依赖通用模块。项目数据、协议和业务实现由项目传入，通用测试使用独立数据。
+- 本地模块放在 Packages/shit.modules/LocalModules/，通用测试使用独立数据。
 - 模块版本采用 `x.y.z`，每个模块独立递增。功能重构递增 `x`，修改或删除已有接口递增 `y`，新增接口或修复 Bug 递增 `z`。同一次发布涉及多类变更时，只递增最高级别一次，低位归零。Shit 框架独立使用相同的版本递增规则。用户要求 AI 提交并推送时，除非明确跳过发布，否则自动核对暂存范围与各自上次标签以来的变更，为有实质变更的框架和模块分别发布版本，无需另行要求。首次发布以清单版本为基准。同步框架 package.json 和模块 module.json，仅提交授权内容与对应版本更新，原子推送分支及 Shit/vx.y.z 和 `<模块名>/vx.y.z` 标签并核验远端。仅改文档、无变更或已删除的模块不发新版。不得覆盖已有标签。
 - 本地可写模块使用 `<模块名>/v<主版本.次版本.修订号>` 标签独立发布，例如 `Socket/v1.0.1`。手动发布时，先在 Git 工具中提交并推送，再从模块详情选择“发布版本”，输入版本号并确认标签。要求模块工作目录干净、HEAD 与 origin 同名分支一致。发布前同步模块清单的 version 与目标版本。发布工具在版本不一致时经确认仅提交该模块的 module.json，原子推送分支与标签，保留其他暂存文件。版本一致时只推送标签，不覆盖已有标签。刷新 Git 来源后只列出该模块的版本标签，安装旧标签时同步下载副本的清单版本。安装记录保存标签版本和实际提交号，其他依赖不会继承该版本号。
 - Modules 包通过 ModuleGraph 显式安装，安装和补全新增缺失文件，旧版 Modules 目录按安装记录迁移并保留 .meta，保留现有配置、程序集和模块。仅浏览或保存 Git 来源不安装包。
 - 处理内置模块时同时检查 Unity 版本和独立包版本。Mathematics、Burst、Collections 分别从 Unity 6.5、6.6、6.7 起内置。旧版可选包使用 `.asmdef` 的 `versionDefines` 检测，引用、类型和调用点保持一致。新建程序集不再为已内置的功能添加独立包引用。
-- `Packages/shit.modules/LocalModules/` 和 `Packages/shit.modules/RemoteModules/<仓库名>/` 仅存放通用模块源码、测试、模块自带的固定资源及包管理文件。仓库来源和模块安装记录统一保存在 `Packages/shit.modules/Modules.config`。每个 Git 来源只保存 `url`，地址采用 `仓库.git?path=/目录#分支`，目录和分支均可省略，兼容读取旧的 `root` 和 `branch`。Git 模块目录按完整来源地址缓存在 `Library/ModuleManager/Repositories/`。浏览、筛选和画布刷新只读本地数据，仅显式刷新 Git 时更新目录，失败保留旧缓存。安装按需获取文件。安装意图与模块声明的依赖分开维护，不能为卸载而改写其他模块的依赖。`Game.Main.asmdef` 保存在 `Assets/Game/Assemblies/Game.Main/`，确保 Unity 能识别项目中的序列化脚本。其他三个程序集定义保存在 `Packages/shit.modules/Assemblies/`。程序集特性单独放在 `Packages/shit.modules/AssemblyInfo/main/` 和 `AssemblyInfo/hotfix/`，前者用具名 `Game.Main.asmref`，后者继承包根的 HotFix 引用。保持程序集定义目录无 C# 源码，避免 Unity 7 的包根和子目录通配路径重复收录。默认 `Game.HotFix.asmref` 放在 `Packages/shit.modules/` 包根，与 `Assemblies/` 一起保留在两个模块目录之外。模型依赖和图集源图随所属模块放在 `assets/res/`，移动时保留文件及被引用目录的 .meta。项目生成的代码、配置、资源和运行时缓存不得写入该包。
+- `Packages/shit.modules/LocalModules/` 和 `Packages/shit.modules/RemoteModules/<仓库名>/` 可存放各模块的源码、测试、生成代码、配置和资源。仓库来源和模块安装记录统一保存在 `Packages/shit.modules/Modules.config`。每个 Git 来源只保存 `url`，地址采用 `仓库.git?path=/目录#分支`，目录和分支均可省略，兼容读取旧的 `root` 和 `branch`。Git 模块目录按完整来源地址缓存在 `Library/ModuleManager/Repositories/`。浏览、筛选和画布刷新只读本地数据，仅显式刷新 Git 时更新目录，失败保留旧缓存。安装按需获取文件。安装意图与模块声明的依赖分开维护，不能为卸载而改写其他模块的依赖。`Game.Main.asmdef` 保存在 `Assets/Game/Assemblies/Game.Main/`，确保 Unity 能识别项目中的序列化脚本。其他三个程序集定义保存在 `Packages/shit.modules/Assemblies/`。程序集特性单独放在 `Packages/shit.modules/AssemblyInfo/main/` 和 `AssemblyInfo/hotfix/`，前者用具名 `Game.Main.asmref`，后者继承包根的 HotFix 引用。保持程序集定义目录无 C# 源码，避免 Unity 7 的包根和子目录通配路径重复收录。默认 `Game.HotFix.asmref` 放在 `Packages/shit.modules/` 包根，与 `Assemblies/` 一起保留在两个模块目录之外。模型依赖和图集源图随所属模块放在 `assets/res/`，移动时保留文件及被引用目录的 .meta。
 
 ## 代码与程序集
 
 - 模板各子目录均可选。只补全选定范围，移除空目录时一并处理目录 .meta。移动代码或资源要保留原 .meta。
-- `Packages/shit.modules/Assemblies/<程序集名>/` 保存 `Game.HotFix`、`Game.Editor` 和 `Game.Test` 的 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或三个项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，当前程序集设置仅包含 Editor。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
+- `Packages/shit.modules/Assemblies/<程序集名>/` 保存 `Game.HotFix`、`Game.Editor` 和 `Game.Test` 的 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，保持 Any Platform。原生包保留 Game.HotFix，热更包按当前目标平台生成 AOT 补充元数据和热更 DLL，通过 HybridCLR 构建过滤器从主包剔除 Game.HotFix。构建期间不修改 asmdef，不使用 Library/ScriptAssemblies 的编辑器 DLL 作为热更产物。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
 - 模块专属编辑器脚本放在所属模块的 `editor/`。目录内的 `Game.Editor.asmref` 使用 `{"reference":"Game.Editor"}`。模块专属测试放在所属模块的 `test/`，`Game.Test.asmref` 使用 `{"reference":"Game.Test"}`，测试在 Unity Test Runner 的 Edit Mode 页运行。
 - runtime/core 使用具名 Shit.Runtime.asmref 扩展框架，可通过 partial Game 提供入口。核心不直接引用可选模块。生命周期使用 [Event] 静态处理方法，顺序值越小越先执行。
 - GamePlay 是 IDE 合并视图。编译归属以 Unity 为准，检查生成工程时不要手改生成文件。
@@ -42,10 +42,9 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 
 ## 工具和验证
 
-- 从当前目录向上查找 Git 或 SVN 根目录并读取 Repository.config 的 Client 和 Tools。模块位置通过清单解析。
+- 从当前目录向上查找 Git 或 SVN 根目录并读取 Repository.config 的 Client 和 Tools。模块位置通过清单解析，外部导出工具在 Client 的 Assets 和 Packages/shit.modules 中查找唯一匹配。
 - Shit 的 Runtime 目录直接按功能组织，Game.cs 和公共入口放在根目录。模块的 runtime/core 仍用于通过具名 asmref 扩展 Shit.Runtime。
 - Shit 是框架核心，按 `Packages/Shit/Runtime/`、`Editor/`、`Test/` 组织。框架编辑器工具直接归入 `Editor/` 并继承 `Shit.Editor` 程序集，无需套用玩法模块的清单和目录布局。通用模块工具目录以 `Module` 开头。创建菜单和生成器放在 `Packages/Shit/Editor/ModuleTemplate/`，模板原件放在`Client/Tools/ModuleMenu/ModuleTemplate/`，其中的 `.template.config/template.json` 供 `dotnet new` 识别命令和替换模块名。IDE 扩展在 `Client/Tools/ModuleMenu/Project/` 中维护，打包时嵌入同一份模板。Unity、VS 和 Rider 创建或补全时从目标目录向上查找仓库根，读取 `Repository.config` 的 `Tools`，再定位 `ModuleMenu/ModuleTemplate/`，每次从磁盘读取模板。找不到目录时，VS 和 Rider 使用 DLL 内嵌模板，Unity 使用当前工程对应的模板目录。已有模板目录缺少所需文件时会报错。工具的 `bin/` 存放 Git 忽略的本地构建产物，同级 `publish/` 存放随仓库提交的安装包。调整 VS 菜单时同步递增 `ProvideMenuResource` 的菜单修订号和 VSIX 版本，并重新打包。
-- 移动模块或 Shader 时核对生成器、导出工具使用的路径。Compute Shader 绑定从 `Res` 包的可寻址资源生成，执行 `Tools/生成ComputerShader代码` 后编译验证。
 
 连续修改期间，先完成当前改动，只做能快速完成的检查，例如核对路径、引用和清单格式。Unity 冷导入、完整构建和全量测试等耗时校验集中到最后。用户确认这轮修改完成后，统一验证所有累积改动。
 

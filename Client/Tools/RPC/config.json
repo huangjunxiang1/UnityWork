@@ -5,7 +5,7 @@
     {
       "tasks": [
         {
-          "backendRevision": "b3f3af6b-724a-4526-a324-5354f5efdb84",
+          "backendRevision": "ea6baa36-d973-48b5-8534-b071f50b21e4",
           "argumentType": "Builder, Game.Editor",
           "fields": [
             {
@@ -27,7 +27,7 @@
             {
               "name": "upmethod",
               "kind": "String",
-              "text": "ssh",
+              "text": "ftp",
               "enabled": true,
               "enumValues": {
                 "ssh": "0",
@@ -37,7 +37,7 @@
             {
               "name": "url",
               "kind": "String",
-              "text": "",
+              "text": "ftp://127.0.0.1:2121",
               "enabled": true
             },
             {
@@ -81,7 +81,7 @@
           "name": "测试配置"
         },
         {
-          "backendRevision": "a7526bae-9d9f-4190-ac08-4561f5fdb2b7",
+          "backendRevision": "e857eee5-9685-4c13-ab54-c069a5a03b9c",
           "argumentType": "Builder, Game.Editor",
           "fields": [
             {
@@ -103,7 +103,7 @@
             {
               "name": "upmethod",
               "kind": "String",
-              "text": "ssh",
+              "text": "ftp",
               "enabled": true,
               "enumValues": {
                 "ssh": "0",
@@ -113,7 +113,7 @@
             {
               "name": "url",
               "kind": "String",
-              "text": "",
+              "text": "ftp://127.0.0.1:2121",
               "enabled": true
             },
             {
@@ -175,6 +175,144 @@
           ],
           "id": "34fba4b1-389b-44d4-90bb-01c958869ba8",
           "name": "测试资源"
+        },
+        {
+          "backendRevision": "fe0eb870-01e3-4773-af07-d07bc04c5407",
+          "argumentType": "PlayerBuilder, Game.Editor",
+          "fields": [
+            {
+              "name": "applicationIdentifier",
+              "kind": "String",
+              "text": "com.company.game",
+              "enabled": true
+            },
+            {
+              "name": "appVersion",
+              "kind": "String",
+              "text": "",
+              "enabled": true
+            },
+            {
+              "name": "androidVersionCode",
+              "kind": "Number",
+              "text": "0",
+              "enabled": true
+            },
+            {
+              "name": "debug",
+              "kind": "False",
+              "text": "false",
+              "enabled": true
+            },
+            {
+              "name": "runtime",
+              "kind": "String",
+              "text": "Assembly",
+              "enabled": true,
+              "enumValues": {
+                "Native": "0",
+                "Assembly": "1"
+              }
+            },
+            {
+              "name": "playMode",
+              "kind": "String",
+              "text": "HostPlayMode",
+              "enabled": true,
+              "enumValues": {
+                "OfflinePlayMode": "0",
+                "HostPlayMode": "1"
+              }
+            },
+            {
+              "name": "resUrl",
+              "kind": "String",
+              "text": "http://127.0.0.1:8091",
+              "enabled": true
+            },
+            {
+              "name": "fallBackResUrl",
+              "kind": "String",
+              "text": "",
+              "enabled": true
+            },
+            {
+              "name": "rawMode",
+              "kind": "String",
+              "text": "Rebuild",
+              "enabled": true,
+              "enumValues": {
+                "Rebuild": "0",
+                "Empty": "1",
+                "Reuse": "2"
+              }
+            },
+            {
+              "name": "resMode",
+              "kind": "String",
+              "text": "Rebuild",
+              "enabled": true,
+              "enumValues": {
+                "Rebuild": "0",
+                "Empty": "1",
+                "Reuse": "2"
+              }
+            },
+            {
+              "name": "rawVersion",
+              "kind": "String",
+              "text": "",
+              "enabled": true
+            },
+            {
+              "name": "resVersion",
+              "kind": "String",
+              "text": "",
+              "enabled": true
+            },
+            {
+              "name": "upmethod",
+              "kind": "String",
+              "text": "ftp",
+              "enabled": true,
+              "enumValues": {
+                "ssh": "0",
+                "ftp": "1"
+              }
+            },
+            {
+              "name": "url",
+              "kind": "String",
+              "text": "ftp://127.0.0.1:2121",
+              "enabled": true
+            },
+            {
+              "name": "path",
+              "kind": "String",
+              "text": "",
+              "enabled": false
+            }
+          ],
+          "methods": "",
+          "servers": [
+            {
+              "host": "127.0.0.1",
+              "port": 8888,
+              "scheme": "http",
+              "projects": [
+                {
+                  "path": "../../Client",
+                  "methods": null,
+                  "id": "8956dc82-76c0-4379-985f-61969b0ee5b3",
+                  "name": "PC"
+                }
+              ],
+              "id": "9f2ade77-3307-4855-94dc-6780cba79e39",
+              "name": "win"
+            }
+          ],
+          "id": "bba0bfb6-66b6-42af-ad27-70717fa20317",
+          "name": "测试运行包"
         }
       ],
       "id": "5b697948-5c11-4cb7-8deb-9d7eb26e0c27",

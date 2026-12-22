@@ -1,8 +1,0 @@
-{
-  "schemaVersion": 2,
-  "version": "1.1.0",
-  "name": "",
-  "displayName": "YooAsset 资源包",
-  "dependencies": ["Unity.Framework"],
-  "description": "初始化和更新资源包，读取原始文件，提供资源收集、构建与寻址工具。"
-}

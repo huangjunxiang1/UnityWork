@@ -24,14 +24,9 @@ for %%D in ("%repo%\..") do (
 )
 goto findRepo
 :readPaths
-call "%repo%\ReadRepository.cmd" Localization
+call "%repo%\ReadRepository.cmd"
 if errorlevel 1 exit /b 1
-set "type=ExcelToLanguage"
 set "excelPath=%~dp0"
-set "assetsPath=%Repo_Module%\assets\raw"
 set "toolDir=%Repo_Tools%\ExcelToDB"
-
-dotnet publish "%toolDir%\ExcelToDB\ExcelToDB.csproj" -c Release --nologo "-p:LocalizationDir=%Repo_Module%"
-if not "%errorlevel%"=="0" exit /b %errorlevel%
-dotnet "%toolDir%\bin\ExcelToDB.dll"
+dotnet publish "%toolDir%\ExcelToDB\ExcelToDB.csproj" -c Release --nologo -p:ExportLanguage=true
 exit /b %errorlevel%

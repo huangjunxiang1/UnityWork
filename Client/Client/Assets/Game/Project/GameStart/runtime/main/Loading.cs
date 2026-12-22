@@ -93,20 +93,28 @@ public class Loading
         HotFixLauncher.PrepareMetadata(GameStart.Inst.Runtime);
         if (!Application.isEditor && (GameStart.Inst.playMode == EPlayMode.HostPlayMode || GameStart.Inst.playMode == EPlayMode.WebPlayMode))
         {
-            using UnityWebRequest www = UnityWebRequest.Get($"{GameStart.Inst.resUrl.TrimEnd('/')}/main.json");
-            await www.SendWebRequest().AsTask();
-            if (!string.IsNullOrEmpty(www.error))
-            {
-                Debug.LogError(www.error);
-                this.ShowError(www.error);
-                return;
-            }
+            var primary = GameStart.Inst.resUrl;
+            var fallback = GameStart.Inst.fallBackResUrl;
             MainJson main = null;
-            try { main = JsonConvert.DeserializeObject<MainJson>(www.downloadHandler.text); }
-            catch (Exception) { }
+            string reason = "无法读取 main.json";
+            var urls = string.IsNullOrWhiteSpace(fallback) || primary == fallback ? new[] { primary } : new[] { primary, fallback };
+            foreach (var url in urls)
+            {
+                using var www = UnityWebRequest.Get($"{url.TrimEnd('/')}/main.json");
+                www.timeout = 15;
+                await www.SendWebRequest().AsTask();
+                if (!string.IsNullOrEmpty(www.error))
+                {
+                    reason = www.error;
+                    continue;
+                }
+                try { main = JsonConvert.DeserializeObject<MainJson>(www.downloadHandler.text); }
+                catch (JsonException e) { reason = e.Message; }
+                if (main != null) break;
+            }
             if (main == null)
             {
-                this.ShowError($"download this [{www.downloadHandler.text}]");
+                this.ShowError(reason);
                 return;
             }
             if (!main.open)
@@ -121,7 +129,7 @@ public class Loading
             }
         }
 
-        await AssetPackages.Initialize(GameStart.Inst.playMode, GameStart.Inst.resUrl, ReportProgress);
+        await AssetPackages.Initialize(GameStart.Inst.playMode, GameStart.Inst.resUrl, ReportProgress, GameStart.Inst.fallBackResUrl);
         SLoader.Initialize(new YooResourceProvider());
 
         HotFixLauncher.Start(GameStart.Inst.Runtime);

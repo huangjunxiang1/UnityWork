@@ -3,12 +3,12 @@
   <ItemGroup>
     <SerializationManifest Include="$(RepoClient)/Packages/shit.modules/**/Serialization/module.json" />
     <LocalizationManifest Condition="'$(LocalizationDir)' != ''" Include="$(LocalizationDir)/module.json" />
-    <LocalizationManifest Condition="'$(LocalizationDir)' == ''" Include="$(RepoClient)/Assets/**/Localization/module.json"
+    <LocalizationManifest Condition="'$(LocalizationDir)' == ''" Include="$(RepoClient)/Assets/**/Localization/module.json;$(RepoClient)/Packages/shit.modules/**/Localization/module.json"
                           Exclude="$(RepoClient)/Assets/ShareAssets/**;$(RepoClient)/Assets/Art/**;$(RepoClient)/Assets/StreamingAssets/**" />
   </ItemGroup>
   <Target Name="ValidateModuleSources" BeforeTargets="PrepareForBuild">
     <Error Condition="'@(SerializationManifest->Count())' != '1'" Text="Expected one Serialization/module.json under $(RepoClient)/Packages/shit.modules." />
-    <Error Condition="'@(LocalizationManifest->Count())' != '1'" Text="Expected one Localization/module.json under $(RepoClient)/Assets." />
+    <Error Condition="'@(LocalizationManifest->Count())' != '1'" Text="Expected one Localization/module.json under $(RepoClient)." />
   </Target>
 
   <PropertyGroup>
@@ -40,4 +40,11 @@
     <Folder Include="CombineLanguage\" />
     <Folder Include="LubanTabToLanguage\" />
   </ItemGroup>
+  <Target Name="ExportLanguage" AfterTargets="Publish" Condition="'$(ExportLanguage)' == 'true'">
+    <PropertyGroup>
+      <LanguageOutput>@(LocalizationManifest->'%(RootDir)%(Directory)assets/raw')</LanguageOutput>
+    </PropertyGroup>
+    <Exec Command="dotnet &quot;$(PublishDir)$(TargetFileName)&quot;"
+          EnvironmentVariables="type=ExcelToLanguage;assetsPath=$(LanguageOutput)" />
+  </Target>
 </Project>

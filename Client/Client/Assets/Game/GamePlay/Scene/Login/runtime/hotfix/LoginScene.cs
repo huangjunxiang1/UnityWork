@@ -19,15 +19,18 @@ class LoginScene : Scene
 
 static class AtlasNavigation
 {
-    static ESCInput input;
+    static InputActionAsset input;
+    static InputAction backAction;
 
     [Event]
     static async STask EnterLogin(EC_GameStart _)
     {
         await Game.InScene<LoginScene>();
         if (input != null || Game.World == null) return;
-        input = new ESCInput();
-        input.esconEsc.performed += OnBack;
+        input = Game.Loader.Load<InputActionAsset>(AssetAddresses.Res.Module.FGUI_ESCInput);
+        backAction = input.FindAction("esc/onEsc", true);
+        backAction.Enable();
+        backAction.performed += OnBack;
         Game.UI.TGUIRoot.RegisterCallback<NavigationCancelEvent>(Cancel,TrickleDown.TrickleDown);
     }
 
@@ -67,9 +70,10 @@ static class AtlasNavigation
         if (input == null) return;
         if (Game.UI != null && !Game.UI.Disposed)
             Game.UI.TGUIRoot.UnregisterCallback<NavigationCancelEvent>(Cancel,TrickleDown.TrickleDown);
-        input.esconEsc.performed -= OnBack;
-        input.Asset.Disable();
-        input.Dispose();
+        backAction.performed -= OnBack;
+        backAction.Disable();
+        backAction = null;
+        Game.Loader.Release(input);
         input = null;
     }
 }

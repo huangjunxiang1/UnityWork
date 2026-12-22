@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地资源与客户端下载</title>
+<style>
+body{background:#101720;color:#edf4ff;font:15px/1.6 system-ui;margin:5vh auto;padding:0 5%;max-width:960px}
+small,a{color:#68deca}h1{margin:6px 0}input,button{background:#202e40;color:inherit;border:1px solid #37465a;padding:10px;border-radius:8px}
+input{width:65%}button{cursor:pointer}p{color:#b7cadf}a{display:block;padding:12px 0;border-bottom:1px solid #283647;overflow-wrap:anywhere;text-decoration:none}a:hover{color:white}progress{width:100%;accent-color:#68deca}
+</style>
+<small>YOOASSET / LOCAL</small><h1>本地资源与客户端下载</h1><p id="info"></p>
+<input id="filter" placeholder="搜索文件名或目录"> <button id="test">测试首个匹配文件</button>
+<p id="statusText">点击文件名可保存到本地</p><progress value="0"></progress><section></section>
+<script type="module">
+const $=s=>document.querySelector(s);
+const {files}=await (await fetch('/api/files')).json();
+$('#info').textContent=location.origin+' · 已发布 '+files.length+' 个文件 · 刷新页面查看最新上传';
+let matches;
+function render(){
+ matches=files.filter(f=>f.toLowerCase().includes($('#filter').value.toLowerCase()));
+ $('section').replaceChildren(...matches.map(f=>{
+ const a=document.createElement('a');a.href=f.split('/').map(encodeURIComponent).join('/');a.download='';a.textContent=f;return a;
+ }));
+ $('#test').disabled=!matches.length;
+}
+$('#filter').oninput=render;render();
+$('#test').onclick=async()=>{
+ const link=$('section a');if(!link)return;
+ $('#test').disabled=true;$('#filter').disabled=true;$('progress').value=0;
+ try{
+ const t=performance.now(),r=await fetch(link.href);if(!r.ok)throw Error('HTTP '+r.status);
+ const size=Number(r.headers.get('Content-Length')),reader=r.body.getReader();let n=0;
+ for(;;){const {done,value}=await reader.read();if(done)break;n+=value.length;$('progress').value=n/size;}
+ if(n!==size)throw Error('下载长度不一致');
+ $('progress').value=1;$('#statusText').textContent='下载完成 · '+n+' 字节 · '+Math.round(performance.now()-t)+' ms';
+ }catch(e){$('#statusText').textContent=e.message}
+ finally{$('#test').disabled=false;$('#filter').disabled=false}
+};
+</script></html>
