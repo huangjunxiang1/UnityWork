@@ -92,6 +92,17 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
     string Snapshot(Guid group, Guid task, Guid revision) =>
         Path.Combine(directory, $"task-{group:N}-{task:N}-{revision:N}.dat");
 
+    public Guid? FindSnapshot(Guid group, Guid task, Guid legacy)
+    {
+        if (legacy != Guid.Empty && File.Exists(Snapshot(group, task, legacy))) return legacy;
+        var candidates = Directory.EnumerateFiles(directory, $"task-{group:N}-{task:N}-*.dat")
+            .Select(f => Path.GetFileNameWithoutExtension(f).Split('-').Last())
+            .Where(id => Guid.TryParseExact(id, "N", out _)).Take(2).ToArray();
+        if (candidates.Length == 1) return Guid.Parse(candidates[0]);
+        if (candidates.Length > 1 || legacy != Guid.Empty) return Guid.Empty;
+        return null;
+    }
+
     public bool MigrateSnapshot(Guid group, BuildTask task)
     {
         var data = Read(group, task);
@@ -212,6 +223,7 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
     {
         var active = groups.SelectMany(g => g.Tasks.Where(t => t.BackendRevision.HasValue)
             .Select(t => Snapshot(g.Id, t.Id, t.BackendRevision!.Value))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (groups.Any(g => g.Tasks.Any(t => t.BackendRevision == Guid.Empty))) return;
         foreach (var file in Directory.EnumerateFiles(directory, "task-*-*-*.dat"))
         {
             var ids = Path.GetFileNameWithoutExtension(file).Split('-');

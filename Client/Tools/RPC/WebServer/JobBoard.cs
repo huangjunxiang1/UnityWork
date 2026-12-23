@@ -92,6 +92,9 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         var settings = services.Read(pair.Group.Id, task);
         settings.RestoreSchema(task);
         services.Synchronize(task);
+        if (input.Operation != "describe" && task.Fields.Any(f => f.BackendOnly &&
+            !settings.Parameters.Any(p => p.Name == f.Name && p.Kind == f.Kind)))
+            throw new ApiError(409, "本机后台参数尚未配置，请管理员刷新任务、填写并保存。");
         if (input.Fields is { Length: > 0 }) task.ApplyRunFields(input.Fields);
         var parameters = input.Operation == "describe" ? [] : settings.Parameters.Where(p => p.Enabled && task.Fields.Any(f => f.BackendOnly && f.Name == p.Name)).ToArray();
         var secrets = task.Fields.Where(f => f.BackendOnly).Select(f => f.Name).ToArray();

@@ -4,7 +4,6 @@
     {
       "tasks": [
         {
-          "backendRevision": "6e64925b-a066-4086-a53a-bf99cadbeee2",
           "argumentType": "Builder, Game.Editor",
           "fields": [
             {
@@ -33,7 +32,6 @@
           "name": "测试配置"
         },
         {
-          "backendRevision": "6dd986f3-a98d-470e-bd66-ccec224c2b75",
           "argumentType": "Builder, Game.Editor",
           "fields": [
             {
@@ -62,7 +60,6 @@
           "name": "测试资源"
         },
         {
-          "backendRevision": "0c2ae876-9ab6-4530-bd43-61a7fbdc0137",
           "argumentType": "PlayerBuilder, Game.Editor",
           "fields": [
             {

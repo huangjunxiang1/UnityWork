@@ -52,7 +52,7 @@ abstract class Row
 sealed class Group : Row { public List<BuildTask> Tasks { get; set; } = []; }
 sealed class BuildTask : Row
 {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonIgnore]
     public Guid? BackendRevision { get; set; }
     public string ArgumentType { get; set; } = "";
     public List<Parameter> Fields { get; set; } = [];
@@ -130,6 +130,19 @@ sealed class Workspace(string path)
         return JsonValue.Create(RpcNetwork.Expand(value));
     }
 
+    readonly string indexPath = Path.Combine(RpcProtocol.IdentityDirectory(path), "task-index.json");
+    static string Key(Group g, BuildTask t) => $"{g.Id:N}/{t.Id:N}";
+
+    void SaveIndex(Settings config)
+    {
+        var entries = config.Groups.SelectMany(g => g.Tasks.Where(t => t.BackendRevision.HasValue)
+            .Select(t => KeyValuePair.Create(Key(g,t), t.BackendRevision!.Value))).ToDictionary();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(entries, Json);
+        if (File.Exists(indexPath) && File.ReadAllBytes(indexPath).SequenceEqual(bytes)) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(indexPath)!);
+        WriteAtomic(indexPath, bytes);
+    }
+
     public (Settings Config, string Revision) Read() => Read(null);
 
     (Settings Config, string Revision) Read(Dictionary<string, string>? references)
@@ -147,7 +160,13 @@ sealed class Workspace(string path)
             }
             var config = root.Deserialize<Settings>(Json) ?? throw new InvalidDataException("config.json 为空");
             if (config.Version != 3) throw new InvalidDataException("不支持的 config.json 版本");
-            return (config, Convert.ToHexString(SHA256.HashData(bytes)));
+            byte[] index = File.Exists(indexPath) ? File.ReadAllBytes(indexPath) : "{}"u8.ToArray();
+            var entries = JsonSerializer.Deserialize<Dictionary<string, Guid>>(index)
+                ?? throw new InvalidDataException("本机任务索引无效");
+            foreach (var group in config.Groups)
+            foreach (var task in group.Tasks)
+                if (entries.TryGetValue(Key(group, task), out var id)) task.BackendRevision = id;
+            return (config, Convert.ToHexString(SHA256.HashData(bytes.Concat(index).ToArray())));
         }
     }
 
@@ -162,9 +181,10 @@ sealed class Workspace(string path)
             edit(config);
             Validate(config.Groups);
             var bytes = Serialize(config, references);
-            Write(bytes);
+            if (!File.ReadAllBytes(path).SequenceEqual(bytes)) Write(bytes);
+            SaveIndex(config);
             saved?.Invoke();
-            return (config, Convert.ToHexString(SHA256.HashData(bytes)));
+            return Read();
         }
     }
 
@@ -208,7 +228,9 @@ sealed class Workspace(string path)
         }
     }
 
-    void Write(byte[] bytes)
+    void Write(byte[] bytes) => WriteAtomic(path, bytes);
+
+    static void WriteAtomic(string path, byte[] bytes)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -295,13 +317,20 @@ sealed class Workspace(string path)
             using var writer = LockFile();
             var references = new Dictionary<string, string>();
             var config = Read(references).Config;
-            bool changed = config.Groups.SelectMany(g => g.Tasks).SelectMany(t => t.Fields)
+            var legacy = JsonNode.Parse(File.ReadAllText(path))!["groups"]!.AsArray()
+                .SelectMany(g => g!["tasks"]?.AsArray() ?? [])
+                .Where(t => t!["backendRevision"] != null)
+                .ToDictionary(t => t!["id"]!.GetValue<Guid>(), t => t!["backendRevision"]!.GetValue<Guid>());
+            bool firstRun = !File.Exists(indexPath);
+            bool changed = legacy.Count > 0 || config.Groups.SelectMany(g => g.Tasks).SelectMany(t => t.Fields)
                 .Any(f => f.EnumValues != null || f.Range != null);
             foreach (var group in config.Groups)
             {
                 services.Migrate(group);
                 foreach (var task in group.Tasks)
                 {
+                    if (firstRun)
+                        task.BackendRevision = services.FindSnapshot(group.Id, task.Id, legacy.GetValueOrDefault(task.Id));
                     if (task.BackendRevision.HasValue)
                     {
                         if (services.MissingSnapshot(group.Id, task))
@@ -329,6 +358,7 @@ sealed class Workspace(string path)
                     changed = true;
                 }
             }
+            SaveIndex(config);
             if (changed) Write(Serialize(config, references));
             services.CleanUnusedSnapshots(config.Groups);
         }
