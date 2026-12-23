@@ -6,7 +6,7 @@ using UnityEngine;
 
 internal static class BuildSource
 {
-    public static async Task GitOrSvnPull()
+    public static async Task GitOrSvnPull(RPCArgs args)
     {
         // 从当前 Unity 项目目录向上查找 .git .svn 目录
         string currentDir = Application.dataPath;
@@ -61,7 +61,9 @@ internal static class BuildSource
             else
                 throw new NotSupportedException();
 
-            await RunUpdate(psi, "git pull");
+            psi.Arguments += " --progress";
+            args.ReportProgress(null, "拉取 Git 更新");
+            await RunUpdate(psi, "git pull", args);
         }
         else
         {
@@ -76,17 +78,41 @@ internal static class BuildSource
                 CreateNoWindow = true,
                 StandardOutputEncoding = System.Text.Encoding.UTF8
             };
-            await RunUpdate(psi, "svn update");
+            args.ReportProgress(null, "更新 SVN 工作副本");
+            await RunUpdate(psi, "svn update", null);
         }
     }
 
-    static async Task RunUpdate(ProcessStartInfo startInfo, string operation)
+    static async Task<string> ReadGitProgress(StreamReader reader, RPCArgs args)
+    {
+        var errors = new System.Text.StringBuilder();
+        var pattern = new System.Text.RegularExpressions.Regex(@"(?:^|: )([^:]+):\s*(\d{1,3})%");
+        string line;
+        while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+        {
+            var match = pattern.Match(line);
+            if (!match.Success) { errors.AppendLine(line); continue; }
+            var stage = match.Groups[1].Value.Trim() switch
+            {
+                "Receiving objects" => "接收对象",
+                "Resolving deltas" => "解析差异",
+                "Counting objects" => "统计对象",
+                "Compressing objects" => "压缩对象",
+                "Updating files" => "更新文件",
+                _ => "同步仓库"
+            };
+            args.ReportProgress(int.Parse(match.Groups[2].Value) / 100d, "Git · " + stage);
+        }
+        return errors.ToString();
+    }
+
+    static async Task RunUpdate(ProcessStartInfo startInfo, string operation, RPCArgs git)
     {
         startInfo.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
         startInfo.EnvironmentVariables["GCM_INTERACTIVE"] = "Never";
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"无法启动 {operation}");
         Task<string> output = process.StandardOutput.ReadToEndAsync();
-        Task<string> error = process.StandardError.ReadToEndAsync();
+        Task<string> error = git == null ? process.StandardError.ReadToEndAsync() : ReadGitProgress(process.StandardError, git);
         Task completed = Task.WhenAll(output, error, Task.Run(() => process.WaitForExit()));
         using var timeout = new System.Threading.CancellationTokenSource();
         if (await Task.WhenAny(completed, Task.Delay(TimeSpan.FromMinutes(5), timeout.Token)) != completed)

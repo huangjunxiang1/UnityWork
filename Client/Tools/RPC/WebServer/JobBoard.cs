@@ -17,6 +17,11 @@ sealed class JobRow(Guid batch, Guid group, Guid task, Guid project, string labe
     public bool Failed { get; set; }
     public int Index { get; set; }
     public int Total { get; set; }
+    public double? Fraction { get; set; }
+    public string? StepText { get; set; }
+    internal long StepStart { get; set; }
+    public bool StepFinished { get; set; }
+    public long ElapsedSeconds => StepStart == 0 || Done ? 0 : (Environment.TickCount64 - StepStart) / 1000;
     public string[]? Methods { get; set; }
     public DateTimeOffset? FinishedAt { get; set; }
     public bool HasResult { get; set; }
@@ -26,6 +31,9 @@ sealed record LogLine(DateTimeOffset Time, Guid Group, Guid Task, string Label, 
 
 sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dispatcher, ILogger logger, CancellationToken stopping)
 {
+    static string LocalBatchTime() =>
+        DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture);
+
     readonly object gate = new();
     readonly List<JobRow> jobs = [];
     readonly HashSet<Guid> typeQueries = [];
@@ -51,7 +59,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         try
         {
             RemoteArgumentType[]? types = null;
-            var command = new Invocation("types", "", new(), [], DateTimeOffset.Now);
+            var command = new Invocation("types", "", new(), [], LocalBatchTime());
             Audit(group.Id, task.Id, $"{group.Name} / {task.Name} / {project.Name}", endpoint, user, ip, "types", command);
             await dispatcher.Run(endpoint, command, update =>
             {
@@ -87,7 +95,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         if (input.Fields is { Length: > 0 }) task.ApplyRunFields(input.Fields);
         var parameters = input.Operation == "describe" ? [] : settings.Parameters.Where(p => p.Enabled && task.Fields.Any(f => f.BackendOnly && f.Name == p.Name)).ToArray();
         var secrets = task.Fields.Where(f => f.BackendOnly).Select(f => f.Name).ToArray();
-        var batchTime = DateTimeOffset.Now;
+        var batchTime = LocalBatchTime();
         var plan = task.Instances.Where(p => input.Project == null || input.Project == p.Id).Select(p =>
         {
             var cmd = new Invocation(refresh ? "query" : input.Operation, task.ArgumentType, new(), [], batchTime, secrets, services.Definition(task)?.PublicInLinks);
@@ -157,10 +165,10 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         var functions = command.Operation == "run" && command.Methods.Length == 0 ? new[] { "全部远程函数" } : command.Methods;
         var text = JsonSerializer.Serialize(new { 账号 = user.Username, IP = ip, 操作 = operation, 命令 = command.Operation,
             实例 = endpoint, 函数 = functions, 参数类型 = command.ArgumentType, 参数 = fields }, AuditJson);
-        WriteLog(group, task, label, endpoint ?? "", text, "info");
+        logger.LogInformation("[{Project}] {Audit}", label, text);
     }
 
-    void WriteLog(Guid group, Guid task, string label, string endpoint, string text, string level, string? consoleText = null)
+    void WriteLog(Guid group, Guid task, string label, string endpoint, string text, string level)
     {
         lock (gate)
         {
@@ -168,13 +176,13 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
             while (logs.Count > 500) logs.Dequeue();
         }
         logger.Log(level == "error" ? LogLevel.Error : LogLevel.Information,
-            "[{Project} @ {Endpoint}] {Message}", label, endpoint, consoleText ?? text);
+            "[{Project} @ {Endpoint}] {Message}", label, endpoint, text);
     }
 
     async Task Run(JobRow job, Invocation command, string? endpoint, string? configurationError, AccountInfo user, string ip)
     {
-        void Log(string text, string level, string? consoleText = null) =>
-            WriteLog(job.Group, job.Task, job.Label, job.Endpoint, text, level, consoleText);
+        void Log(string text, string level) =>
+            WriteLog(job.Group, job.Task, job.Label, job.Endpoint, text, level);
         Task Apply(Update update)
         {
             lock (gate)
@@ -186,8 +194,23 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
                         if (command.Operation == "run" && command.Methods.Length == 0 && update.Methods is { Length: > 0 } resolved)
                             Audit(job.Group, job.Task, job.Label, endpoint, user, ip, "执行全部远程函数", command with { Methods = resolved });
                         break;
-                    case "query": job.HasResult = true; job.Result = update.Value?.ToJsonString(); if (job.Result != null) Log(job.Result, "info", "已收到查询结果"); break;
-                    case "progress": job.Index = update.Index; job.Total = update.Total; job.State = update.Text ?? "执行中"; Log(job.State, "info"); break;
+                    case "query": job.HasResult = true; job.Result = update.Value?.ToJsonString(); break;
+                    case "progress":
+                        job.Index = update.Index;
+                        job.Total = update.Total;
+                        job.State = update.Text ?? "执行中";
+                        job.StepStart = Environment.TickCount64;
+                        job.StepFinished = false;
+                        job.StepText = null;
+                        job.Fraction = null;
+                        Log(job.State, "info");
+                        break;
+                    case "stepDone":
+                    case "step":
+                        job.StepFinished = update.Kind == "stepDone";
+                        job.StepText = update.Text;
+                        job.Fraction = update.Fraction is double value ? Math.Clamp(value, 0, 1) : null;
+                        break;
                     case "error": throw new IOException(update.Text);
                     case "warning": case "log": Log(update.Text ?? "", update.Kind == "warning" || update.Level == "error" ? "error" : "info"); break;
                 }
@@ -197,9 +220,9 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         try
         {
             if (configurationError != null || endpoint == null) throw new InvalidDataException(configurationError ?? "未选择物理机。");
-            lock (gate) { job.State = "连接中"; Log(job.Operation switch { "refresh" => "刷新函数和环境变量", "describe" => "获取函数", "query" => "查询工程", _ => "开始执行" }, "info"); }
+            lock (gate) job.State = "连接中";
             await dispatcher.Run(endpoint, command, Apply, stopping);
-            lock (gate) { job.Index = job.Total; job.State = "完成"; Log("完成", "success"); }
+            lock (gate) { job.Index = job.Total; job.State = "完成"; if (job.Operation == "run") Log("完成", "success"); }
         }
         catch (Exception ex) { lock (gate) { job.Failed = true; job.State = ex.Message; Log(ex.Message, "error"); } }
         finally { lock (gate) { job.FinishedAt = DateTimeOffset.UtcNow; job.Done = true; } }

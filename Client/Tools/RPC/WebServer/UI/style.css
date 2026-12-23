@@ -553,10 +553,7 @@ aside #logs { flex:1 1 0; min-height:9rem; }
   font:12px ui-monospace,Consolas,monospace;
   overflow-wrap:anywhere;
 }
-.field-source { display:block; font:11px/1.3 system-ui,sans-serif; }
 .parameter-layout .field>input[type=checkbox] { width:15px; height:15px; margin:0; justify-self:center; }
-.parameter-layout .field:has(>input:checked)>span { color:var(--accent); }
-.parameter-layout .field:has(>input:checked)>:is(input:not([type=checkbox]),textarea,select) { border-color:#688ba5; }
 
 .field>input:not([type=checkbox]),.field>textarea,.field>select {
   width:100%;
@@ -598,6 +595,27 @@ progress {
   height:5px;
   accent-color:#8bc4ed;
 }
+
+.step-progress:not([hidden]) {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:end;
+  gap:24px;
+  margin:10px 12px;
+  padding:14px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:#f5f8ff;
+  color:#243957;
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+.step-meter { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; align-items:center; }
+.step-meter span { overflow-wrap:anywhere; }
+.step-meter strong { color:#375ee8; font-weight:600; }
+.step-meter progress { grid-column:1/-1; width:100%; min-width:0; height:7px; accent-color:#375ee8; }
+.step-meter:last-child progress { accent-color:#098677; }
+.step-meter:last-child strong { color:#08796c; }
 
 #logs {
   border-top:1px solid var(--line);
@@ -736,8 +754,6 @@ dialog::backdrop {
 }
 
 .parameter-bar.task-param-bar { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
-.field.backend-field { background:#f6f3ff; border-radius:4px; }
-.backend-field .field-source { color:#7954bd; }
 .range-control { display:flex; align-items:center; gap:6px; }
 .range-control input { width:0; flex:1; accent-color:var(--accent); }
 .range-control output { font-variant-numeric:tabular-nums; }
@@ -797,16 +813,32 @@ header .brand {width:var(--rail);height:100%;padding-left:24px;background:#141e3
 .parameter-bar .fold,.parameter-bar>.fold[aria-expanded=true],.parameter-bar .fold[aria-expanded=true] {background:#edf2ff;color:#315ad3;border-color:transparent;padding:6px 10px}
 .type-row {gap:8px}
 .parameter-tools .mini {padding:5px 9px;color:#526380}
-.task-fields {padding:16px 0 0;gap:11px 18px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
-.task-fields .field {grid-template-columns:16px minmax(0,1fr);gap:6px 7px;align-content:start}
-.task-fields .field>:last-child {grid-column:1/-1;min-height:34px}
-.task-fields .field>span,.parameter-layout .field:has(>input:checked)>span {display:flex;align-items:center;gap:7px;font:600 13px/20px "Segoe UI",sans-serif;color:#364662}
-.task-fields .field:has(>input:first-child:not(:checked))>span {color:#8793a7}
-.parameter-layout .field:has(>input:checked)>:is(input:not([type=checkbox]),textarea,select) {border-color:#d8dfeb}
-.task-fields .field :is(input,textarea,select):disabled {background:#f1f4f8;color:#93a0b5;opacity:1}
-.task-fields .field.backend-field {padding:0;background:none}
-.task-fields .field>textarea {height:35px;resize:vertical}
-.task-fields .field>input.bool-switch {min-height:19px;margin-top:7px}
+.parameter-layout {container-type:inline-size}
+.task-fields {display:grid;align-items:start;gap:14px;margin-top:16px}
+@container (min-width: 790px) {
+  .task-fields:has(.param-group + .param-group) {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.param-group {min-width:0;border:1px solid #e0e6ef;border-radius:10px;overflow:hidden;--tone:#305ec2;--tint:#f0f5ff}
+.param-group.backend-group {--tone:#685498;--tint:#f5f3fa}
+.param-group summary {display:flex;align-items:center;gap:8px;cursor:pointer;padding:10px 14px;color:var(--tone);background:var(--tint);font:600 13px/20px system-ui;list-style:none}
+.param-group summary::-webkit-details-marker {display:none}
+.param-group summary svg {width:16px;height:16px}
+.param-group summary small {font:600 11px/18px system-ui;background:#ffffffcf;color:inherit;border-radius:9px;min-width:22px;text-align:center}
+.param-group summary::after {content:"";width:6px;height:6px;border-right:1.6px solid;border-bottom:1.6px solid;transform:rotate(-45deg);margin:0 4px 0 auto}
+.param-group[open] summary::after {transform:rotate(45deg);margin-top:-3px}
+.task-fields .field {grid-template-columns:minmax(0,clamp(145px,43%,200px)) minmax(0,1fr);gap:10px;padding:6px 12px;min-height:46px;border-top:1px solid #edf0f5}
+.task-fields .field:focus-within,.task-fields .field:hover {background:#f8faff}
+.task-fields label {display:flex;gap:9px;align-items:center;cursor:pointer;color:#34435c;font:500 13px/18px "Segoe UI",sans-serif;overflow-wrap:anywhere}
+.task-fields label input {flex:none;width:14px;height:14px;margin:0;accent-color:var(--tone);cursor:pointer}
+.task-fields label:has(input:not(:checked)) {color:#8492a7}
+.task-fields .field>:last-child {min-width:0}
+.task-fields .field>textarea {min-height:34px;resize:vertical;field-sizing:content;height:auto;line-height:18px}
+.task-fields .field>:is(input:not([type=checkbox]),select,textarea) {background:white;border-color:#dce3ef;font-size:13px;padding:6px 9px}
+.task-fields .field :is(input,textarea,select):disabled {background:#f3f5f8;color:#8793a6;opacity:1}
+.task-fields .field>input.bool-switch {min-height:19px;padding:0}
+@container (max-width: 340px) {
+  .task-fields .field {grid-template-columns:minmax(0,1fr);gap:5px;padding:9px 12px}
+}
 .targets-pane .machines {margin:0;gap:12px;--bad:#d3465a}
 .targets-pane .endpoint,.targets-pane .project {background:#f6f8fd;border:1px solid #dfe6f1;border-radius:9px}
 .targets-pane .projects {margin:0 8px 8px;gap:7px;--muted:#697992;--bad:#ce384b}
@@ -850,7 +882,6 @@ dialog::backdrop {background:#15234377;backdrop-filter:blur(3px)}
 .work:has(#logDialog[open]) {grid-template-columns:minmax(0,1fr)}
 #logDialog[open] #logPanel {border-radius:0}
 #logDialog[open] #logs {min-height:0}
-.task-fields .field>span {flex-wrap:wrap}
 .task .badge.running {color:#2758de}
 #auth .login input {background:#f7f9fd}
 #groups {overflow:auto;max-height:46vh;flex:none;scrollbar-width:thin}

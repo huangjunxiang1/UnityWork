@@ -61,6 +61,7 @@ let savedGroups = [];
 const newTypeDefaults = new WeakMap();
 let activity = { jobs: [], logs: [] }, open = new Set(), clearBefore = '', timer = 0, polling = false, generation = 0;
 const parameterPanels = new WeakMap();
+const foldedParameters = new WeakMap();
 let copiedParameters = null;
 const runDrafts = new WeakMap();
 const visitedTasks = new Set();
@@ -910,11 +911,24 @@ function taskView(g, t) {
     const layout = wrap('parameter-layout', wrap('pane-title', icon('settings'), '任务参数'), taskParameterBar(t));
     box.append(layout);
     if (parameterPanels.get(t) === 'task' && catalogFor(t)?.types && !catalogFor(t)?.error) {
-        const params = el('div', 'params task-fields');
+        const params = el('div', 'task-fields');
         params.id = 'taskFields';
-        for (const field of editableTaskFields(t))
-            params.append(parameterRow(field));
-        layout.append(params);
+        const fields = editableTaskFields(t);
+        const folded = foldedParameters.get(t) ?? new Set();
+        foldedParameters.set(t, folded);
+        for (const backend of [false, true]) {
+            const rows = fields.filter(field => !!field.backendOnly === backend);
+            if (!rows.length) continue;
+            const group = el('details', backend ? 'param-group backend-group' : 'param-group');
+            const header = el('summary');
+            header.append(icon(backend ? 'server' : 'settings'), backend ? '仅后台参数' : '运行参数',
+                el('small', '', String(rows.length)));
+            group.open = !folded.has(backend);
+            group.ontoggle = () => group.open ? folded.delete(backend) : folded.add(backend);
+            group.append(header, ...rows.map(parameterRow));
+            params.append(group);
+        }
+        if (params.childElementCount) layout.append(params);
     }
     const targetsPane = wrap('targets-pane', wrap('pane-title', icon('server'), '执行目标',
         el('small', '', targets.length + ' 个工程')));
@@ -967,9 +981,9 @@ function parameterRow(field) {
         if (output) output.textContent = field.text;
         explicitChanged();
     };
-    const label = el('span', '', field.name);
-    if (field.backendOnly) label.append(el('small', 'field-source', '仅后台'));
-    return wrap(field.backendOnly ? 'field backend-field' : 'field', check, label, editor);
+    const label = el('label', '', field.name);
+    label.prepend(check);
+    return wrap('field', label, editor);
 }
 
 function treeFold(id, name) {
@@ -1016,6 +1030,10 @@ function projectView(t, p, check) {
         const fold = treeFold(p.id, title);
         project.append(itemHeader('projecthead',wrap('project-identity',check,machineIndicator(p),fold),status(p.id,'project'),runButton('执行',t,p,'run')));
     }
+    const steps = el('div', 'step-progress');
+    steps.dataset.steps = p.id;
+    steps.hidden = true;
+    project.append(steps);
     if (single || open.has(p.id)) {
         for (const [operation, label] of [['describe', '远程函数'], ['query', '环境变量']]) {
             const content = el('div', operation === 'query' ? 'params environment' : '');
@@ -1089,9 +1107,34 @@ function paintStatus(n, jobs) {
         const bar = el('progress');
         bar.setAttribute('aria-label', operation + '进度');
         bar.max = batch.length;
-        if (done || batch.some(j => j.total)) bar.value = batch.reduce((sum, j) => sum + (j.done ? 1 : j.total ? j.index / j.total : 0), 0);
+        if (done || batch.some(j => j.total)) bar.value = batch.reduce((sum, j) => sum + (j.done ? 1 : j.total ? (j.index + (j.stepFinished ? 1 : 0)) / j.total : 0), 0);
         n.append(' ', bar);
     }
+}
+
+function paintSteps(n, jobs) {
+    const job = jobs.find(j => j.project === n.dataset.steps && !j.done && j.operation === 'run' && j.total > 0);
+    n.hidden = !job;
+    if (!job) return;
+    if (!n.childElementCount) {
+        for (const label of ['整体进度', '当前阶段']) {
+            const bar = el('progress');
+            bar.max = 1;
+            bar.setAttribute('aria-label', label);
+            n.append(wrap('step-meter', el('span'), el('strong'), bar));
+        }
+    }
+    const seconds = job.elapsedSeconds || 0;
+    const elapsed = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    const [overall, stage] = n.children;
+    const completed = job.index + (job.stepFinished ? 1 : 0);
+    overall.children[0].textContent = job.state + ' · 步骤 ' + (job.index + 1) + '/' + job.total;
+    overall.children[1].textContent = '已完成 ' + completed + '/' + job.total;
+    overall.children[2].value = completed / job.total;
+    stage.children[0].textContent = job.stepText || '执行中';
+    stage.children[1].textContent = (job.fraction == null ? '' : Math.floor(job.fraction * 100) + '% · ') + elapsed;
+    if (job.fraction == null) stage.children[2].removeAttribute('value');
+    else stage.children[2].value = job.fraction;
 }
 
 function paintCatalog(n, jobs) {
@@ -1159,6 +1202,7 @@ function paint() {
     paintConnections(activity.machines);
     for (const row of document.querySelectorAll('[data-type-picker]')) row.updateOptions();
     for (const n of document.querySelectorAll('[data-status]')) paintStatus(n, jobs);
+    for (const n of document.querySelectorAll('[data-steps]')) paintSteps(n, jobs);
     for (const n of document.querySelectorAll('[data-catalog]')) paintCatalog(n, jobs);
     for (const n of document.querySelectorAll('[data-run]')) {
         const task = group()?.tasks.find(t => t.id === n.dataset.taskId);

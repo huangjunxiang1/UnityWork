@@ -25,7 +25,7 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 ## 代码与程序集
 
 - 模板各子目录均可选。只补全选定范围，移除空目录时一并处理目录 .meta。移动代码或资源要保留原 .meta。
-- `Packages/shit.modules/Assemblies/<程序集名>/` 保存 `Game.HotFix`、`Game.Editor` 和 `Game.Test` 的 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，保持 Any Platform。原生包保留 Game.HotFix，热更包按当前目标平台生成 AOT 补充元数据和热更 DLL，通过 HybridCLR 构建过滤器从主包剔除 Game.HotFix。构建期间不修改 asmdef，不使用 Library/ScriptAssemblies 的编辑器 DLL 作为热更产物。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
+- `Packages/shit.modules/Assemblies/<程序集名>/` 保存 `Game.HotFix`、`Game.Editor` 和 `Game.Test` 的 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，保持 Any Platform。Native 保留 Game.HotFix。Assembly 按目标平台的脚本后端分流。CoreCLR 使用 Unity 的 Player 编译接口导出热更 DLL，构建主包时过滤 Game.HotFix，运行时直接加载，不需要 HybridCLR 或 AOT 补充元数据。IL2CPP 热更使用 HybridCLR 生成 AOT 补充元数据和热更 DLL，并由其过滤器剔除 Game.HotFix。RPC 单独构建 Raw 时自动按当前平台和编译宏编译 Game.HotFix.dll 并写入 code.bytes。手动执行 Tools/Code_Copy 同样先编译再复制。仅上传已有版本不重新编译。构建期间不修改 asmdef，不使用 Library/ScriptAssemblies 的编辑器 DLL 作为热更产物。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
 - 模块专属编辑器脚本放在所属模块的 `editor/`。目录内的 `Game.Editor.asmref` 使用 `{"reference":"Game.Editor"}`。模块专属测试放在所属模块的 `test/`，`Game.Test.asmref` 使用 `{"reference":"Game.Test"}`，测试在 Unity Test Runner 的 Edit Mode 页运行。
 - runtime/core 使用具名 Shit.Runtime.asmref 扩展框架，可通过 partial Game 提供入口。核心不直接引用可选模块。生命周期使用 [Event] 静态处理方法，顺序值越小越先执行。
 - GamePlay 是 IDE 合并视图。编译归属以 Unity 为准，检查生成工程时不要手改生成文件。
@@ -41,6 +41,8 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 - 模块资源地址格式为 `Module_<模块名>_<文件名>`，文件名去掉最后一个扩展名。同一包、同一模块内的可寻址文件名须唯一，范围包括该模块的所有资源子目录。移动资源时保留 `.meta`。修改清单或移动资源后运行 `Tools/YooAsset Location Generator`，核对两个包的收集结果并更新 `AssetAddresses` 调用方。发布新地址时，以同一版本构建资源清单和引用这些地址的热更代码。
 
 ## 工具和验证
+
+- RPC 的 Data 目录仅将 RPC/Data/config.json 纳入 Git。账号、授权、证书、私钥和加密参数等本机数据保持忽略。
 
 - Windows 服务启动器按工具目录和服务名区分实例，通过命名事件唤醒或请求重启。重复启动只恢复窗口，显式传入 `--restart` 时先验证更新，再通知原实例退出。不要扫描系统进程或按端口接管服务。 后台启动同样使用对应的 ServiceWindow.ps1 和隐藏的独立控制台，保留系统托盘入口。
 

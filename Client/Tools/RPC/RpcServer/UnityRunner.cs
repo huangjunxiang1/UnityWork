@@ -25,8 +25,8 @@ sealed class UnityRunner(string root)
             var method = selected[index];
             await emit(new("progress", method, Index: index, Total: selected.Length));
             var value = await call("invoke", method);
+            await emit(new("stepDone", "步骤完成", Fraction: 1));
             if (value is JsonValue scalar && scalar.TryGetValue<string>(out var text)) methodResults[method] = text;
-            if (value != null) await emit(new("log", value.ToString()));
         }
         async Task Query(Call call)
         {
@@ -57,11 +57,10 @@ sealed class UnityRunner(string root)
             catch (Exception e) when (!token.IsCancellationRequested) { await emit(new("log", "执行后查询失败：" + e.Message, Level: "error")); }
         }
 
-        async Task WaitForUnity(Task pending, Process unity, string stage)
+        async Task WaitForUnity(Task pending, Process unity)
         {
             if (!pending.IsCompleted)
             {
-                var elapsed = Stopwatch.StartNew();
                 using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
                 while (!pending.IsCompleted)
                 {
@@ -70,7 +69,6 @@ sealed class UnityRunner(string root)
                     await tick;
                     unity.Refresh();
                     if (pending.IsCompleted || unity.HasExited) break;
-                    await emit(new("log", $"{stage}，Unity 进程 {unity.Id} 仍在运行，已等待 {(int)elapsed.Elapsed.TotalSeconds} 秒。"));
                 }
             }
             await pending;
@@ -113,7 +111,7 @@ sealed class UnityRunner(string root)
                 {
                     var unity = process ?? editor!;
                     var exited = unity.WaitForExitAsync(startup.Token);
-                    await WaitForUnity(Task.WhenAny(connected, exited), unity, "等待 Unity 连接");
+                    await WaitForUnity(Task.WhenAny(connected, exited), unity);
                     token.ThrowIfCancellationRequested();
                     if (exited.IsCompleted && !connected.IsCompletedSuccessfully)
                     {
@@ -132,18 +130,18 @@ sealed class UnityRunner(string root)
                     {
                         var id = Guid.NewGuid().ToString("N");
                         var command = new { id, op, type = request.ArgumentType, method, fields = request.Fields,
-                            batchUnixSeconds = request.BatchTime.ToUnixTimeSeconds(),
-                            batchOffsetMinutes = (int)request.BatchTime.Offset.TotalMinutes, methodResults };
+                            batchTime = request.BatchTime, methodResults };
                         await writer.WriteLineAsync(JsonSerializer.Serialize(command).AsMemory(), token);
                         while (true)
                         {
                             var response = reader.ReadLineAsync(token).AsTask();
-                            await WaitForUnity(response, process ?? editor!, $"等待 Unity 返回 {method ?? op}");
+                            await WaitForUnity(response, process ?? editor!);
                             var line = await response ?? throw new IOException("Unity 已断开，本次调用已停止。");
                             var reply = JsonNode.Parse(line)?.AsObject() ?? throw new IOException("Unity 响应为空。");
                             if ((string?)reply["id"] != id) throw new IOException("Unity 调用 ID 不匹配。");
                             switch ((string?)reply["kind"])
                             {
+                                case "step": await emit(new("step", (string?)reply["message"], Fraction: (double?)reply["fraction"])); break;
                                 case "log": await emit(new("log", (string?)reply["message"], Level: (string?)reply["level"])); break;
                                 case "result": return reply["value"]?.DeepClone();
                                 case "error": throw new InvalidOperationException((string?)reply["message"]);
@@ -155,7 +153,7 @@ sealed class UnityRunner(string root)
                 pipe.Dispose();
                 if (process != null && !retained)
                 {
-                    await WaitForUnity(process.WaitForExitAsync(token), process, "等待 Unity 退出");
+                    await WaitForUnity(process.WaitForExitAsync(token), process);
                     if (process.ExitCode != 0) throw new IOException($"Unity 退出码 {process.ExitCode}，日志 {log}");
                 }
             }
@@ -163,11 +161,8 @@ sealed class UnityRunner(string root)
             {
                 pipe.Dispose();
                 if (invitation != null && File.Exists(invitation)) File.Delete(invitation);
-                if (process != null)
-                {
-                    try { if (!retained && !process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); } }
-                    finally { process.Dispose(); }
-                }
+                // Registration may still be pending when Web disconnects. The worker watches the Server PID.
+                process?.Dispose();
             }
         }
     }

@@ -4,6 +4,9 @@
 [Oo]bj/
 [Ll]ogs/
 [Bb]in/
+**/Updater/Keys/
+**/RPC/Data/*
+!**/RPC/Data/config.json
 
 # Unity workspace
 /Client/Client/UserSettings/
@@ -30,6 +33,8 @@
 /Client/Client/Builds/
 /Client/Client/Bundles/
 /Client/Client/HybridCLRData/
+**/HybridCLR/assets/raw/HotFix/code.bytes
+**/HybridCLR/assets/raw/HotFix/code.bytes.meta
 /Client/Client/Assets/StreamingAssets/
 /Client/Client/Assets/StreamingAssets.meta
 /Client/Client/Packages/shit.modules/LocalModules/Plugins/HybridCLR/assets/Resources/AOT/

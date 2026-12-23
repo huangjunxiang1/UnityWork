@@ -118,8 +118,7 @@ public static class ServiceConsole {
         if ($LASTEXITCODE -ne 0) { throw "Publish failed. Refusing to start a stale DLL." }
     }
     $exe = 'dotnet.exe'
-    $arguments = '"' + $entry + '"'
-    $arguments = @($arguments,'--config',('"' + $PSScriptRoot + '\config.json"'))
+    $arguments = @('"' + $entry + '"')
     foreach ($value in $extra) { $arguments += '"' + $value.Replace('"','\"') + '"' }
     $tray = [Windows.Forms.NotifyIcon]::new()
     $tray.Icon = [Drawing.SystemIcons]::Application

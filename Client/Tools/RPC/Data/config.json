@@ -10,8 +10,8 @@
             {
               "name": "vs",
               "kind": "String",
-              "text": "",
-              "enabled": false
+              "text": "1.x.x",
+              "enabled": true
             },
             {
               "name": "uploadConcurrency",
@@ -39,8 +39,8 @@
             {
               "name": "vs",
               "kind": "String",
-              "text": "",
-              "enabled": false
+              "text": "1.x.x",
+              "enabled": true
             },
             {
               "name": "uploadConcurrency",
@@ -62,7 +62,7 @@
           "name": "测试资源"
         },
         {
-          "backendRevision": "7aaed648-8c38-49c6-ac22-f25fb84c6640",
+          "backendRevision": "0c2ae876-9ab6-4530-bd43-61a7fbdc0137",
           "argumentType": "PlayerBuilder, Game.Editor",
           "fields": [
             {
@@ -74,7 +74,7 @@
             {
               "name": "appVersion",
               "kind": "String",
-              "text": "",
+              "text": "1.0.0",
               "enabled": true
             },
             {
@@ -86,7 +86,7 @@
             {
               "name": "debug",
               "kind": "False",
-              "text": "false",
+              "text": "true",
               "enabled": true
             },
             {
@@ -110,13 +110,13 @@
             {
               "name": "rawMode",
               "kind": "String",
-              "text": "Rebuild",
+              "text": "Empty",
               "enabled": true
             },
             {
               "name": "resMode",
               "kind": "String",
-              "text": "Rebuild",
+              "text": "Empty",
               "enabled": true
             },
             {

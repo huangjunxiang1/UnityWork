@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "version": "1.1.1",
+  "version": "1.1.2",
   "name": "",
   "displayName": "RPC",
-  "description": "提供 RPC 参数契约、命令发现和 Unity 编辑器工作进程。"
+  "description": "提供 RPC 参数契约、命令发现、任务进度上报和 Unity 编辑器工作进程。"
 }

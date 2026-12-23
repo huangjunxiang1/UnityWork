@@ -43,4 +43,5 @@ elif [ ! -f "$entry" ]; then
     echo "Missing both $project and $entry." >&2
     exit 1
 fi
-dotnet "$entry" --config "$root/config.json" "$@"
+cd "$root" || exit 1
+dotnet "$entry" "$@"

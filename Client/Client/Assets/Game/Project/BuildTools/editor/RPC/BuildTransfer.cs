@@ -59,23 +59,40 @@ internal static class BuildTransfer
 
     internal static string Parent(string name) => name.Substring(0, Math.Max(0, name.LastIndexOf('/')));
 
+    internal static void Copy(Stream source, Stream destination, Action<long> progress)
+    {
+        if (progress == null) { source.CopyTo(destination); return; }
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(131072);
+        try
+        {
+            long copied = 0;
+            int count;
+            while ((count = source.Read(buffer, 0, buffer.Length)) != 0)
+            {
+                destination.Write(buffer, 0, count);
+                progress(copied += count);
+            }
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
     internal abstract class Remote : IDisposable
     {
         // Directory entry name -> whether it is a regular file that can match a local output.
         public abstract Dictionary<string, bool> ListEntries(string directory);
         public abstract void EnsureDirectory(string directory);
-        protected abstract void Write(string name, Stream input);
+        protected abstract void Write(string name, Stream input, Action<long> progress);
         protected abstract void Replace(string staged, string name);
         protected abstract void Remove(string name);
         public abstract void Dispose();
 
-        public void Publish(string name, Stream input)
+        public void Publish(string name, Stream input, Action<long> progress = null)
         {
             // Stage alongside the destination so a dropped transfer leaves the published file intact.
             string staged = name.Substring(0, name.LastIndexOf('/') + 1) + ".rpc-" + Guid.NewGuid().ToString("N");
             try
             {
-                Write(staged, input);
+                Write(staged, input, progress);
                 Replace(staged, name);
             }
             catch
@@ -170,11 +187,11 @@ internal static class BuildTransfer
             }
             Ensure(dir);
         }
-        protected override void Write(string name, Stream input)
+        protected override void Write(string name, Stream input, Action<long> progress)
         {
             var upload = Request(Address(name), WebRequestMethods.Ftp.UploadFile);
             upload.ContentLength = input.Length;
-            using (var dest = upload.GetRequestStream()) input.CopyTo(dest);
+            using (var dest = upload.GetRequestStream()) Copy(input, dest, progress);
             using var response = upload.GetResponse();
         }
         void Rename(string from, string to)
@@ -239,7 +256,8 @@ internal static class BuildTransfer
                 if (directories.Add(current) && !client.Exists(current)) client.CreateDirectory(current);
             }
         }
-        protected override void Write(string name, Stream input) => client.UploadFile(input, Address(name), false);
+        protected override void Write(string name, Stream input, Action<long> progress) =>
+            client.UploadFile(input, Address(name), false, progress == null ? null : bytes => progress((long)bytes));
         void Rename(string from, string to) => client.RenameFile(Address(from), Address(to));
         protected override void Replace(string staged, string name)
         {

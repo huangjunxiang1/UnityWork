@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>Updater.ico</ApplicationIcon>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <PublishDir Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(MSBuildProjectDirectory)/../bin/</PublishDir>
+    <PublishDir Condition="'$(RuntimeIdentifier)' != 'win-x64'">$(MSBuildProjectDirectory)/../bin/$(RuntimeIdentifier)/</PublishDir>
+    <OutputPath>obj/build/$(Configuration)/</OutputPath>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <EmbeddedResource Include="../Keys/public.xml" LogicalName="public.xml" />
+    <EmbeddedResource Include="Updater.ico" LogicalName="Updater.ico" />
+  </ItemGroup>
+  <Target Name="GenerateUpdateConfig" BeforeTargets="ComputeFilesToPublish">
+    <PropertyGroup>
+      <RepoConfig>$([MSBuild]::GetPathOfFileAbove('Repository.config', '$(MSBuildProjectDirectory)'))</RepoConfig>
+      <PlatformFolder Condition="$(RuntimeIdentifier.StartsWith('win-'))">StandaloneWindows64</PlatformFolder>
+      <PlatformFolder Condition="'$(RuntimeIdentifier)' == 'win-x86'">StandaloneWindows</PlatformFolder>
+      <PlatformFolder Condition="$(RuntimeIdentifier.StartsWith('osx-'))">StandaloneOSX</PlatformFolder>
+      <PlatformFolder Condition="$(RuntimeIdentifier.StartsWith('linux-'))">StandaloneLinux64</PlatformFolder>
+    </PropertyGroup>
+    <Error Condition="'$(RepoConfig)' == ''" Text="未找到 Repository.config" />
+    <Error Condition="'$(PlatformFolder)' == ''" Text="未知启动器平台 $(RuntimeIdentifier)" />
+    <ReadLinesFromFile File="$(RepoConfig)">
+      <Output TaskParameter="Lines" ItemName="ConfigLine" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <UpdateHost Condition="$([System.String]::Copy('%(ConfigLine.Identity)').StartsWith('LanIP='))">$([System.String]::Copy('%(ConfigLine.Identity)').Substring(6).Trim())</UpdateHost>
+      <UpdatePort Condition="$([System.String]::Copy('%(ConfigLine.Identity)').StartsWith('DownloadPort='))">$([System.String]::Copy('%(ConfigLine.Identity)').Substring(13).Trim())</UpdatePort>
+    </PropertyGroup>
+    <Error Condition="'$(UpdateHost)' == '' or '$(UpdatePort)' == ''" Text="Repository.config 缺少 LanIP 或 DownloadPort" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)update.json" Overwrite="true"
+                      Lines='{ "url": "http://$(UpdateHost):$(UpdatePort)/Player/$(PlatformFolder)/" }' />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(IntermediateOutputPath)update.json" RelativePath="update.json"
+                             CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+</Project>
+
+
+

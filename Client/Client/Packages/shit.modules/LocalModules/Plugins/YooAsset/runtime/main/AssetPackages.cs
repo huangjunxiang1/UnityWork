@@ -20,6 +20,20 @@ public static class AssetPackages
         }
     }
 
+    private static async Task<bool> HasBuiltinVersion(string packageName)
+    {
+        var path = System.IO.Path.Combine(Application.streamingAssetsPath,
+            YooAssetConfiguration.GetYooFolderName() ?? "", packageName,
+            YooAssetConfiguration.GetPackageVersionFileName(packageName));
+        if (!path.Contains("://")) return System.IO.File.Exists(path);
+
+        // Android StreamingAssets are inside the APK.
+        using var request = UnityEngine.Networking.UnityWebRequest.Get(path.Replace('\\', '/'));
+        var operation = request.SendWebRequest();
+        while (!operation.isDone) await Task.Yield();
+        return request.result == UnityEngine.Networking.UnityWebRequest.Result.Success;
+    }
+
     private static async Task InitializePackage(ResourcePackage package, ResourcePackageName name, EPlayMode mode,
         string baseUrl, Action<string, float?> reportProgress, string fallbackUrl)
     {
@@ -52,8 +66,11 @@ public static class AssetPackages
         {
             IRemoteService remoteService = new RemoteServices(GetPackageUrl(baseUrl, name), string.IsNullOrWhiteSpace(fallbackUrl) ? null : GetPackageUrl(fallbackUrl, name));
             var createParameters = new HostPlayModeOptions();
-            createParameters.BuiltinFileSystemParameters = FileSystemParameters.CreateDefaultBuiltinFileSystemParameters();
-            createParameters.BuiltinFileSystemParameters.AddParameter(EFileSystemParameter.CopyBuiltinPackageManifest, true);
+            if (await HasBuiltinVersion(package.PackageName))
+            {
+                createParameters.BuiltinFileSystemParameters = FileSystemParameters.CreateDefaultBuiltinFileSystemParameters();
+                createParameters.BuiltinFileSystemParameters.AddParameter(EFileSystemParameter.CopyBuiltinPackageManifest, true);
+            }
             createParameters.CacheFileSystemParameters = FileSystemParameters.CreateDefaultSandboxFileSystemParameters(remoteService);
             createParameters.CacheFileSystemParameters.AddParameter(EFileSystemParameter.DownloadMaxConcurrency, 5);
             createParameters.CacheFileSystemParameters.AddParameter(EFileSystemParameter.DownloadMaxRequestPerFrame, 1);

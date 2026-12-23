@@ -128,7 +128,8 @@ public static class UnityRPCWorker
         finally
         {
             busy = false;
-            if (Application.isBatchMode && (owner == null || exitCode != 0)) EditorApplication.Exit(exitCode);
+            // A broken request pipe ends this session only. Update monitors the owning Server.
+            if (Application.isBatchMode && owner == null) EditorApplication.Exit(exitCode);
         }
     }
 
@@ -198,10 +199,11 @@ public static class UnityRPCWorker
     static RPCArgs ReadArguments(Type type, JObject command)
     {
         var fields = (JObject)command["fields"];
-        var seconds = (long?)command["batchUnixSeconds"] ?? throw new InvalidDataException("缺少 RPC 批次时间，请更新 Web 和 Server。");
+        if (!DateTimeOffset.TryParseExact((string)command["batchTime"], "yyyy-MM-dd'T'HH:mm:sszzz",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var batchTime))
+            throw new InvalidDataException("RPC 批次时间缺失或格式错误，请同步更新 Web 和 Server。");
         var args = (RPCArgs)Activator.CreateInstance(type, true);
-        var offset = (int?)command["batchOffsetMinutes"] ?? throw new InvalidDataException("缺少 Web 时区偏移，请更新 RPC Server。");
-        args.BatchTime = DateTimeOffset.FromUnixTimeSeconds(seconds).ToOffset(TimeSpan.FromMinutes(offset));
+        args.BatchTime = batchTime;
         args.MethodResults = command["methodResults"]?.ToObject<Dictionary<string, string>>() ?? new Dictionary<string, string>();
         var serializer = JsonSerializer.Create(new JsonSerializerSettings { MetadataPropertyHandling = MetadataPropertyHandling.Ignore });
         foreach (var field in ArgumentFields(type))
@@ -284,6 +286,38 @@ public static class UnityRPCWorker
         var method = methods.FirstOrDefault(m => Name(m) == methodName) ?? throw new MissingMethodException(methodName);
         var arguments = ReadArguments(type, command);
         string id = (string)command["id"];
+        // Keep the pipe responsive even when the invoked method blocks Unity's main thread.
+        object pendingProgress = null;
+        bool active = true;
+        arguments.ProgressSink = (fraction, message) =>
+            System.Threading.Interlocked.Exchange(ref pendingProgress, new { kind = "step", id, fraction, message });
+        void Flush(object _)
+        {
+            lock (output)
+            {
+                if (!active) return;
+                var update = System.Threading.Interlocked.Exchange(ref pendingProgress, null);
+                if (update == null) return;
+                try { Send(output, update); }
+                catch (IOException) { active = false; }
+                catch (ObjectDisposedException) { active = false; }
+            }
+        }
+        using var timer = new System.Threading.Timer(Flush, null, 200, 200);
+        try { return await Invoke(method, arguments, output, id); }
+        finally
+        {
+            arguments.ProgressSink = null;
+            lock (output)
+            {
+                Flush(null);
+                active = false;
+            }
+        }
+    }
+
+    static async Task<object> Invoke(MethodInfo method, RPCArgs arguments, StreamWriter output, string id)
+    {
         object result = method.Invoke(null, new object[] { arguments });
         if (result is IAsyncEnumerable<string> events)
         {

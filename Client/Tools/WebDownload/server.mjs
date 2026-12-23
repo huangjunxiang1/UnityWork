@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {startFtp} from './ftp.mjs';
 import {pipeline} from 'node:stream/promises';
 
-const root = fileURLToPath(new URL('./WebRoot',import.meta.url));
+const root = fileURLToPath(new URL('./Data',import.meta.url));
 function readSettings(dir) {
   for (;;) {
     const file = path.join(dir, 'Repository.config');
@@ -34,7 +34,7 @@ const port = portNumber(process.argv[2], 'DownloadPort');
 const ftpPort = portNumber(process.argv[3], 'FtpPort');
 if (port === ftpPort) throw Error('DownloadPort and FtpPort must differ');
 fs.mkdirSync(root,{recursive:true});
-if(fs.lstatSync(root).isSymbolicLink()) throw Error('WebRoot 不能是链接');
+if(fs.lstatSync(root).isSymbolicLink()) throw Error('Data 不能是链接');
 
 function resolveFile(key,staged=false) {
   let file=root;

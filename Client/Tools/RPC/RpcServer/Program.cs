@@ -12,7 +12,7 @@ var settings = Path.Combine(root, "ProjectSettings", "ProjectSettings.asset");
 var project = File.Exists(settings) ? File.ReadLines(settings).Select(line => line.Trim())
     .FirstOrDefault(line => line.StartsWith("productName:", StringComparison.Ordinal))?["productName:".Length..].Trim().Trim('"') : null;
 if (string.IsNullOrWhiteSpace(project)) project = Path.GetFileName(root);
-using var identity = RpcIdentity.Certificate(RpcProtocol.IdentityDirectory(root), false);
+using var identity = RpcIdentity.Certificate(RpcProtocol.ServerDirectory(path, root), false);
 var address = new UriBuilder("wss", RpcNetwork.Host, RpcNetwork.Port("RpcWebPort"), "/devices/connect").Uri;
 Console.WriteLine($"构建机 {Environment.MachineName} / {project} ({root}) · {address}\n设备指纹 {RpcIdentity.Fingerprint(identity)}");
 using var host = Host.CreateDefaultBuilder().ConfigureLogging(log => { log.ClearProviders(); RpcConsoleFormatter.Configure(log); }).Build();
@@ -88,23 +88,16 @@ async Task Execute(DeviceChannel channel, Guid id, Invocation command, Cancellat
     async Task Emit(Update update)
     {
         update = redaction.Apply(update);
-        var message = update.Kind switch
+        if (update.Kind is "log" or "warning" or "error" or "progress")
         {
-            "types" => "已返回工程参数类型",
-            "catalog" => $"已获取 {update.Methods?.Length ?? 0} 个函数",
-            "progress" => $"执行 {update.Index + 1}/{update.Total} {update.Text}",
-            "query" => "已返回查询结果",
-            "done" => "完成",
-            _ => update.Text
-        };
-        var level = update.Kind == "error" || update.Level == "error" ? LogLevel.Error :
-            update.Kind == "warning" ? LogLevel.Warning : LogLevel.Information;
-        logger.Log(level, "[{Project}] {Operation} {Message}", project, command.Operation, message);
+            var level = update.Kind == "error" || update.Level == "error" ? LogLevel.Error :
+                update.Kind == "warning" ? LogLevel.Warning : LogLevel.Information;
+            logger.Log(level, "[{Project}] {Message}", project, update.Text);
+        }
         await channel.Send(new DeviceMessage(id, Event:update), stopping.Token);
     }
     try
     {
-        await Emit(new("log", "RPC 服务已接收命令"));
         await runner.Run(command, Emit, stopping.Token);
         await Emit(new("done"));
     }

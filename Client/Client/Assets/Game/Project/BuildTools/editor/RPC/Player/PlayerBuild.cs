@@ -24,6 +24,7 @@ public sealed class PlayerBuilder : UploadArgs
         Reuse
     }
 
+    [RPCBackendOnly] public string signingKey = "";
     public string applicationIdentifier = "";
     public string appVersion = "";
     public int androidVersionCode;
@@ -38,8 +39,51 @@ public sealed class PlayerBuilder : UploadArgs
     public string rawVersion = "";
     public string resVersion = "";
 
+    sealed class PlayerQueryResult
+    {
+        public string packageName = "";
+    }
+
+    [RPCQuery]
+    static async System.Threading.Tasks.Task<PlayerQueryResult> Query(PlayerBuilder args)
+    {
+        var result = new PlayerQueryResult();
+        if (string.IsNullOrWhiteSpace(args.uploadHost)) return result;
+        var target = EditorUserBuildSettings.activeBuildTarget;
+        var extension = target == BuildTarget.Android ? ".apk" : ".zip";
+        var connect = BuildTransfer.ConnectionFactory(args.uploadMethod, args.uploadHost, args.username,
+            args.password, args.sshKey, args.Destination(target), 1);
+        return await System.Threading.Tasks.Task.Run(() =>
+        {
+            using var remote = connect();
+            var newest = DateTime.MinValue;
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            try
+            {
+                foreach (var entry in remote.ListEntries(""))
+                {
+                    if (!entry.Value || !entry.Key.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) continue;
+                    var stem = Path.GetFileNameWithoutExtension(entry.Key);
+                    var split = stem.LastIndexOf('_');
+                    if (split <= 0 || !DateTime.TryParseExact(stem.Substring(split + 1), BuildTimestamps,
+                        culture, System.Globalization.DateTimeStyles.None, out var time) || time <= newest) continue;
+                    newest = time;
+                    result.packageName = stem.Substring(0, split + 1) + time.ToString(Timestamp, culture);
+                }
+            }
+            catch (Renci.SshNet.Common.SftpPathNotFoundException) { return result; }
+            catch (System.Net.WebException ex) when (ex.Response is System.Net.FtpWebResponse ftp &&
+                ftp.StatusCode == System.Net.FtpStatusCode.ActionNotTakenFileUnavailable)
+            {
+                ftp.Dispose();
+                return result;
+            }
+            return result;
+        });
+    }
+
     [RPC(0)]
-    static System.Threading.Tasks.Task GitOrSvnPull(PlayerBuilder args) => BuildSource.GitOrSvnPull();
+    static System.Threading.Tasks.Task GitOrSvnPull(PlayerBuilder args) => BuildSource.GitOrSvnPull(args);
 
     const string Backup = "Library/RpcHost/PlayerDefines.txt";
     static NamedBuildTarget CurrentTarget => NamedBuildTarget.FromBuildTargetGroup(
@@ -48,6 +92,7 @@ public sealed class PlayerBuilder : UploadArgs
     [RPC(1)]
     static void PrepareBuild(PlayerBuilder args)
     {
+        args.ReportProgress(null, "检查构建平台和编译宏");
         if (BuildPipeline.isBuildingPlayer || EditorApplication.isPlayingOrWillChangePlaymode ||
             EditorApplication.isCompiling || EditorApplication.isUpdating)
             throw new InvalidOperationException("请等待 Unity 回到空闲编辑状态再构建。");
@@ -95,7 +140,7 @@ public sealed class PlayerBuilder : UploadArgs
     }
 
     [RPC(2)]
-    static async System.Threading.Tasks.Task<string> Build_Player(PlayerBuilder args)
+    static async System.Threading.Tasks.Task Build_Player(PlayerBuilder args)
     {
         try
         {
@@ -106,7 +151,7 @@ public sealed class PlayerBuilder : UploadArgs
                 args.rawVersion = await args.ResourceVersion(ResourcePackageName.Raw, args.rawVersion);
             if (args.resMode == ResourceMode.Rebuild)
                 args.resVersion = await args.ResourceVersion(ResourcePackageName.Res, args.resVersion);
-            return Build(args);
+            Build(args);
         }
         finally { RestoreDefines(); }
     }
@@ -119,7 +164,12 @@ public sealed class PlayerBuilder : UploadArgs
         return version;
     }
 
-    const string Timestamp = "yyyyMMdd-HHmmss-fff";
+    const string Timestamp = "yyyyMMdd-HHmmss";
+    static readonly string[] BuildTimestamps = { Timestamp, Timestamp + "-fff" };
+
+    static string PlayerDirectory(BuildTarget target) => $"Player/{target}";
+    string Destination(BuildTarget target) => string.IsNullOrEmpty(uploadPath)
+        ? PlayerDirectory(target) : uploadPath.TrimEnd('/') + "/" + PlayerDirectory(target);
 
     static string BuildRoot(BuildTarget target, string version) =>
         Path.GetFullPath(Path.Combine("Builds", target.ToString(), version));
@@ -136,19 +186,19 @@ public sealed class PlayerBuilder : UploadArgs
         var version = args.AppVersion();
         var root = new DirectoryInfo(BuildRoot(target, version));
         var build = root.Exists ? root.GetDirectories()
-            .Where(d => DateTime.TryParseExact(d.Name, Timestamp, System.Globalization.CultureInfo.InvariantCulture,
+            .Where(d => DateTime.TryParseExact(d.Name, BuildTimestamps, System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.None, out _) && File.Exists(d.FullName + ".complete"))
             .OrderByDescending(d => d.Name, StringComparer.Ordinal).FirstOrDefault() : null;
         if (build == null) throw new InvalidOperationException($"未找到成功构建的 {target} {version}，请先执行 Build_Player。");
-        var relative = $"{target}/{version}/{build.Name}";
-        var destination = relative;
-        if (!string.IsNullOrEmpty(args.uploadPath)) destination = args.uploadPath.TrimEnd('/') + "/" + destination;
+        var relative = PlayerDirectory(target);
+        var destination = args.Destination(target);
         var connect = BuildTransfer.ConnectionFactory(args.uploadMethod, args.uploadHost, args.username, args.password, args.sshKey, destination, 1);
         // Older receipts contain only the player filename.
         var receipt = File.ReadAllLines(build.FullName + ".complete");
         if (receipt.Length == 0) throw new InvalidDataException("构建记录为空。");
         var fileName = receipt[0];
         bool android = target == BuildTarget.Android;
+        using var signer = android ? null : PlayerUpload.OpenSigner(args.signingKey);
         var cleanup = new System.Collections.Generic.List<Action>();
         foreach (var line in receipt.Skip(1))
         {
@@ -156,12 +206,10 @@ public sealed class PlayerBuilder : UploadArgs
             if (parts.Length != 2 || !Enum.TryParse<ResourcePackageName>(parts[0], out var package) ||
                 !Enum.IsDefined(typeof(ResourcePackageName), package) || !Version.TryParse(parts[1], out _))
                 throw new InvalidDataException($"构建记录中的资源版本无效：{line}");
-            yield return $"上传重建资源 {package} {parts[1]}";
             await foreach (var message in BuilderTools.UploadBundlesAsync(args, package, parts[1], deferredCleanup: cleanup))
-                yield return $"[{package}] {message}";
+                yield return message;
         }
-        yield return $"准备上传 {build.FullName} 到 {destination}";
-        var name = await System.Threading.Tasks.Task.Run(() => PlayerUpload.PublishPlayer(build, fileName, android, connect));
+        var name = await System.Threading.Tasks.Task.Run(() => PlayerUpload.PublishPlayer(build, fileName, android, connect, version, signer, args));
         if (cleanup.Count > 0)
         {
             // A later Up_Player retry should only need the retained player.
@@ -170,14 +218,17 @@ public sealed class PlayerBuilder : UploadArgs
             File.WriteAllLines(tmp, new[] { fileName });
             File.Replace(tmp, record, null);
             foreach (var remove in cleanup) await System.Threading.Tasks.Task.Run(remove);
-            yield return "已清理本次上传的本地资源版本";
         }
-        yield return $"上传完成 {destination}/{name}";
+        if (!android && signer == null) yield return "未启用签名，仅上传 ZIP，保留原更新清单。";
+        if (signer != null && args.TryDownloadLink($"{relative}/latest.json", out var manifest))
+            yield return $"更新清单 {manifest}";
         if (args.TryDownloadLink($"{relative}/{name}", out var link)) yield return $"客户端下载 {link}";
+        else yield return $"上传完成 {name}";
     }
 
-    static string Build(PlayerBuilder args)
+    static void Build(PlayerBuilder args)
     {
+        args.ReportProgress(null, "准备客户端构建");
         var target = EditorUserBuildSettings.activeBuildTarget;
         if (target != BuildTarget.Android && target != BuildTarget.StandaloneWindows64 &&
             target != BuildTarget.StandaloneWindows)
@@ -218,7 +269,9 @@ public sealed class PlayerBuilder : UploadArgs
         if (args.runtime == CodeRuntime.Assembly && args.rawMode == ResourceMode.Reuse)
             CheckRawBuild(packages.RawDirectory, raw, args.debug, false);
         var directory = Path.Combine(BuildRoot(target, version),
-            DateTime.UtcNow.ToString(Timestamp, System.Globalization.CultureInfo.InvariantCulture));
+            args.BatchTime.ToString(Timestamp, System.Globalization.CultureInfo.InvariantCulture));
+        if (Directory.Exists(directory) || File.Exists(directory + ".complete"))
+            throw new IOException($"该批次的构建目录已存在，请重新发起任务：{directory}");
         Directory.CreateDirectory(directory);
         var product = PlayerSettings.productName.Trim();
         if (product.Length == 0 || product.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || product.Contains('\\'))
@@ -240,26 +293,36 @@ public sealed class PlayerBuilder : UploadArgs
             if (android && args.androidVersionCode > 0) PlayerSettings.Android.bundleVersionCode = args.androidVersionCode;
             using var init = new InitCopy();
             scenes[0] = init.Create(scenes[0], args);
+            args.ReportProgress(null, "准备程序集");
             HotFixAssemblyExport.PreparePlayer(args.runtime, target, args.rawMode == ResourceMode.Rebuild);
             if (args.rawMode == ResourceMode.Rebuild)
             {
+                args.ReportProgress(null, "构建 Raw 配置");
                 raw = packages.Build(ResourcePackageName.Raw, raw);
                 if (args.runtime == CodeRuntime.Assembly) CheckRawBuild(YooAssetPackageBuilder.GetPublishedDirectory(ResourcePackageName.Raw, raw), raw, args.debug, true);
             }
-            if (args.resMode == ResourceMode.Rebuild) res = packages.Build(ResourcePackageName.Res, res);
+            if (args.resMode == ResourceMode.Rebuild)
+            {
+                args.ReportProgress(null, "构建 Res 资源");
+                res = packages.Build(ResourcePackageName.Res, res);
+            }
+            args.ReportProgress(null, "安装内置资源");
             packages.Install();
-            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            args.ReportProgress(null, $"Unity 正在构建 {target}");
+            var report = CoreClrHotFixFilter.Build(new BuildPlayerOptions
             {
                 scenes = scenes, target = target, targetGroup = group,
                 locationPathName = output, options = BuildOptions.None
-            });
+            }, args.runtime);
             if (report == null || report.summary.result != BuildResult.Succeeded || !File.Exists(output))
                 throw new InvalidOperationException($"{target} 构建未成功，状态 {report?.summary.result}，错误数 {report?.summary.totalErrors}。请查看 Unity 构建日志。");
+            if (args.runtime == CodeRuntime.Assembly && HotFixAssemblyExport.IsCoreClr(target) &&
+                report.GetFiles().Any(file => Path.GetFileName(file.path) == HotFixAssemblyExport.Dll))
+                throw new InvalidDataException("CoreCLR 热更程序集仍在主包中，已停止发布。");
             var receipt = new System.Collections.Generic.List<string> { Path.GetFileName(output) };
             if (args.rawMode == ResourceMode.Rebuild) receipt.Add($"{ResourcePackageName.Raw}={raw}");
             if (args.resMode == ResourceMode.Rebuild) receipt.Add($"{ResourcePackageName.Res}={res}");
             File.WriteAllLines(directory + ".complete", receipt);
-            return $"App {version} | DebugEnable={args.debug} | Raw {raw} | Res {res} | {output} ({report.summary.totalSize:N0} bytes)";
         }
         finally
         {
@@ -278,10 +341,10 @@ public sealed class PlayerBuilder : UploadArgs
         string hash = File.ReadAllText(Path.Combine(dir,
             YooAssetConfiguration.GetPackageHashFileName(ResourcePackageName.Raw.ToString(), version))).Trim();
         string receipt = dir + ".player";
-        string expected = $"{hash}|DebugEnable={debug}";
+        string expected = $"{hash}|DebugEnable={debug}|Backend={HotFixAssemblyExport.Backend(EditorUserBuildSettings.activeBuildTarget)}";
         if (record) File.WriteAllText(receipt, expected);
         else if (!File.Exists(receipt) || File.ReadAllText(receipt) != expected)
-            throw new InvalidOperationException($"无法确认 Raw {version} 的热更代码与 DebugEnable={debug} 匹配，请重新构建 Raw。");
+            throw new InvalidOperationException($"无法确认 Raw {version} 与当前脚本后端和 DebugEnable={debug} 匹配，请重新构建 Raw。");
     }
 
     static void ValidateUrl(string value)

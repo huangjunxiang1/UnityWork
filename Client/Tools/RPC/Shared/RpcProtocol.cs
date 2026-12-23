@@ -3,8 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-sealed record Invocation(string Operation, string ArgumentType, JsonObject Fields, string[] Methods, [property: System.Text.Json.Serialization.JsonRequired] DateTimeOffset BatchTime, string[]? SecretFields = null, string[]? PublicInLinks = null);
-sealed record Update(string Kind, string? Text = null, string[]? Methods = null, JsonNode? Value = null, int Index = 0, int Total = 0, string? Level = null);
+sealed record Invocation(string Operation, string ArgumentType, JsonObject Fields, string[] Methods, [property: System.Text.Json.Serialization.JsonRequired] string BatchTime, string[]? SecretFields = null, string[]? PublicInLinks = null);
+sealed record Update(string Kind, string? Text = null, string[]? Methods = null, JsonNode? Value = null, int Index = 0, int Total = 0, string? Level = null, double? Fraction = null);
 
 sealed class RpcRedaction(Invocation command)
 {
@@ -62,42 +62,37 @@ static class RpcProtocol
 
     public static string ResolveConfigPath(string? requested)
     {
-        var path = Path.GetFullPath(requested ?? "config.json");
-        if (Path.GetFileName(path) == "config.json" && !File.Exists(path))
+        if (!string.IsNullOrWhiteSpace(requested)) return Path.GetFullPath(requested);
+        var data = Path.GetFullPath("Data");
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(data);
+        else Directory.CreateDirectory(data, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var path = Path.Combine(data, "config.json");
+        if (!File.Exists(path))
         {
-            var old = Path.Combine(Path.GetDirectoryName(path)!, "server.json");
-            if (File.Exists(old))
+            var temp = path + "." + Guid.NewGuid().ToString("N");
+            try
             {
-                try { File.Move(old, path); }
-                catch (IOException) when (File.Exists(path)) { } // The other service migrated it first.
+                File.WriteAllText(temp, """{"version":3,"groups":[]}""");
+                File.Move(temp, path);
             }
+            catch (IOException) when (File.Exists(path)) { }
+            finally { File.Delete(temp); }
         }
         return path;
     }
 
-    // Local identities and credentials never travel with the repository.
-    public static string IdentityDirectory(string configPath)
-    {
-        var canonical = Path.GetFullPath(configPath);
-        var directory = IdentityFor(canonical);
-        if (Path.GetFileName(canonical) == "config.json" && !Directory.Exists(directory))
-        {
-            var old = Path.Combine(Path.GetDirectoryName(canonical)!, "server.json");
-            var previous = IdentityFor(old);
-            if (!File.Exists(old) && Directory.Exists(previous)) return previous;
-        }
-        return directory;
-    }
+    public static string IdentityDirectory(string configPath) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(configPath))!, Path.GetFileName(configPath) == "config.json"
+            ? "Web" : Path.GetFileName(configPath) + ".Web");
 
-    static string IdentityFor(string canonical)
+    public static string ServerDirectory(string configPath, string project)
     {
+        var canonical = Path.GetFullPath(project);
         if (OperatingSystem.IsWindows()) canonical = canonical.ToUpperInvariant();
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "UnityRpcHost", "web-identities", id);
+        return Path.Combine(Path.GetDirectoryName(configPath)!, "Server", id);
     }
 }
-
 static class RpcNetwork
 {
     static readonly Dictionary<string, string> settings = new();
