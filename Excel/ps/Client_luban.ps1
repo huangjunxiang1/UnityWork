@@ -26,8 +26,9 @@ function Get-LubanRuntime {
         if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
             throw "WinGet is missing. Install App Installer from https://aka.ms/getwinget then retry, or install $package manually."
         }
-        & winget.exe install --id $package --exact --source winget --accept-source-agreements --accept-package-agreements | Out-Host
-        $code = $LASTEXITCODE
+        # Preserve the console handle for native Unicode output and live progress.
+        $installer = Start-Process -FilePath winget.exe -ArgumentList "install --id $package --exact --source winget --accept-source-agreements --accept-package-agreements" -NoNewWindow -Wait -PassThru
+        $code = $installer.ExitCode
         # Retain custom paths and make the installed tool visible before restarting the terminal.
         $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
             [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path

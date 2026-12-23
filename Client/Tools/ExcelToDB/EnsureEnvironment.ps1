@@ -16,8 +16,9 @@ if (!$dotnet) {
     if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         throw "WinGet is missing. Install App Installer from https://aka.ms/getwinget then retry, or install $package manually."
     }
-    & winget.exe install --id $package --exact --source winget --accept-source-agreements --accept-package-agreements | ForEach-Object { [Console]::Error.WriteLine($_) }
-    $code = $LASTEXITCODE
+    # BAT captures stdout for the SDK path. Keep WinGet on the console via stderr.
+    $installer = Start-Process -FilePath $env:ComSpec -ArgumentList "/d /c winget.exe install --id $package --exact --source winget --accept-source-agreements --accept-package-agreements 1>&2" -NoNewWindow -Wait -PassThru
+    $code = $installer.ExitCode
     # Retain custom paths and make the installed tool visible before restarting the terminal.
     $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
         [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
