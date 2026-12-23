@@ -304,6 +304,11 @@ sealed class Workspace(string path)
                 {
                     if (task.BackendRevision.HasValue)
                     {
+                        if (services.MissingSnapshot(group.Id, task))
+                        {
+                            Console.Error.WriteLine($"[{group.Name} / {task.Name}] 本机缺少后台参数，请管理员刷新任务、填写并保存后再执行。");
+                            continue;
+                        }
                         changed |= services.MigrateSnapshot(group.Id, task);
                         if (task.Fields.Any(f => f.BackendOnly))
                         {

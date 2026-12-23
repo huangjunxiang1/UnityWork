@@ -55,8 +55,13 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
         catch (FileNotFoundException) { return Empty; }
     }
 
+    public bool MissingSnapshot(Guid group, BuildTask task) =>
+        task.BackendRevision is {} revision && !File.Exists(Snapshot(group, task.Id, revision));
+
     public ServiceSettings Read(Guid group, BuildTask task)
     {
+        if (MissingSnapshot(group, task))
+            throw new ApiError(409, "本机缺少任务后台参数，请管理员刷新任务、填写后台参数并保存。");
         var path = task.BackendRevision is {} revision ? Snapshot(group, task.Id, revision) : FileName(group, task.Id);
         var data = ReadFile(path, Protector(group, task.Id));
         if (task.BackendRevision.HasValue && task.BackendRevision != data.Revision)
@@ -122,7 +127,7 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
         {
             task.Fields.Clear(); // Non-editors receive only live public fields on task open.
         }
-        else if (task.BackendRevision.HasValue)
+        else if (task.BackendRevision.HasValue && !MissingSnapshot(group, task))
         {
             var stored = Read(group, task);
             stored.RestoreSchema(task);
@@ -136,9 +141,19 @@ sealed class GroupServices(string configPath, IDataProtectionProvider protection
     // Publish the encrypted snapshot before the atomic workspace write references it.
     public void StoreFields(Guid group, BuildTask task, BuildTask? previous)
     {
-        var old = previous == null ? Empty : Read(group, previous);
-        task.BackendRevision = null;
         var definitionFromUnity = Definition(task);
+        bool missing = previous != null && MissingSnapshot(group, previous);
+        if (missing && (definitionFromUnity == null ||
+            definitionFromUnity.BackendOnly!.Any(name => !task.Fields.Any(f => f.BackendOnly && f.Name == name))))
+        {
+            // Saving another task or pairing a new machine must not clear the missing snapshot.
+            if (task.Fields.Any(f => f.BackendOnly))
+                throw new ApiError(409, "请刷新任务，确认所有后台参数后保存。");
+            task.BackendRevision = previous!.BackendRevision;
+            return;
+        }
+        var old = previous == null || missing ? Empty : Read(group, previous);
+        task.BackendRevision = null;
         var constraints = definitionFromUnity?.Fields().ToDictionary(f => f.Name);
         var values = new List<ServiceParameter>();
         var schema = new List<BackendField>();
