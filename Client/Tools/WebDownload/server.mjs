@@ -1,4 +1,5 @@
 import {isIPv4} from 'node:net';
+import {networkInterfaces} from 'node:os';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,15 +17,25 @@ function readSettings(dir) {
         const i = line.indexOf('=');
         if (i > 0) settings.set(line.slice(0,i).trim(), line.slice(i+1).trim());
       }
-      return settings;
+      return {settings,file};
     }
     if (dir === path.dirname(dir)) throw Error('Repository.config not found');
     dir = path.dirname(dir);
   }
 }
-const settings = readSettings(path.dirname(root));
+const {settings,file:configFile} = readSettings(path.dirname(root));
 const host = settings.get('LanIP');
-if (!host || !isIPv4(host) || host === '0.0.0.0') throw Error('Missing or invalid LanIP in Repository.config');
+function addressError() {
+  console.error('启动失败，LanIP 未配置或无法绑定到本机网络接口。');
+  console.error('当前 LanIP =', host || '(空)');
+  console.error('本机 IPv4 地址');
+  const addresses = Object.entries(networkInterfaces()).flatMap(([name, entries]) =>
+    entries.filter(a => isIPv4(a.address) && !a.internal).map(a => '  '+a.address+'  '+name));
+  console.error(addresses.join('\n') || '  未发现可用的局域网地址，请检查网络连接。');
+  console.error('请在以下文件中将 LanIP 改为本机局域网地址，然后重新启动服务。\n'+configFile);
+  process.exit(1);
+}
+if (!host || !isIPv4(host) || host === '0.0.0.0') addressError();
 function portNumber(arg, key) {
   const value = Number(arg ?? settings.get(key));
   if (!Number.isInteger(value) || value < 1 || value > 65535) throw Error('Missing or invalid '+key);
@@ -98,5 +109,11 @@ const server=http.createServer(async(req,res)=>{
     else res.destroy();
   }
 });
-startFtp(root,resolveFile,ftpPort,host);
+function listenError(protocol, port, error) {
+  if (error.code === 'EADDRNOTAVAIL') addressError();
+  console.error(protocol, host+':'+port, error.code === 'EADDRINUSE' ? '端口已占用' : error.message);
+  process.exit(1);
+}
+startFtp(root,resolveFile,ftpPort,host).on('error', e=>listenError('FTP',ftpPort,e));
+server.on('error', e=>listenError('HTTP',port,e));
 server.listen(port,host,()=>console.log('http://'+host+':'+port,root));

@@ -7,7 +7,7 @@ import {pipeline} from 'node:stream/promises';
 export function startFtp(root,resolveFile,port,host) {
   const user=process.env.LOCAL_FTP_USER || 'unity';
   const password=process.env.LOCAL_FTP_PASS || 'local';
-  net.createServer(socket=>{
+  return net.createServer(socket=>{
     let cwd=root,login='',authorized=false,renameFrom,listener,data,accept;
     let buffer='',queue=Promise.resolve();
     const reply=line=>socket.write(line+'\r\n');

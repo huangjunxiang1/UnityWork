@@ -125,7 +125,11 @@ public static class ServiceConsole {
     $tray.add_DoubleClick({ Show-ServiceConsole })
 
     Write-Host 'Ctrl+B: background | Double-click the tray icon or launcher to restore | Ctrl+C: stop' -ForegroundColor Cyan
-    $child = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -WorkingDirectory $PSScriptRoot
+    # Keep the process handle so Windows PowerShell can read even an immediate failure.
+    $info = [Diagnostics.ProcessStartInfo]::new($exe, ($arguments -join ' '))
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $PSScriptRoot
+    $child = [Diagnostics.Process]::Start($info)
     $tray.Text = "$title  PID $($child.Id)"
     $tray.Visible = $true
     # Only the child handles Ctrl+C. Hold the instance until it exits.
@@ -146,12 +150,13 @@ public static class ServiceConsole {
     })
     $timer.Start()
     [Windows.Forms.Application]::Run()
-    # Windows PowerShell can lose the exit code after an external restart.
+    $child.WaitForExit()
     $code = $child.ExitCode
-    if ($null -ne $code -and $code -notin 0, -1, -1073741510) { throw "Service exited with code $code." }
+    if ($code -notin 0, -1073741510) { throw "Service exited with code $code." }
 } catch {
-    if ($window) { Show-ServiceConsole }
+    if ($window -and $window -ne [IntPtr]::Zero) { [void][ServiceConsole]::ShowWindow($window, 9) }
     Write-Host $_ -ForegroundColor Red
+    Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor Red
     $failed = $true
 } finally {
     if ($timer) { $timer.Dispose() }
@@ -161,4 +166,4 @@ public static class ServiceConsole {
     if ($gate) { $gate.Dispose() }
     $signal.Dispose()
 }
-if ($failed) { $null = Read-Host 'Press Enter to close'; exit 1 }
+if ($failed) { exit 1 }
