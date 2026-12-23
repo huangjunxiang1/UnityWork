@@ -90,7 +90,7 @@ sealed class JobBoard(Workspace store, GroupServices services, RpcDispatcher dis
         var batchTime = DateTimeOffset.Now;
         var plan = task.Instances.Where(p => input.Project == null || input.Project == p.Id).Select(p =>
         {
-            var cmd = new Invocation(refresh ? "query" : input.Operation, task.ArgumentType, new(), [], batchTime, secrets);
+            var cmd = new Invocation(refresh ? "query" : input.Operation, task.ArgumentType, new(), [], batchTime, secrets, services.Definition(task)?.PublicInLinks);
             string? error = null;
             string? endpoint = null;
             try

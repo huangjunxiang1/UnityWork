@@ -14,6 +14,8 @@ read_path() {
 }
 export type excelPath
 toolDir=$(read_path Tools)/ExcelToDB
+. "$toolDir/EnsureEnvironment.sh"
+ensure_dotnet
 
 dotnet publish "$toolDir/ExcelToDB/ExcelToDB.csproj" -c Release --nologo
 exec dotnet "$toolDir/bin/ExcelToDB.dll"

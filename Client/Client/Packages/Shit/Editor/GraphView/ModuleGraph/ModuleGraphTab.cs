@@ -1375,7 +1375,7 @@ namespace Shit.Editor
                     var region = new VisualElement();
                     var menu = CreateSuffixMenu(module, region, bucket);
                     var extensions = module.Extensions(bucket);
-                    if (!menu.enabledSelf && extensions.Length == 0 && collected.Length == 0 && module.SelectedFolders(bucket).Length == 0 &&
+                    if (extensions.Length == 0 && collected.Length == 0 && module.SelectedFolders(bucket).Length == 0 &&
                         !module.ResourceFolders.Any(path => Path.GetFileName(path) == bucket)) continue;
 
                     AddResourceRegion(parent, region, package, collected, module, inspector, menu, extensions);
@@ -1394,7 +1394,7 @@ namespace Shit.Editor
             }
 
             private void AddResourceRegion(VisualElement parent, VisualElement region, string package,
-                ModuleAsset[] files, GameModuleManifest module, bool inspector, ToolbarMenu menu = null, string[] extensions = null)
+                ModuleAsset[] files, GameModuleManifest module, bool inspector, VisualElement menu = null, string[] extensions = null)
             {
                 region.AddToClassList("resource-package");
                 GraphViewStyle.ApplyRegionBorder(region, width: 2);
@@ -1602,46 +1602,45 @@ namespace Shit.Editor
                 foreach (string folder in selected) region.Add(StyledLabel(folder, "detail-text"));
             }
 
-            private ToolbarMenu CreateSuffixMenu(GameModuleManifest module, VisualElement parent, string bucket)
+            private Button CreateSuffixMenu(GameModuleManifest module, VisualElement parent, string bucket)
             {
-                var suffixes = new ToolbarMenu { text = "选择引用资源", tooltip = $"选择 {ModuleFolders.Assets}/{bucket} 的收集后缀" };
-                var present = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string folder in module.ResourceFolders.Where(path => Path.GetFileName(path) == bucket))
-                    foreach (var file in Directory.EnumerateFiles(ModulePaths.Physical(folder), "*", SearchOption.AllDirectories))
-                    {
-                        string ext = Path.GetExtension(file).ToLowerInvariant();
-                        if (ext.Length > 1 && ext != ".meta" && !present.Contains(ext) &&
-                            module.IncludesFolder(bucket, ModulePaths.Virtual(file)) &&
-                            GameModuleCatalog.FindResourceOwner(ModulePaths.Virtual(file))?.ModulePath == module.ModulePath)
-                            present.Add(ext);
-                    }
-                var available = new SortedSet<string>(present, StringComparer.OrdinalIgnoreCase);
-                available.UnionWith(module.Extensions(bucket));
-                foreach (string ext in available)
-                {
-                    bool chosen = module.Extensions(bucket).Contains(ext, StringComparer.OrdinalIgnoreCase);
-                    bool ignored = ModuleResourceProvider.Current?.IsIgnoredExtension(ext) == true;
-                    string label = ignored ? ext + "（收集器忽略）" : present.Contains(ext) ? ext : ext + "（目录中暂无）";
-                    suffixes.menu.AppendAction(label, _ => {
-                        try { GameModuleCatalog.SetExtension(module.ManifestPath, bucket, ext, !chosen); Refresh(); }
-                        catch (Exception e) { parent.Add(new HelpBox(e.Message, HelpBoxMessageType.Error)); }
-                    }, ignored && !chosen ? DropdownMenuAction.Status.Disabled :
-                        chosen ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
-                }
-                if (available.Count == 0)
-                {
-                    suffixes.text = "暂无可选资源";
-                    suffixes.tooltip = $"{ModuleFolders.Assets}/{bucket} 中暂无可选后缀";
-                    suffixes.SetEnabled(false);
-                }
+                var button = new Button { text = "选择引用资源 ▾", tooltip = $"选择 {ModuleFolders.Assets}/{bucket} 的收集后缀" };
+                button.AddToClassList("suffix-menu");
                 if (module.IsReadOnly)
                 {
-                    suffixes.text = "只读包";
-                    suffixes.tooltip = module.ManifestPath;
-                    suffixes.SetEnabled(false);
+                    button.text = "只读包";
+                    button.tooltip = module.ManifestPath;
+                    button.SetEnabled(false);
+                    return button;
                 }
-                suffixes.AddToClassList("suffix-menu");
-                return suffixes;
+                button.clicked += () =>
+                {
+                    try
+                    {
+                        var present = ModulePaths.ResourceExtensions(module, bucket);
+                        var selected = module.Extensions(bucket);
+                        var available = new SortedSet<string>(present, StringComparer.OrdinalIgnoreCase);
+                        available.UnionWith(selected);
+                        var menu = new GenericMenu();
+                        if (available.Count == 0) menu.AddDisabledItem(new GUIContent("暂无可选资源"));
+                        foreach (string ext in available)
+                        {
+                            bool chosen = selected.Contains(ext, StringComparer.OrdinalIgnoreCase);
+                            bool ignored = ModuleResourceProvider.Current?.IsIgnoredExtension(ext) == true;
+                            var label = new GUIContent(ignored ? ext + "（收集器忽略）" :
+                                present.Contains(ext, StringComparer.OrdinalIgnoreCase) ? ext : ext + "（目录中暂无）");
+                            if (ignored && !chosen) menu.AddDisabledItem(label);
+                            else menu.AddItem(label, chosen, () =>
+                            {
+                                try { GameModuleCatalog.SetExtension(module.ManifestPath, bucket, ext, !chosen); Refresh(); }
+                                catch (Exception e) { parent.Add(new HelpBox(e.Message, HelpBoxMessageType.Error)); }
+                            });
+                        }
+                        menu.DropDown(button.worldBound);
+                    }
+                    catch (Exception e) { parent.Add(new HelpBox(e.Message, HelpBoxMessageType.Error)); }
+                };
+                return button;
             }
 
             private static void Ping(string path) => EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(path));

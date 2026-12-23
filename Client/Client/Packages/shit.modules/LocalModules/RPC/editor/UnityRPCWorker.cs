@@ -170,12 +170,17 @@ public static class UnityRPCWorker
         var enumValues = new JObject();
         var ranges = new JObject();
         var backendOnly = new List<string>();
+        var publicInLinks = new List<string>();
         foreach (var field in ArgumentFields(type))
         {
             var value = field.GetValue(instance);
             defaults[field.Name] = value == null ? JValue.CreateNull() : JToken.FromObject(value);
             var fieldType = field.FieldType;
-            if (field.IsDefined(typeof(RPCBackendOnlyAttribute))) backendOnly.Add(field.Name);
+            if (field.GetCustomAttribute<RPCBackendOnlyAttribute>() is { } backend)
+            {
+                backendOnly.Add(field.Name);
+                if (backend.PublicInLinks) publicInLinks.Add(field.Name);
+            }
             if (field.GetCustomAttribute<RangeAttribute>() is { } range)
                 ranges[field.Name] = JObject.FromObject(new { min = range.min, max = range.max,
                     integer = fieldType != typeof(float) && fieldType != typeof(double) && fieldType != typeof(decimal) });
@@ -187,7 +192,7 @@ public static class UnityRPCWorker
                 enumValues[field.Name] = choices;
             }
         }
-        return new { id = TypeId(type), name = type.Name, defaults, enumValues, ranges, backendOnly };
+        return new { id = TypeId(type), name = type.Name, defaults, enumValues, ranges, backendOnly, publicInLinks };
     }
 
     static RPCArgs ReadArguments(Type type, JObject command)

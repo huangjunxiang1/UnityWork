@@ -10,4 +10,7 @@ public class RPCArgs
 }
 
 [AttributeUsage(AttributeTargets.Field)]
-public sealed class RPCBackendOnlyAttribute : Attribute { }
+public sealed class RPCBackendOnlyAttribute : Attribute
+{
+    public bool PublicInLinks { get; set; }
+}

@@ -22,8 +22,60 @@ namespace Shit.Editor
             Events.registeredPackages += _ =>
             {
                 packages = null;
+                suffixCache.Clear();
                 GameModuleCatalog.Invalidate();
             };
+        }
+
+        static readonly Dictionary<string, (string[] selection, string[] extensions)> suffixCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        internal static string[] ResourceExtensions(GameModuleManifest module, string bucket)
+        {
+            string root = module.DirectoryPath + "/" + ModuleFolders.Assets + "/" + bucket;
+            var selection = module.SelectedFolders(bucket);
+            if (suffixCache.TryGetValue(root, out var cached) && cached.selection.SequenceEqual(selection))
+                return cached.extensions;
+
+            var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string directory = Physical(root);
+            if (Directory.Exists(directory))
+            {
+                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                {
+                    string ext = Path.GetExtension(file).ToLowerInvariant();
+                    if (ext.Length <= 1 || ext == ".meta" || extensions.Contains(ext)) continue;
+                    string path = Virtual(file);
+                    if (module.IncludesFolder(bucket, path) &&
+                        GameModuleCatalog.FindResourceOwner(path)?.ModulePath == module.ModulePath)
+                        extensions.Add(ext);
+                }
+            }
+            var result = extensions.ToArray();
+            suffixCache[root] = (selection.ToArray(), result);
+            return result;
+        }
+
+        internal static void InvalidateExtensions(IEnumerable<string> changes)
+        {
+            if (suffixCache.Count == 0) return;
+            var roots = suffixCache.Keys.ToArray();
+            foreach (string path in changes)
+            {
+                if (path.EndsWith("/module.json", StringComparison.OrdinalIgnoreCase) ||
+                    path.EndsWith("/package.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    suffixCache.Clear();
+                    return;
+                }
+                foreach (var root in roots)
+                    if (Within(path, root) || Within(root, path)) suffixCache.Remove(root);
+                if (suffixCache.Count == 0) return;
+            }
+
+            static bool Within(string path, string root) =>
+                path.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
+                (path.Length == root.Length || path[root.Length] == '/');
         }
 
         internal static bool IsProject(string path) =>
@@ -114,7 +166,9 @@ namespace Shit.Editor
     {
         static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] previous)
         {
-            if (imported.Concat(deleted).Concat(moved).Concat(previous).Any(path =>
+            var changes = imported.Concat(deleted).Concat(moved).Concat(previous);
+            ModulePaths.InvalidateExtensions(changes);
+            if (changes.Any(path =>
                 path.EndsWith("/module.json", StringComparison.Ordinal) ||
                 path.EndsWith("/package.json", StringComparison.Ordinal) || !Path.HasExtension(path)))
                 GameModuleCatalog.Invalidate();

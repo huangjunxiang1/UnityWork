@@ -52,10 +52,11 @@ namespace Shit.Editor
             finally { UpdatePackageButton(); }
         }
 
+        bool refreshPending;
         internal void RefreshInstalled()
         {
             UpdatePackageButton();
-            if (busy) return;
+            if (busy) { refreshPending = true; return; }
             Scan();
         }
 
@@ -255,11 +256,16 @@ namespace Shit.Editor
         bool busy;
 
 
-        static ModuleInstall ReadInstalled()
+        static GameModuleManifest[] ReadInstalled(bool refresh = false)
         {
-            var modules = ModulePaths.Manifests().Select(path =>
-                GameModuleCatalog.Parse(path,File.ReadAllText(GameModuleCatalog.PhysicalPath(path)),out _));
-            return new ModuleInstall(ReadConfig(),modules);
+            if (refresh) GameModuleCatalog.Invalidate();
+            try { return GameModuleCatalog.Discover(); }
+            catch (InvalidDataException)
+            {
+                // Keep the package list available to repair missing dependencies.
+                return ModulePaths.Manifests().Select(path =>
+                    GameModuleCatalog.Parse(path, File.ReadAllText(GameModuleCatalog.PhysicalPath(path)), out _)).ToArray();
+            }
         }
 
         readonly Action<GameModuleManifest> inspect;
@@ -532,12 +538,6 @@ namespace Shit.Editor
         }
         internal string[] Users(string name) => installed?.Users(name) ?? Array.Empty<string>();
 
-        void UpdateStates()
-        {
-            var state=installed=ReadInstalled();
-            foreach (var update in statuses) update(state);
-        }
-
         DropdownField VersionPicker(VisualElement parent,GameModuleManifest module,ModuleGit git,ModuleInstall state,
             List<KeyValuePair<string,string>> releases)
         {
@@ -582,7 +582,7 @@ namespace Shit.Editor
             results.SetEnabled(false);
             try
             {
-                var plan=ReadInstalled();
+                var plan = new ModuleInstall(ReadConfig(), ReadInstalled(refresh: true));
                 if (revision!=null)
                 {
                     status.text="正在读取目标版本  "+module.Name;
@@ -636,6 +636,7 @@ namespace Shit.Editor
         async void Scan(ModuleSource refreshSource = null)
         {
             if (busy) return;
+            refreshPending = false;
             var active = sources.Where(s=>!string.IsNullOrWhiteSpace(s.Address)).ToList();
             active.Add(null);
             ResetInspector();
@@ -653,7 +654,8 @@ namespace Shit.Editor
             try
             {
                 busy=true;
-                var localState=ReadInstalled();
+                var localModules = ReadInstalled();
+                var localState = new ModuleInstall(ReadConfig(), localModules);
                 results.SetEnabled(false);
                 string cache = Path.GetFullPath("Library/ModuleManager/Repositories");
                 var tree = new VisualElement();
@@ -695,9 +697,9 @@ namespace Shit.Editor
 
                         }
                         var manifests = localOnly
-                            ? ModulePaths.InstalledManifests()
-                                .ToDictionary(path=>path,path=>File.ReadAllText(GameModuleCatalog.PhysicalPath(path)))
-                            : git.Manifests;
+                            ? localModules.Where(m => m.ManifestPath.StartsWith(ModuleInstall.Root, StringComparison.Ordinal))
+                                .Select(m => (path: m.ManifestPath, module: m, json: (string)null))
+                            : git.Manifests.Select(p => (path: p.Key, module: (GameModuleManifest)null, json: p.Value));
                         if (panel == null) return;
                         if (!localOnly) report.Add("提交 "+git.Commit);
                         string rootKey=localOnly ? "local" : "git:"+git.SourceUrl;
@@ -716,15 +718,15 @@ namespace Shit.Editor
                         var groups = new Dictionary<string,string>();
                         foreach (var entry in manifests
                             // A child folder can sort before its parent's module.json.
-                            .OrderBy(p => p.Key.Count(c => c == '/'))
-                            .ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+                            .OrderBy(p => p.path.Count(c => c == '/'))
+                            .ThenBy(p => p.path, StringComparer.OrdinalIgnoreCase))
                         {
                             try
                             {
-                                var m = GameModuleCatalog.Parse(entry.Key,entry.Value,out _);
-                                string dir = entry.Key.Substring(0,entry.Key.LastIndexOf('/'));
+                                var m = entry.module ?? GameModuleCatalog.Parse(entry.path, entry.json, out _);
+                                string dir = m.DirectoryPath;
                                 var parent = groups.Keys.Where(k=>dir.StartsWith(k+"/",StringComparison.Ordinal)).OrderByDescending(k=>k.Length).FirstOrDefault();
-                                m.GroupPath = parent ?? "";
+                                if (entry.module == null || m.ModulePath == null) m.GroupPath = parent ?? "";
                                 string prefix = (parent == null ? rootKey : groups[parent])+" / ";
                                 if (m.IsGroup)
                                 {
@@ -791,7 +793,7 @@ namespace Shit.Editor
                                 report.AddRange(m.Features);
                                 if (m.Dependencies.Length>0) report.Add("依赖  "+string.Join("、",m.Dependencies));
                             }
-                            catch (Exception e) { Line(box,entry.Key+"  "+e.Message); }
+                            catch (Exception e) { Line(box,entry.path+"  "+e.Message); }
                         }
 
                     }
@@ -807,7 +809,8 @@ namespace Shit.Editor
                     VisualElement parent = row.parent == null ? tree : folders[row.parent];
                     parent.Add(row.item);
                 }
-                UpdateStates();
+                installed = localState;
+                foreach (var update in statuses) update(localState);
                 inspect(null);
                 foreach (var group in found.GroupBy(p=>p.module.Name).Where(g=>g.Count()>1))
                     Line(results,"同名模块  "+group.Key+"  "+string.Join("、",group.Select(p=>$"[{p.source}] {p.module.ManifestPath}")));
@@ -818,7 +821,14 @@ namespace Shit.Editor
                     status.text += "  ·  Unity 尚未注册 shit.modules";
             }
             catch (Exception e) { status.text="读取模块状态失败  "+e.Message; }
-            finally { busy=false; controls.SetEnabled(true); results.SetEnabled(true); UpdatePackageButton(); }
+            finally
+            {
+                busy=false;
+                controls.SetEnabled(true);
+                results.SetEnabled(true);
+                UpdatePackageButton();
+                if (refreshPending) schedule.Execute(RefreshInstalled);
+            }
         }
     }
 }

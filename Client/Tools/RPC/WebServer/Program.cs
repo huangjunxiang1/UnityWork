@@ -195,6 +195,7 @@ async Task StartService(string path, string listen)
             var next = await jobs.QueryTypes(group, task, target, target.DeviceId, user, ClientIp(c), token);
             if (next.Any(t => t.BackendOnly == null)) throw new ApiError(409, "Unity 未提供字段权限定义。");
             types = types == null ? next : types.Where(t => next.Any(n => n.Id == t.Id &&
+                (n.PublicInLinks ?? []).SequenceEqual(t.PublicInLinks ?? []) &&
                 JsonSerializer.Serialize(n.Fields()) == JsonSerializer.Serialize(t.Fields()))).ToArray();
         }
         if (types == null || types.Length == 0) throw new ApiError(409, "没有可用的共同参数定义，请检查工程实例。");
@@ -232,7 +233,7 @@ sealed record ChangePassword(string Password);
 sealed record TypeRequest(string Revision);
 sealed record RemoteArgumentType(string Id, string Name, System.Text.Json.Nodes.JsonObject Defaults,
     Dictionary<string, Dictionary<string, string>>? EnumValues = null,
-    Dictionary<string, ParameterRange>? Ranges = null, string[]? BackendOnly = null)
+    Dictionary<string, ParameterRange>? Ranges = null, string[]? BackendOnly = null, string[]? PublicInLinks = null)
 {
     public Parameter[] Fields() => Defaults.Select(f =>
         Parameter.From(f.Key, f.Value, EnumValues?.GetValueOrDefault(f.Key)) with {

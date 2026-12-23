@@ -121,6 +121,9 @@ public sealed class PlayerBuilder : UploadArgs
 
     const string Timestamp = "yyyyMMdd-HHmmss-fff";
 
+    static string BuildRoot(BuildTarget target, string version) =>
+        Path.GetFullPath(Path.Combine("Builds", target.ToString(), version));
+
     [RPC(3)]
     static async System.Collections.Generic.IAsyncEnumerable<string> Up_Player(PlayerBuilder args)
     {
@@ -131,13 +134,14 @@ public sealed class PlayerBuilder : UploadArgs
         }
         var target = EditorUserBuildSettings.activeBuildTarget;
         var version = args.AppVersion();
-        var root = new DirectoryInfo(Path.Combine("Builds", target.ToString(), version));
+        var root = new DirectoryInfo(BuildRoot(target, version));
         var build = root.Exists ? root.GetDirectories()
             .Where(d => DateTime.TryParseExact(d.Name, Timestamp, System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.None, out _) && File.Exists(d.FullName + ".complete"))
             .OrderByDescending(d => d.Name, StringComparer.Ordinal).FirstOrDefault() : null;
         if (build == null) throw new InvalidOperationException($"未找到成功构建的 {target} {version}，请先执行 Build_Player。");
-        var destination = $"{target}/{version}/{build.Name}";
+        var relative = $"{target}/{version}/{build.Name}";
+        var destination = relative;
         if (!string.IsNullOrEmpty(args.uploadPath)) destination = args.uploadPath.TrimEnd('/') + "/" + destination;
         var connect = BuildTransfer.ConnectionFactory(args.uploadMethod, args.uploadHost, args.username, args.password, args.sshKey, destination, 1);
         // Older receipts contain only the player filename.
@@ -169,6 +173,7 @@ public sealed class PlayerBuilder : UploadArgs
             yield return "已清理本次上传的本地资源版本";
         }
         yield return $"上传完成 {destination}/{name}";
+        if (args.TryDownloadLink($"{relative}/{name}", out var link)) yield return $"客户端下载 {link}";
     }
 
     static string Build(PlayerBuilder args)
@@ -212,7 +217,8 @@ public sealed class PlayerBuilder : UploadArgs
         var res = packages.Prepare(ResourcePackageName.Res, args.resMode, args.resVersion);
         if (args.runtime == CodeRuntime.Assembly && args.rawMode == ResourceMode.Reuse)
             CheckRawBuild(packages.RawDirectory, raw, args.debug, false);
-        var directory = Path.GetFullPath(Path.Combine("Builds", target.ToString(), version, DateTime.UtcNow.ToString(Timestamp, System.Globalization.CultureInfo.InvariantCulture)));
+        var directory = Path.Combine(BuildRoot(target, version),
+            DateTime.UtcNow.ToString(Timestamp, System.Globalization.CultureInfo.InvariantCulture));
         Directory.CreateDirectory(directory);
         var product = PlayerSettings.productName.Trim();
         if (product.Length == 0 || product.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || product.Contains('\\'))

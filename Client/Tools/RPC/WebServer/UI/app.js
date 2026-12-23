@@ -1128,6 +1128,32 @@ function paintCatalog(n, jobs) {
     n.hidden = !n.childElementCount;
 }
 
+function logMessage(text) {
+    const message = el('div', 'log-message');
+    let offset = 0;
+    for (const match of text.matchAll(/https?:\/\/[^\s<>"'，。；！？]+/gi)) {
+        const raw = match[0].replace(/[.,;!]+$/, '');
+        let url;
+        try { url = new URL(raw); } catch { continue; }
+        if (url.username || url.password || raw.includes('••••')) continue;
+        message.append(text.slice(offset, match.index));
+        const link = el('a', '', raw);
+        link.href = url.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        const copy = button('复制', async () => {
+            await navigator.clipboard.writeText(url.href);
+            copy.textContent = '已复制';
+            setTimeout(() => copy.textContent = '复制', 1600);
+        }, 'copy-link', '复制链接');
+        copy.ariaLabel = '复制链接';
+        message.append(wrap('log-link', link, copy));
+        offset = match.index + raw.length;
+    }
+    message.append(text.slice(offset));
+    return message;
+}
+
 function paint() {
     const jobs = activity.jobs;
     paintConnections(activity.machines);
@@ -1156,7 +1182,7 @@ function paint() {
         logBox.replaceChildren();
         for (const l of logs.slice().reverse()) {
             const line = el('div', 'log ' + l.level);
-            line.append(el('small', '', new Date(l.time).toLocaleTimeString() + '   ' + l.label), document.createTextNode(l.text));
+            line.append(el('small', '', new Date(l.time).toLocaleTimeString() + '   ' + l.label), logMessage(l.text));
             logBox.append(line);
         }
         if (!logs.length)

@@ -4,7 +4,35 @@ param(
     [string]$JdkBin = "$env:JAVA_HOME/bin",
     [string]$MSBuild
 )
+
+function Initialize-ModuleSdk {
+    function Test-ToolDependency {
+        if (!(Get-Command dotnet.exe -ErrorAction SilentlyContinue)) { return $false }
+        $runtimes = @(& dotnet.exe --list-runtimes)
+        if (!($runtimes -match '^Microsoft\.NETCore\.App 11\.0\.\d+ ')) { return $false }
+        return [bool](@(& dotnet.exe --list-sdks) -match '^11\.0\.\d+ ')
+    }
+
+    $package = 'Microsoft.DotNet.SDK.11'
+    if (!(Test-ToolDependency)) {
+        Write-Host "Installing $package ..." -ForegroundColor Cyan
+        if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw "WinGet is missing. Install App Installer from https://aka.ms/getwinget then retry, or install $package manually."
+        }
+        & winget.exe install --id $package --exact --source winget --accept-source-agreements --accept-package-agreements | Out-Host
+        $code = $LASTEXITCODE
+        # Retain custom paths and make the installed tool visible before restarting the terminal.
+        $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+            [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+        if (!(Test-ToolDependency)) {
+            throw "Could not verify $package (WinGet exit $code). Check the installer output and restart the terminal."
+        }
+        Write-Host "[OK] $package"
+    }
+}
+
 $ErrorActionPreference = 'Stop'
+Initialize-ModuleSdk
 if (!$MSBuild) {
     $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
     $MSBuild = & $vswhere -latest -prerelease -products '*' -find 'MSBuild/Current/Bin/MSBuild.exe' | Select-Object -First 1
@@ -36,4 +64,3 @@ if ($LASTEXITCODE -ne 0) { throw 'Rider action build failed.' }
 & "$JdkBin/jar" cf "$lib/menu.jar" -C $classes unitywork -C "$project/Rider" META-INF
 if ($LASTEXITCODE -ne 0) { throw 'Rider action packaging failed.' }
 Compress-Archive -Path $plugin -DestinationPath "$publish/UnityWork.ModuleMenu-Rider.zip" -Force
-Copy-Item -LiteralPath "$PSScriptRoot/bin/ModuleMenu/Release/net472/UnityWork.ModuleMenu.vsix" -Destination $publish -Force

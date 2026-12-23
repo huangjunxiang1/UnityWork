@@ -42,8 +42,12 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 
 ## 工具和验证
 
+- Windows 服务启动器按工具目录和服务名区分实例，通过命名事件唤醒或请求重启。重复启动只恢复窗口，显式传入 `--restart` 时先验证更新，再通知原实例退出。不要扫描系统进程或按端口接管服务。 后台启动同样使用对应的 ServiceWindow.ps1 和隐藏的独立控制台，保留系统托盘入口。
+
+- 各工具工程独立维护环境检测和安装脚本，只在同一工程内复用。第三方工具的检测脚本放在调用方目录，避免更新时被覆盖。
+
 - 配置文件已定义的默认值，代码和脚本直接读取，不再硬编码一份作为兜底。
-- 工具从脚本、工程或操作目标目录向上查找最近的 Repository.config，以文件所在目录解析相对路径，不依赖 Git 或 SVN 元数据。ExcelToDB 和 ModuleMenu 编译时各自在工程内向上查找最近的 Repository.config，无需版本控制目录，也可通过 -p:RepoClient 指定 Unity 源码工程的绝对路径。模块位置通过清单解析，外部导出工具在 Client 的 Assets 和 Packages 中按目录名和 module.json 查找唯一匹配，跳过 Assets 顶层的 ShareAssets、Art、StreamingAssets。
+- 工具从脚本、工程或操作目标目录向上查找最近的 Repository.config，以文件所在目录解析相对路径，不依赖 Git 或 SVN 元数据。ExcelToDB 和 ModuleMenu 编译时各自在工程内向上查找最近的 Repository.config，无需版本控制目录，也可通过 -p:RepoClient 指定 Unity 源码工程的绝对路径。模块位置通过清单解析，外部导出工具在 Client 的 Assets 和 Packages 中按目录名和 module.json 查找唯一匹配，按 `Repository.config` 的 `ModuleScanExclude` 跳过 Assets 下指定的一级目录（目录名用英文逗号分隔，逗号两侧不加空格，留空或省略则全部扫描，Packages 不受影响）。
 - Shit 的 Runtime 目录直接按功能组织，Game.cs 和公共入口放在根目录。模块的 runtime/core 仍用于通过具名 asmref 扩展 Shit.Runtime。
 - 同一工具目录内的入口可以共用实现。不同工具目录各自维护启动和运行代码，不依赖其他工具目录或 Tools 根目录的公共启动脚本。
 - Shit 是框架核心，按 `Packages/Shit/Runtime/`、`Editor/`、`Test/` 组织。框架编辑器工具直接归入 `Editor/` 并继承 `Shit.Editor` 程序集，无需套用玩法模块的清单和目录布局。通用模块工具目录以 `Module` 开头。创建菜单和生成器放在 `Packages/Shit/Editor/ModuleTemplate/`，模板原件放在`Client/Tools/ModuleMenu/ModuleTemplate/`，其中的 `.template.config/template.json` 供 `dotnet new` 识别命令和替换模块名。IDE 扩展在 `Client/Tools/ModuleMenu/Project/` 中维护，打包时嵌入同一份模板。Unity、VS 和 Rider 创建或补全时从目标目录向上查找最近的 `Repository.config`，读取其中的 `Tools`，再定位 `ModuleMenu/ModuleTemplate/`，每次从磁盘读取模板。找不到目录时，VS 和 Rider 使用 DLL 内嵌模板，Unity 使用当前工程对应的模板目录。已有模板目录缺少所需文件时会报错。工具的 `bin/` 存放 Git 忽略的本地构建产物，同级 `publish/` 存放随仓库提交的安装包。调整 VS 菜单时同步递增 `ProvideMenuResource` 的菜单修订号和 VSIX 版本，并重新打包。

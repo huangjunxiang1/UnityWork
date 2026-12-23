@@ -1,6 +1,10 @@
-# Auto detect text files and perform LF normalization
 * text=auto
-/Client/Tools/RPC/server.command text eol=lf
-/Client/Tools/RPC/web.command text eol=lf
-/Excel/l10n/*.command text eol=lf
-cudnn64_7.dll filter=lfs diff=lfs merge=lfs -text
+
+# Windows launchers
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Unix and macOS launchers
+*.sh text eol=lf
+*.command text eol=lf

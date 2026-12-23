@@ -23,9 +23,15 @@ for %%D in ("%repo%\..") do (
 )
 goto findRepo
 :readPaths
-call "%repo%\ReadRepository.bat"
-if errorlevel 1 exit /b 1
+set "Repo_Tools="
+for /f "usebackq eol=# tokens=1,* delims==" %%K in ("%repo%\Repository.config") do (
+    if "%%K"=="Tools" if not "%%L"=="" for %%P in ("%repo%\%%L") do set "Repo_Tools=%%~fP"
+)
+if not defined Repo_Tools (echo Missing Tools in Repository.config 1>&2 & exit /b 1)
 set "excelPath=%~dp0"
 set "toolDir=%Repo_Tools%\ExcelToDB"
-dotnet publish "%toolDir%\ExcelToDB\ExcelToDB.csproj" -c Release --nologo -p:ExportLanguage=true
+set "dotnetExe="
+for /f "usebackq delims=" %%D in (`powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%toolDir%\EnsureEnvironment.ps1"`) do set "dotnetExe=%%D"
+if not defined dotnetExe (echo Environment check failed. 1>&2 & exit /b 1)
+"%dotnetExe%" publish "%toolDir%\ExcelToDB\ExcelToDB.csproj" -c Release --nologo -p:ExportLanguage=true
 exit /b %errorlevel%

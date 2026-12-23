@@ -1,19 +1,55 @@
 ﻿# Run from a dedicated conhost so hiding the window never hides other terminal tabs.
 $Name = 'download'
+
+function Initialize-Node {
+    function Test-ToolDependency {
+        if (!(Get-Command node.exe -ErrorAction SilentlyContinue)) { return $false }
+        $major = & node.exe -p "process.versions.node.split('.')[0]"
+        return $LASTEXITCODE -eq 0 -and [int]$major -ge 18
+    }
+
+    $package = 'OpenJS.NodeJS.LTS'
+    if (!(Test-ToolDependency)) {
+        Write-Host "Installing $package ..." -ForegroundColor Cyan
+        if (!(Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+            throw "WinGet is missing. Install App Installer from https://aka.ms/getwinget then retry, or install $package manually."
+        }
+        & winget.exe install --id $package --exact --source winget --accept-source-agreements --accept-package-agreements | Out-Host
+        $code = $LASTEXITCODE
+        # Retain custom paths and make the installed tool visible before restarting the terminal.
+        $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+            [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+        if (!(Test-ToolDependency)) {
+            throw "Could not verify $package (WinGet exit $code). Check the installer output and restart the terminal."
+        }
+        Write-Host "[OK] $package"
+    }
+}
+
 $ErrorActionPreference = 'Stop'
 
+$restart = $args -contains '--restart'
 $sha = [Security.Cryptography.SHA256]::Create()
 $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($PSScriptRoot.ToUpperInvariant())))
 $sha.Dispose()
+$instance = "Local\UnityWork-$key-$Name"
 $created = $false
-$signal = [Threading.EventWaitHandle]::new($false, 'AutoReset', "Local\UnityWork-$key-$Name", [ref]$created)
-if (!$created) {
+$signal = [Threading.EventWaitHandle]::new($false, 'AutoReset', $instance, [ref]$created)
+if (!$created -and !$restart) {
     $null = $signal.Set()
     $signal.Dispose()
     exit
 }
 
 try {
+    if ($restart) {
+        $updating = $false
+        $gate = [Threading.EventWaitHandle]::new($false, 'AutoReset', "$instance-updating", [ref]$updating)
+        if (!$updating) { return }
+    }
+    if ($created) {
+        $stop = [Threading.EventWaitHandle]::new($false, 'AutoReset', "$instance-stop")
+    }
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     Add-Type @"
@@ -21,6 +57,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class ServiceConsole {
     [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
     [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint type, uint group);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
@@ -39,81 +76,67 @@ public static class ServiceConsole {
     function Hide-ServiceConsole {
         $null = [ServiceConsole]::ShowWindow($window, 0)
     }
-    $folder = Get-Item -LiteralPath $PSScriptRoot
-    $settings = @{}
-    while ($folder) {
-        $file = Join-Path $folder.FullName 'Repository.config'
-        if (Test-Path -LiteralPath $file) {
-            foreach ($line in Get-Content -LiteralPath $file) {
-                if ($line -match '^([A-Za-z]+Port)=(.*)$') {
-                    $port = [int]$Matches[2]
-                    if ($port -lt 1 -or $port -gt 65535) { throw "Invalid port: $line" }
-                    $settings[$Matches[1]] = $port
-                }
-            }
-            break
-        }
-        $folder = $folder.Parent
-    }
-    if (!$folder) { throw 'Repository.config not found' }
-    foreach ($key in 'DownloadPort','FtpPort') {
-        if (!$settings.ContainsKey($key)) { throw "Missing $key in Repository.config" }
-    }
-    $ports = @($settings.DownloadPort, $settings.FtpPort)
     $entry = Join-Path $PSScriptRoot 'server.mjs'
-    $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
-    if (!$node) {
-        # Explorer does not inherit the terminal's bundled Node installation.
-        $node = Get-AppxPackage 'OpenAI.CodexPrimaryRuntime*' | Sort-Object Version -Descending |
-            ForEach-Object { Join-Path $_.InstallLocation 'dependencies\node\bin\node.exe' } |
-            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-    }
-    if (!$node) { throw 'Node.js not found. Install Node.js before launching this service.' }
+    Initialize-Node
+    $node = (Get-Command node.exe -ErrorAction Stop).Source
 
-    $listeners = @(Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in $ports })
-    $owners = @($listeners | Select-Object -ExpandProperty OwningProcess -Unique)
-    if ($owners.Count -gt 1) { throw "Ports $ports are in use by different processes." }
-    if ($owners.Count) {
-        $id = $owners[0]
-        $process = Get-Process -Id $id
-        $null = $process.Handle
-        $command = (Get-CimInstance Win32_Process -Filter "ProcessId=$id").CommandLine
-        $script = [regex]::Match($command, '^(?:"[^"]+"|\S+)\s+(?:"([^"]+)"|(\S+))').Groups
-        $scriptPath = ($script[1].Value + $script[2].Value).Replace('/','\')
-        $relative = $entry.Substring((Split-Path (Split-Path (Split-Path $PSScriptRoot))).Length).TrimStart('\')
-        $known = $process.ProcessName -eq 'node' -and ($scriptPath -eq $entry -or
-            ($scriptPath -eq $relative -and $entry.EndsWith($relative) -and
-             $ports[0] -in $listeners.LocalPort -and $ports[1] -in $listeners.LocalPort))
-        if (!$known) { throw "Port conflict on $ports. PID $id is not the expected $Name service." }
-        if ($command -match '(?:^|\s)--manual-window(?:\s|$)') {
-            Write-Host "$Name is already running in a manual window (PID $id)."
-            throw "A previous manual instance is running. Close it once to upgrade."
-        }
-        Write-Host "Found background $Name (PID $id) on $ports."
-        Stop-Process -InputObject $process -ErrorAction Stop
-        if (!$process.WaitForExit(10000)) { throw "Could not stop PID $id." }
+    foreach ($source in @($entry, (Join-Path $PSScriptRoot 'ftp.mjs'))) {
+        & $node --check $source
+        if ($LASTEXITCODE -ne 0) { throw "Syntax check failed: $source" }
     }
+
+    if (!$created) {
+        # Keep the previous instance running until validation succeeds.
+        $signal.Dispose()
+        try {
+            $previous = [Threading.EventWaitHandle]::OpenExisting("$instance-stop")
+            try { $null = $previous.Set() } finally { $previous.Dispose() }
+        } catch [Threading.WaitHandleCannotBeOpenedException] {
+            throw 'The previous launcher cannot restart automatically. Close it once and retry.'
+        }
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 100
+            $signal = [Threading.EventWaitHandle]::new($false, 'AutoReset', $instance, [ref]$created)
+            if ($created) { break }
+            $signal.Dispose()
+            if ($wait.Elapsed.TotalSeconds -ge 30) { throw 'Previous launcher did not exit. Restart cancelled.' }
+        } while ($true)
+        $stop = [Threading.EventWaitHandle]::new($false, 'AutoReset', "$instance-stop")
+    }
+    if ($gate) { $gate.Dispose() }
     $exe = $node
-    $arguments = @('"' + $entry + '"') + $ports + @('--manual-window')
+    $arguments = @('"' + $entry + '"')
     $tray = [Windows.Forms.NotifyIcon]::new()
     $tray.Icon = [Drawing.SystemIcons]::Application
-    $tray.Text = "$title ($ports)"
     $menu = [Windows.Forms.ContextMenuStrip]::new()
     $null = $menu.Items.Add("显示 $title", $null, { Show-ServiceConsole })
     $null = $menu.Items.Add('转入后台   Ctrl+B', $null, { Hide-ServiceConsole })
+    $launcher = Join-Path $PSScriptRoot "Start.bat"
+    $null = $menu.Items.Add('重启服务', $null, {
+        Start-Process -FilePath $launcher -ArgumentList '--restart' -WindowStyle Hidden -WorkingDirectory $PSScriptRoot
+    })
     $null = $menu.Items.Add('停止服务   Ctrl+C', $null, {
         Show-ServiceConsole
         $null = [ServiceConsole]::GenerateConsoleCtrlEvent(0,0)
     })
     $tray.ContextMenuStrip = $menu
     $tray.add_DoubleClick({ Show-ServiceConsole })
-    $tray.Visible = $true
+
     Write-Host 'Ctrl+B: background | Double-click the tray icon or launcher to restore | Ctrl+C: stop' -ForegroundColor Cyan
     $child = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -WorkingDirectory $PSScriptRoot
+    $tray.Text = "$title  PID $($child.Id)"
+    $tray.Visible = $true
+    # Only the child handles Ctrl+C. Hold the instance until it exits.
+    $null = [ServiceConsole]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
     $timer = [Windows.Forms.Timer]::new()
     $timer.Interval = 50
     $timer.add_Tick({
         if ($child.HasExited) { [Windows.Forms.Application]::ExitThread(); return }
+        if ($stop.WaitOne(0)) {
+            $null = [ServiceConsole]::GenerateConsoleCtrlEvent(0,0)
+            return
+        }
         if ($signal.WaitOne(0)) { Show-ServiceConsole }
         if ([ServiceConsole]::GetForegroundWindow() -eq $window -and
             [ServiceConsole]::GetAsyncKeyState(0x11) -lt 0 -and [ServiceConsole]::GetAsyncKeyState(0x42) -lt 0) {
@@ -128,10 +151,13 @@ public static class ServiceConsole {
 } catch {
     if ($window) { Show-ServiceConsole }
     Write-Host $_ -ForegroundColor Red
-    $null = Read-Host 'Press Enter to close'
+    $failed = $true
 } finally {
     if ($timer) { $timer.Dispose() }
     if ($tray) { $tray.Dispose() }
     if ($menu) { $menu.Dispose() }
+    if ($stop) { $stop.Dispose() }
+    if ($gate) { $gate.Dispose() }
     $signal.Dispose()
 }
+if ($failed) { $null = Read-Host 'Press Enter to close'; exit 1 }

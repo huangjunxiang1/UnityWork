@@ -1,15 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <RepoRoot Condition="'$(RepoClient)' == ''">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'Repository.config'))</RepoRoot>
+    <RepoRoot>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'Repository.config'))</RepoRoot>
     <ClientPath Condition="'$(RepoRoot)' != ''">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepoRoot)/Repository.config')), '(?m)(?&lt;=^Client=)[^\r\n]+').Value)</ClientPath>
     <RepoClient Condition="'$(RepoClient)' == '' and '$(ClientPath)' != ''">$([System.IO.Path]::Combine('$(RepoRoot)','$(ClientPath)'))</RepoClient>
+    <ModuleScanExclude Condition="'$(RepoRoot)' != ''">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepoRoot)/Repository.config')), '(?m)(?&lt;=^ModuleScanExclude=)[^\r\n]+').Value)</ModuleScanExclude>
+    <ExcludedAssets Condition="'$(ModuleScanExclude)' != ''">$(RepoClient)/Assets/$(ModuleScanExclude.Replace(',', '/**;$(RepoClient)/Assets/'))/**</ExcludedAssets>
   </PropertyGroup>
   <Target Name="ValidateRepositoryConfig" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(RepoClient)' == '' or !Exists('$(RepoClient)/Assets')" Text="Check Client in Repository.config or specify -p:RepoClient=PATH." />
   </Target>
   <ItemGroup Condition="'$(RepoClient)' != ''">
     <ModuleManifest Include="$(RepoClient)/Assets/**/module.json;$(RepoClient)/Packages/**/module.json"
-                    Exclude="$(RepoClient)/Assets/ShareAssets/**;$(RepoClient)/Assets/Art/**;$(RepoClient)/Assets/StreamingAssets/**">
+                    Exclude="$([MSBuild]::Unescape('$(ExcludedAssets)'))">
       <Folder>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('%(FullPath)'))))</Folder>
     </ModuleManifest>
     <SerializationManifest Include="@(ModuleManifest->WithMetadataValue('Folder','Serialization'))" />
@@ -23,7 +25,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>

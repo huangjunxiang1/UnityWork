@@ -2,6 +2,16 @@
 
 Unity 工程在 [Client/Client](Client/Client)。启动场景固定在 [Assets/Game/Init.unity](Client/Client/Assets/Game/Init.unity)，打开后点 Play，从登录菜单选择玩法。模块开发规则只维护一份，放在 Codex 可自动发现的项目技能目录。其他工具也可以从这里打开。[unitywork-module skill](.agents/skills/unitywork-module/SKILL.md)
 
+## 工具环境
+
+各工具工程独立维护环境检测和安装脚本，只在同一工程内复用。Luban 的检测脚本放在 `Excel/ps`，更新第三方目录时保留。
+
+日常使用直接运行各工具的启动脚本。Windows 缺少依赖时通过 WinGet 安装，验证成功后继续原任务。缺少 WinGet 时先安装 [应用安装程序](https://aka.ms/getwinget)。首次安装或还原依赖需要联网，系统可能要求管理员授权。
+
+- RPC、ExcelToDB、模块生成器和 PB 统一使用 .NET 11 SDK。Luban 优先使用 .NET 11 运行时，缺失时安装同一个 SDK。只有 Luban 启动或导表失败才按需安装 .NET 8 运行时并重试一次。两次分别生成到临时目录，成功后才合并和写入。
+- HTTP/FTP 启动时检查 Node.js 18 或更高版本，缺失时安装 LTS。Git、Unity 及平台组件、IDE 插件开发环境需另装。
+- macOS 的 RPC 和语言工具通过 .command 启动，缺少兼容环境时使用微软的 dotnet-install.sh 安装 SDK 到当前用户的 ~/.dotnet。
+
 ## 框架特性
 
 - **启动与热更新。** [GameStart](Client/Client/Assets/Game/Project/GameStart/README.md) 管理启动流程，框架通过有序事件通知模块初始化和释放。
@@ -57,7 +67,7 @@ Unity 工程在 [Client/Client](Client/Client)。启动场景固定在 [Assets/G
 | IDE | 安装方式 |
 | --- | --- |
 | Visual Studio 2022 17.14 或 2026（Windows x64） | 安装或更新 [UnityWork.ModuleMenu.vsix](Client/Tools/ModuleMenu/publish/UnityWork.ModuleMenu.vsix) 后重开 VS。创建后可立即在解决方案资源管理器中展开新模块。 |
-| Rider 2024.3 及以上 | 打开 Settings → Plugins → 齿轮 → Install Plugin from Disk，选择 [UnityWork.ModuleMenu-Rider.zip](Client/Tools/ModuleMenu/publish/UnityWork.ModuleMenu-Rider.zip)。生成器使用 PATH 中的 `dotnet` 和 .NET 8 或更高版本运行时。 |
+| Rider 2024.3 及以上 | 打开 Settings → Plugins → 齿轮 → Install Plugin from Disk，选择 [UnityWork.ModuleMenu-Rider.zip](Client/Tools/ModuleMenu/publish/UnityWork.ModuleMenu-Rider.zip)。生成器使用 PATH 中的 `dotnet` 和 .NET 11 运行时。 |
 
 新建时在选定目录下创建 `<模块名>/`，包含 `module.json` 和 `assets/res/`、`assets/raw/`、`assets/Resources/` 三个资源目录。模板在 `runtime/core/`、`runtime/main/`、`runtime/hotfix/`、`editor/`、`test/` 中分别放置指向 `Shit.Runtime`、`Game.Main`、`Game.HotFix`、`Game.Editor` 和 `Game.Test` 的具名 `.asmref`，在任意父目录下都能指定编译归属。`runtime/core/<模块名>Core.cs`、`runtime/main/<模块名>Main.cs` 和 `runtime/hotfix/<模块名>Module.cs` 各定义一个普通空类。`test/<模块名>Tests.cs` 包含一个空的 `[Test] public void Test()`，可在 Unity Test Runner 的 Edit Mode 页运行。
 
@@ -75,7 +85,7 @@ Shit 的 Runtime 目录直接按功能组织，Game.cs 和公共入口放在根�
 
 配置文件已定义的默认值，代码和脚本直接读取，不再硬编码一份作为兜底。
 
-仓库根的 `Repository.config` 保存通用配置。使用 UTF-8 无 BOM，每行一个唯一的 `Key=Value`，等号两侧不留空格，注释行以 `#` 开头。工具从脚本、工程或操作目标目录向上查找最近的 `Repository.config`，以文件所在目录为配置根目录，不要求存在 `.git` 或 `.svn`。通用读取类放在 `Packages/Shit/Editor/Util/RepositoryConfig.cs`，普通值用 `RepositoryConfig.Read`，目录用 `GetPath`。ExcelToDB.csproj 和 ModuleMenu/Project/ModuleTemplate.props 各自向上查找最近的 Repository.config，编译时无需 .git 或 .svn。单独复制工具目录时，可用 -p:RepoClient=绝对路径 指定含所需源码的 Unity 工程。Client、Tools、Excel、PB 相对仓库根，路径统一用正斜杠。模块目录不写入仓库配置。外部导出工具在 Client 的 Assets 和 Packages 下按目录名和 module.json 定位 Luban、Protobuf、Localization、Serialization，跳过顶层 ShareAssets、Art、StreamingAssets 资源目录，缺失或重名时停止。语言包导出脚本通过 ExportLanguage 启动导出。ExcelToDB 使用同一份模块清单定位源码和 assets/raw 输出目录。ModuleMenu 编译时按 Packages 下 package.json 的 name 定位 com.shit.game。跨目录工具通过配置定位，移动目录时同步调整对应键。
+仓库根的 `Repository.config` 保存通用配置。使用 UTF-8 无 BOM，每行一个唯一的 `Key=Value`，等号两侧不留空格，注释行以 `#` 开头。工具从脚本、工程或操作目标目录向上查找最近的 `Repository.config`，以文件所在目录为配置根目录，不要求存在 `.git` 或 `.svn`。通用读取类放在 `Packages/Shit/Editor/Util/RepositoryConfig.cs`，普通值用 `RepositoryConfig.Read`，目录用 `GetPath`。ExcelToDB.csproj 和 ModuleMenu/Project/ModuleTemplate.props 各自向上查找最近的 Repository.config，编译时无需 .git 或 .svn。单独复制工具目录时，可用 -p:RepoClient=绝对路径 指定含所需源码的 Unity 工程。Client、Tools、Excel、PB 相对仓库根，路径统一用正斜杠。模块目录不写入仓库配置。外部导出工具在 Client 的 Assets 和 Packages 下按目录名和 module.json 定位 Luban、Protobuf、Localization、Serialization，按 `Repository.config` 的 `ModuleScanExclude` 跳过 Assets 下指定的一级目录（目录名用英文逗号分隔，逗号两侧不加空格，留空或省略则全部扫描，Packages 不受影响），缺失或重名时停止。语言包导出脚本通过 ExportLanguage 启动导出。ExcelToDB 使用同一份模块清单定位源码和 assets/raw 输出目录。ModuleMenu 编译时按 Packages 下 package.json 的 name 定位 com.shit.game。跨目录工具通过配置定位，移动目录时同步调整对应键。
 
 IDE 扩展工程位于 [ModuleMenu/Project](Client/Tools/ModuleMenu/Project)，用 [Build.ps1](Client/Tools/ModuleMenu/Build.ps1) 打包。`bin/` 存放 Git 忽略的本地构建产物，`publish/` 存放随仓库提交的安装包。调整 VS 菜单时同步递增 `ProvideMenuResource` 菜单修订号和 VSIX 版本。
 
@@ -173,17 +183,19 @@ Shader、Compute Shader 和 HLSL 源文件按功能放进所属模块的 `assets
 | 增加或移动可加载资源 | 在 [YooAsset 收集设置](Client/Client/Packages/shit.modules/LocalModules/Plugins/YooAsset/editor/AssetBundleCollectorSetting.asset) 核对收集路径、目录 GUID、分组和寻址规则。移动时保留 `.meta` 和已使用的资源地址。运行 `Tools/YooAsset Location Generator`，使用生成的 `AssetAddresses` 加载。 |
 | 修改 UI 包或预制体 | 公共绑定生成工具在 `UI.Core/editor/`。使用 `Tools/生成FGUI代码` 或 `Tools/生成UGUI代码` 将绑定写入对应 UI 模块的 `runtime/hotfix/_Gen/`。再次生成时，确认手写逻辑完好且只有一份。 |
 | 服务地址 | 根目录 `Repository.config` 设置 `LanIP`、`RpcWebPort`、`DownloadPort` 和 `FtpPort`。工作台使用 `https://{LanIP}:{RpcWebPort}`，首次访问请核对自签名证书。构建机主动连接工作台，不再监听任务端口。上传凭据由工作台加密保存，请限制配置文件写入权限。 |
+| 上传日志 | 运行包上传完成后显示 APK 或 ZIP 下载链接，Raw 和 Res 显示版本号及版本文件链接。downloadUrl 对应 uploadPath 的 HTTP 根地址。日志支持打开和复制 HTTP(S) 链接，能查看任务日志的账号均可看到这些链接。 |
 | RPC 资源版本 | Web 为每个批次统一下发 Web 本地时间和时区偏移，RPC 底层为查询和执行填入 `RPCArgs.BatchTime`，业务按需读取。环境变量 vs 通过 downloadUrl 读取对应包的 HTTP(S) 版本文件。重建时空版本生成 `远端主版本号.yyMMdd.HHmmss`，未配置地址、文件不存在或旧格式时首段用 1，时间取 Web 本地时间，手填数字段保持不变，x 或 X 按所在位置自动补齐，例如 1.x.x 固定主版本、x.5.x 固定中间段。仅首段自动生成时请求远端版本。已有版本目录禁止覆盖。复用、单独上传及 App 版本不使用此默认值。 |
 | RPC 编辑器 | 优先复用已打开的 Unity。工程未打开时，首次请求启动后台 Unity，后续查询、构建、上传复用该进程，步骤间等待资源导入和脚本重载。停止对应 Server 后后台 Unity 自动退出。要手动打开同一工程，可先停止 Server 释放工程锁。 |
 | RPC 参数 | 仅点击「刷新」或「刷新全部」时从已选工程的 Unity 获取参数定义。切换任务复用本页上次查询结果。枚举选项和数值范围只从 Unity 获取，不写入配置。字段可见性由 `[RPCBackendOnly]` 决定。未同步时不能执行任务。移除特性后不会公开原后台值。 |
 | 设备授权 | 每个工程启动一个 Server，它从所在仓库的 Repository.config 读取 Client，使用 Unity productName 注册。管理员在构建机列表核对实例指纹并审批，再按机器勾选一个或多个工程并保存任务。旧机器配置需重新绑定。游客可只读查看已授权构建机和完整工程路径。Web 不下发工程路径。每个仓库分别启动 server.bat 或 server.command，其他仓库需配置同一工作台地址及 UNITY_RPC_WEB_PIN。拒绝或撤销会阻止该身份接收任务。设备私钥与工作台授权记录保存在当前用户本地应用数据目录，勿提交或跨设备复制。 |
-| macOS 构建服务 | 使用 .NET 11 SDK 或已发布的 bin/server 和 ASP.NET Core 11 运行时。通过可信渠道核对工作台控制台的公钥指纹并设置环境变量 `UNITY_RPC_WEB_PIN`，运行 `Client/Tools/RPC/server.command`。服务与 Unity 使用同一用户。 |
-| Windows 服务窗口 | 双击 `RPC/server.bat`、`RPC/web.bat` 或 `WebDownload/Start.bat`。Ctrl+B 隐藏当前服务，双击原入口或托盘图标恢复窗口和日志。Ctrl+C 或托盘菜单停止服务。首次接管未使用窗口脚本启动的后台实例会重启该服务，请避开构建和上传过程。 |
+| macOS 构建服务 | 使用 .NET 11 SDK。通过可信渠道核对工作台控制台的公钥指纹并设置环境变量 `UNITY_RPC_WEB_PIN`，运行 `Client/Tools/RPC/server.command`。服务与 Unity 使用同一用户。 |
+| 服务更新 | 拉取源码后重新启动对应入口即可。RPC Web 和 Server 均使用 .NET 11 SDK。每次启动都增量构建并发布到各自的 bin 目录，编译失败时停止启动。下载服务先检查 Node.js 脚本语法再运行源码。双击已在托盘中的服务只恢复窗口，更新时先停止再启动。 |
+| Windows 服务窗口 | 双击 `RPC/server.bat`、`RPC/web.bat` 或 `WebDownload/Start.bat`。悬停托盘图标可查看服务名称和 PID。右键可重启或停止。Ctrl+B 隐藏，双击同一入口或托盘图标恢复。Ctrl+C 或托盘菜单停止服务。更新时在对应 BAT 后加 `--restart`，编译或语法检查通过后通知旧实例退出，再启动新版本。请避开构建和上传。旧版启动器或直接启动的进程需先手动停止一次。 |
 | 本地发布测试 | 在装有 Node.js 的构建机运行 `Client/Tools/WebDownload/Start.bat`。资源包和运行包均使用 uploadMethod 选择 `ftp`，uploadHost 填 `ftp://{LanIP}:{FtpPort}`，默认账号 `unity`、密码 `local`，可通过环境变量 `LOCAL_FTP_USER`、`LOCAL_FTP_PASS` 覆盖。uploadPath 留空时在 `http://{LanIP}:{DownloadPort}` 下载，若指定子目录，downloadUrl 要带上该目录。HTTP 在指定局域网地址提供匿名下载，所有能访问该端口的客户端均可尝试 FTP 登录，跨机使用前请更改默认口令。FTP 只支持构建工具使用的被动上传命令。发布文件存放于工具下的 WebRoot，已忽略。Raw、Res 上传成功后清理对应本地版本目录和关联的 .player 文件，保留 OutputCache、Simulate 和其他版本。随客户端上传的重建资源在客户端也上传成功后清理，之后重传只传客户端。需留存或复用请先备份。 |
 | 远程构建客户端 | 在 RPC 工作台选择 `PlayerBuilder → Build_Player`。全流程依次执行 `GitOrSvnPull`、`PrepareBuild` 、`Build_Player` 和 `Up_Player`。选择执行时只运行所选方法，单独打包使用构建机现有源码。直接按构建机 Unity 当前平台生成 Android APK 或 Windows 客户端，不自动切换平台。使用启用的构建场景，使用启动场景副本设置 Debug、运行方式、资源模式与主备地址。`PrepareBuild` 同步当前平台的 DebugEnable，`Build_Player` 核对编译结果并在结束时还原。单独打包时 Debug 要与当前编译宏一致。异常中断可用 Tools/恢复中断构建的编译宏。HybridCLR 复用 Raw 时需要同版本的 .player 记录且调试状态一致。applicationIdentifier（如 `com.company.game`）和应用版本留空、Android 版本号为 0 时沿用项目值。包名只覆盖本次构建的当前平台。Raw、Res 分别选择 Empty（不内置）、Rebuild（重建并内置，版本留空使用 Web 执行批次时间）或 Reuse（复用当前平台的已有构建，版本留空按版本标记写入时间取最近一次）。未内置的包需要联机下载，离线模式无法读取缺失的资源。输出到构建机工程的 `Builds/<平台>/<应用版本>/<UTC 时间>/`，Windows 需保留整个目录。`Up_Player` 通过 SFTP 或 FTP 上传当前平台和应用版本最近一次带 .complete 标记的成功构建，构建文件以 Player Settings 的 Product Name 命名，上传以 .complete 记录的实际文件名为准，目标为 `path/平台/应用版本/UTC 时间/<产品名>.apk` 或 `<产品名>.zip`。`Up_Player` 先按 .complete 记录上传该次 Rebuild 的 Raw、Res，再上传客户端。Empty、Reuse 和旧记录不触发资源上传。url 留空跳过上传，重传只选 Up_Player。 |
 | 修改场景生命周期 | 从 Init 进入模块，切出后再进入，检查相机、UI、事件订阅和资源释放。所有平台共用 [RenderPipeline.asset](Client/Client/Assets/URP/RenderPipeline.asset) 和 Ultra 画质。管线引用同目录的 `Renderer.asset` 和 `PipelineVolumeProfile.asset`，统一使用无平台前缀的名称。 |
 | 修改 PB 协议 | 运行 `PB/pb_cs.bat`，将 `PB/main/` 和 `PB/hot/` 中的协议分别生成到 `Plugins/Protobuf/runtime/main/_Gen/pb.cs` 和 `Plugins/Protobuf/runtime/hotfix/_Gen/pb.cs`。通用序列化和兼容性测试在模块的 `test/` 中。 |
 | 修改配置表 | Unity 使用 `Tools/生成表数据` 导出，运行中可用 `Tools/热重载配置表` 读回。客户端导表时按原配置读取 `Excel/l10n/text.csv` 的 `key` 列校验本地化引用。命令行导表入口是 `Excel/Client_luban.bat`。`Plugins/Luban/` 统一维护表读取、绑定、导出、热重载及通用内存测试。托管表代码生成到模块的 `runtime/hotfix/_Gen/Luban.cs`，原生表代码生成到 `runtime/main/_Gen/Luban.cs`，二进制表写入模块的 `assets/raw/`。`Native_` 和 `Bytes_` 文件名前缀分别标识原生和托管格式，使同一张表能在 Raw 包中独立寻址。 |
-| 修改语言包 | 运行中通过 `Tools/热重载语言包` 单独刷新当前语言。语言包使用 `Excel/l10n/` 的 `.bat` 或 `.command`，按需发布并运行 `Client/Tools/ExcelToDB/bin/ExcelToDB.dll`（.NET 8），输出到 `Packages/shit.modules/LocalModules/Localization/assets/raw/`。语言包由 Raw 包的 Module 组收集。Git 忽略本地发布产物。语言 CSV 使用 UTF-8，允许 BOM。 |
+| 修改语言包 | 运行中通过 `Tools/热重载语言包` 单独刷新当前语言。语言包使用 `Excel/l10n/` 的 `.bat` 或 `.command`，按需发布并运行 `Client/Tools/ExcelToDB/bin/ExcelToDB.dll`（.NET 11），输出到 `Packages/shit.modules/LocalModules/Localization/assets/raw/`。语言包由 Raw 包的 Module 组收集。Git 忽略本地发布产物。语言 CSV 使用 UTF-8，允许 BOM。 |
 
 项目约定只记录跨模块适用的规则。新增或修改约定时，在同一次变更中同步更新本 README 和 [unitywork-module skill](.agents/skills/unitywork-module/SKILL.md)。

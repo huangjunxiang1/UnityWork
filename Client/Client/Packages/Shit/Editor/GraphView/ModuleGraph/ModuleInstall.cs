@@ -3,14 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
+using UnityEditor.Compilation;
 
 namespace Shit.Editor
 {
     internal static class ModulesPackage
     {
-        internal const string Manifest = "Packages/shit.modules/package.json";
-        const string Package = "Packages/shit.modules/";
-        const string Main = "Assets/Game/Assemblies/Game.Main/";
+        internal const string Manifest = ModuleInstall.Root + "package.json";
+        const string DefaultMain = "Assets/Game/Assemblies/Game.Main/Game.Main.asmdef";
 
         static string Json(object value) => Newtonsoft.Json.JsonConvert.SerializeObject(value, Newtonsoft.Json.Formatting.Indented);
 
@@ -39,7 +39,7 @@ namespace Shit.Editor
             return Json(new
             {
                 name, references = assemblies, versionDefines = defines,
-                includePlatforms = name == "Game.Main" ? Array.Empty<string>() : new[] { "Editor" },
+                includePlatforms = name == "Game.Main" || name == "Game.HotFix" ? Array.Empty<string>() : new[] { "Editor" },
                 allowUnsafeCode = !test, autoReferenced = !test,
                 overrideReferences = true,
                 precompiledReferences = test ? new[] { "Newtonsoft.Json.dll", "nunit.framework.dll" } : new[] { "Newtonsoft.Json.dll" }
@@ -48,24 +48,32 @@ namespace Shit.Editor
 
         static readonly Dictionary<string,string> files = new()
         {
-            [Package+"Game.HotFix.asmref"] = Json(new { reference = "Game.HotFix" }),
-            [Main+"Game.Main.asmdef"] = Assembly("Game.Main", "Shit.Runtime", "Unity.Mathematics"),
-            [Package+"Assemblies/Game.HotFix/Game.HotFix.asmdef"] = Assembly("Game.HotFix", "Shit.Runtime", "Game.Main", "Unity.Mathematics"),
-            [Package+"Assemblies/Game.Editor/Game.Editor.asmdef"] = Assembly("Game.Editor", "Shit.Runtime", "Shit.Editor", "Game.Main", "Game.HotFix", "Unity.Mathematics"),
-            [Package+"Assemblies/Game.Test/Game.Test.asmdef"] = Assembly("Game.Test", "Shit.Runtime", "Game.Main", "Game.HotFix", "Unity.Mathematics", "UnityEngine.TestRunner", "UnityEditor.TestRunner"),
-            [Package+"AssemblyInfo/main/Game.Main.asmref"] = Json(new { reference = "Game.Main" }),
-            [Package+"AssemblyInfo/main/AssemblyInfo.cs"] = "[assembly: AssemblyInfoInShitRuntime]\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Game.Editor\")]\n",
-            [Package+"AssemblyInfo/hotfix/AssemblyInfo.cs"] = "[assembly: AssemblyInfoInShitRuntime(100)]\n",
+            [ModuleInstall.Root+"Game.HotFix.asmref"] = Json(new { reference = "Game.HotFix" }),
+            [DefaultMain] = Assembly("Game.Main", "Shit.Runtime", "Unity.Mathematics"),
+            [ModuleInstall.Root+"Assemblies/Game.HotFix/Game.HotFix.asmdef"] = Assembly("Game.HotFix", "Shit.Runtime", "Game.Main", "Unity.Mathematics"),
+            [ModuleInstall.Root+"Assemblies/Game.Editor/Game.Editor.asmdef"] = Assembly("Game.Editor", "Shit.Runtime", "Shit.Editor", "Game.Main", "Game.HotFix", "Unity.Mathematics"),
+            [ModuleInstall.Root+"Assemblies/Game.Test/Game.Test.asmdef"] = Assembly("Game.Test", "Shit.Runtime", "Game.Main", "Game.HotFix", "Unity.Mathematics", "UnityEngine.TestRunner", "UnityEditor.TestRunner"),
+            [ModuleInstall.Root+"AssemblyInfo/main/Game.Main.asmref"] = Json(new { reference = "Game.Main" }),
+            [ModuleInstall.Root+"AssemblyInfo/main/AssemblyInfo.cs"] = "[assembly: AssemblyInfoInShitRuntime]\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Game.Editor\")]\n",
+            [ModuleInstall.Root+"AssemblyInfo/hotfix/AssemblyInfo.cs"] = "[assembly: AssemblyInfoInShitRuntime(100)]\n",
             [ModuleInstall.ConfigPath] = "<configuration>\n  <moduleSources />\n</configuration>\n",
             [Manifest] = Json(new
             {
-                name = "shit.modules", displayName = "Shit Modules", version = "1.0.0",
-                dependencies = new Dictionary<string,string> { ["com.shit.game"] = "1.0.0" }
+                name = "shit.modules", displayName = "Shit Modules", version = "1.0.0"
             })
         };
 
+        static bool Installed(string path)
+        {
+            if (File.Exists(path)) return true;
+            if (path != DefaultMain) return false;
+            var existing = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("Game.Main");
+            return File.Exists(existing) || (existing?.StartsWith("Packages/", StringComparison.Ordinal) == true &&
+                File.Exists(ModulePaths.Physical(existing)));
+        }
+
         internal static bool Complete => File.Exists(ModuleInstall.Local+"module.json") &&
-            File.Exists(ModuleInstall.Remote+"module.json") && files.Keys.All(File.Exists);
+            File.Exists(ModuleInstall.Remote+"module.json") && files.Keys.All(Installed);
 
         internal static void Install()
         {
@@ -73,7 +81,7 @@ namespace Shit.Editor
             ModuleInstall.EnsureRoot();
             foreach (var item in files)
             {
-                if (File.Exists(item.Key)) continue;
+                if (Installed(item.Key)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(item.Key));
                 using var stream = new FileStream(item.Key, FileMode.CreateNew, FileAccess.Write);
                 using var writer = new StreamWriter(stream);

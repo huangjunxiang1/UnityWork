@@ -932,3 +932,10 @@ dialog {color:var(--text)}
 .item-actions .operation-menu .trash {color:#bb334c;margin-top:7px;position:relative}
 .operation-menu .trash:before {content:"";position:absolute;top:-4px;left:6px;right:6px;height:1px;background:#e4eaf4}
 .item-actions .operation-menu .trash:is(:hover,:focus-visible):enabled {color:#ad203c;background:#fff0f3}
+
+.log-message {min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.log-link {display:flex;align-items:center;gap:10px;margin:6px 0;padding:9px 10px;background:#112f44;border:1px solid #235069;border-radius:8px}
+.log-link a {flex:1;min-width:0;overflow-wrap:anywhere;color:#70e1d1;text-decoration:underline;text-underline-offset:3px}
+.log-link a:hover,.log-link a:focus-visible {color:#befff2}
+.log-link .copy-link {flex:none;padding:4px 8px;font-size:12px;line-height:18px;border-radius:5px;background:#20455b;color:#d5f7ff;border:1px solid #35657b}
+.log-link .copy-link:hover {background:#315f76}

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using UnityEditor;
-
+using YooAsset;
 
 public sealed class Builder : BuilderArgs
 {
@@ -51,16 +51,17 @@ static class BuilderTools
     {
         string versionDir = YooAssetPackageBuilder.GetPublishedDirectory(package, version);
         if (lanes < 1 || lanes > 16) throw new ArgumentOutOfRangeException(nameof(lanes), "并发数必须为 1 到 16");
-        string directory = (args.uploadPath ?? "").TrimEnd('/');
-        directory += "/" + package;
+        string relative = package.ToString();
         if (package != ResourcePackageName.Raw)
-            directory += "/" + EditorUserBuildSettings.activeBuildTarget;
-        if (string.IsNullOrEmpty(args.uploadPath)) directory = directory.TrimStart('/');
+            relative += "/" + EditorUserBuildSettings.activeBuildTarget;
+        string directory = string.IsNullOrEmpty(args.uploadPath) ? relative : args.uploadPath.TrimEnd('/') + "/" + relative;
         var connect = BuildTransfer.ConnectionFactory(args.uploadMethod, args.uploadHost,
             args.username, args.password, args.sshKey,
             directory, lanes);
         await foreach (var message in BundleUpload.Run(versionDir, lanes, connect, deferredCleanup))
             yield return message;
         yield return $"版本={Path.GetFileName(versionDir)}";
+        var marker = YooAssetConfiguration.GetPackageVersionFileName(package.ToString());
+        if (args.TryDownloadLink($"{relative}/{marker}", out var link)) yield return $"版本文件 {link}";
     }
 }

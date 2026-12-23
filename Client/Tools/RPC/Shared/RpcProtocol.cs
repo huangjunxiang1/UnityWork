@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-sealed record Invocation(string Operation, string ArgumentType, JsonObject Fields, string[] Methods, [property: System.Text.Json.Serialization.JsonRequired] DateTimeOffset BatchTime, string[]? SecretFields = null);
+sealed record Invocation(string Operation, string ArgumentType, JsonObject Fields, string[] Methods, [property: System.Text.Json.Serialization.JsonRequired] DateTimeOffset BatchTime, string[]? SecretFields = null, string[]? PublicInLinks = null);
 sealed record Update(string Kind, string? Text = null, string[]? Methods = null, JsonNode? Value = null, int Index = 0, int Total = 0, string? Level = null);
 
 sealed class RpcRedaction(Invocation command)
@@ -11,6 +11,22 @@ sealed class RpcRedaction(Invocation command)
     readonly HashSet<string> names = (command.SecretFields ?? []).ToHashSet(StringComparer.Ordinal);
     readonly string[] values = (command.SecretFields ?? []).Select(k => command.Fields[k]?.ToString())
         .Where(v => !string.IsNullOrEmpty(v)).Select(v => v!).Distinct().OrderByDescending(v => v.Length).ToArray();
+
+    string MaskLog(string text)
+    {
+        // Only the final, standalone URL of a normal log entry may expose declared link components.
+        if (command.PublicInLinks is not { Length: > 0 } allowed) return Mask(text);
+        int start = text.LastIndexOf(' ') + 1;
+        var link = text[start..];
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+            uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+            link.Any(char.IsWhiteSpace)) return Mask(text);
+        foreach (var key in names)
+            if (!allowed.Contains(key) && command.Fields[key]?.ToString() is { Length: > 0 } secret &&
+                link.Contains(secret, StringComparison.Ordinal))
+                return Mask(text[..start]) + "••••";
+        return Mask(text[..start]) + link;
+    }
 
     string Mask(string text)
     {
@@ -35,7 +51,8 @@ sealed class RpcRedaction(Invocation command)
     }
 
     public Update Apply(Update update) => names.Count == 0 ? update : update with {
-        Text = update.Text == null ? null : Mask(update.Text),
+        Text = update.Text == null ? null :
+            update.Kind == "log" && update.Level == null ? MaskLog(update.Text) : Mask(update.Text),
         Value = Clean(update.Value), Methods = update.Methods?.Select(Mask).ToArray()
     };
 }

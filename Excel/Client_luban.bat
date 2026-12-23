@@ -9,9 +9,28 @@ for %%D in ("%repo%\..") do (
 )
 goto findRepo
 :readPaths
-call "%repo%\ReadRepository.bat" Luban
-if errorlevel 1 exit /b 1
-set "LUBAN_MODULE=%Repo_Module%"
+set "Repo_Client="
+set "ModuleScanExclude="
+set "Repo_Tools="
+for /f "usebackq eol=# tokens=1,* delims==" %%K in ("%repo%\Repository.config") do (
+    if "%%K"=="ModuleScanExclude" set "ModuleScanExclude=%%L"
+    if "%%K"=="Client" if not "%%L"=="" for %%P in ("%repo%\%%L") do set "Repo_Client=%%~fP"
+    if "%%K"=="Tools" if not "%%L"=="" for %%P in ("%repo%\%%L") do set "Repo_Tools=%%~fP"
+)
+if not defined Repo_Client (echo Missing Client in Repository.config 1>&2 & exit /b 1)
+if not defined Repo_Tools (echo Missing Tools in Repository.config 1>&2 & exit /b 1)
+set "LUBAN_MODULE="
+for /d %%R in ("%Repo_Client%\Assets\*" "%Repo_Client%\Packages\*") do (
+    set "skip="
+    if defined ModuleScanExclude for %%E in ("%ModuleScanExclude:,=","%") do (
+        if /i "%%~fR"=="%Repo_Client%\Assets\%%~E" set "skip=1"
+    )
+    if not defined skip (
+        call :scan "%%~fR"
+        if errorlevel 1 exit /b 1
+    )
+)
+if not defined LUBAN_MODULE (echo Luban module not found in "%Repo_Client%" 1>&2 & exit /b 1)
 set "EXPORT=%~dp0ps\Client_luban.ps1"
 
 rem Shared Luban settings
@@ -46,3 +65,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%EXPORT%" -Target "%CLIENT_
 set "result=%errorlevel%"
 pause
 exit /b %result%
+
+:scan
+if /i "%~nx1"=="Luban" if exist "%~1\module.json" (
+    if defined LUBAN_MODULE (echo Duplicate Luban module 1>&2 & exit /b 1)
+    set "LUBAN_MODULE=%~1"
+)
+for /d /r "%~1" %%D in (Luban*) do if /i "%%~nxD"=="Luban" if exist "%%D\module.json" (
+    if defined LUBAN_MODULE (echo Duplicate Luban module 1>&2 & exit /b 1)
+    set "LUBAN_MODULE=%%D"
+)
+exit /b 0

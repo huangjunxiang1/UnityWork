@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "protobuf-net.protogen": {
+      "version": "3.4.40",
+      "commands": [ "protogen" ],
+      "rollForward": true
+    }
+  }
+}
