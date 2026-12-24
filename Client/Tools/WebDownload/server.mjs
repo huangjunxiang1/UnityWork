@@ -51,7 +51,7 @@ function resolveFile(key,staged=false) {
   let file=root;
   for(const part of key.split('/')) {
     if(!part) continue;
-    if(part.startsWith('.') && !(staged && /^\.rpc-[a-f0-9]{32}(\.bak)?$/.test(part))) return null;
+    if(part.startsWith('.') && !(staged && /^\.release-[a-f0-9]{32}(\.bak)?$/.test(part))) return null;
     if(/[. ]$|[<>:"\\|?*\x00-\x1f]|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part)) return null;
     file=path.join(file,part);
     if(fs.lstatSync(file,{throwIfNoEntry:false})?.isSymbolicLink()) return null;
@@ -87,7 +87,6 @@ const server=http.createServer(async(req,res)=>{
     if (key==='/api/files') return send(200,JSON.stringify({files:catalog()}),'application/json');
     const file=resolveFile(key);
     if(!file) return send(400,'Invalid path');
-    if(key.endsWith('/main.json') && !fs.existsSync(file)) return send(200,JSON.stringify({open:true,app:'0.0.0',text:''}),'application/json');
     if(!fs.statSync(file,{throwIfNoEntry:false})?.isFile()) return send(404,'Resource not found');
     const size=fs.statSync(file).size;
     let start=0,end=size-1;

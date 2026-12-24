@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -6,25 +7,44 @@ using System.Text.Json;
 internal record UpdateStatus(string Title, string Detail, double? Percent = null, string? Versions = null);
 internal static class UpdateEngine
 {
+    static string CurrentPlatform()
+    {
+        if (OperatingSystem.IsWindows())
+            return Environment.Is64BitOperatingSystem ? "StandaloneWindows64" : "StandaloneWindows";
+        if (OperatingSystem.IsMacOS()) return "StandaloneOSX";
+        if (OperatingSystem.IsLinux() && Environment.Is64BitOperatingSystem) return "StandaloneLinux64";
+        throw new PlatformNotSupportedException("当前系统没有对应的客户端平台。");
+    }
+
     internal static bool CanReuse(Version? installed, string? hash, Release next) =>
         installed == next.Version &&
             !string.IsNullOrEmpty(hash) && hash.Equals(next.Sha256, StringComparison.OrdinalIgnoreCase);
 
     public static async Task Run(IProgress<UpdateStatus> progress, CancellationToken token)
     {
-        Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        // Keep the installed game outside the signed macOS bundle.
+        if (OperatingSystem.IsMacOS() && directory.Name == "MacOS" &&
+            directory.Parent?.Name == "Contents" && directory.Parent.Parent?.Extension == ".app")
+            directory = directory.Parent.Parent.Parent!;
+        Directory.SetCurrentDirectory(directory.FullName);
         using var guard = new FileStream("update.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite,
             FileShare.None, 1, FileOptions.DeleteOnClose);
-        var settings = JsonSerializer.Deserialize<Settings>(File.ReadAllBytes("update.json"))!;
-        var root = new Uri(settings.url.TrimEnd('/') + "/");
-        if (root.Scheme is not ("https" or "http") || root.UserInfo.Length + root.Query.Length + root.Fragment.Length != 0)
-            throw new InvalidDataException("url 应为不含凭据、查询串或片段的 HTTP(S) 平台目录。");
+        var address = typeof(UpdateEngine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(a => a.Key == "BootstrapUrl").Value;
+        var bootstrap = new Uri(address!, UriKind.Absolute);
+        var platform = CurrentPlatform();
+        var root = new Uri(bootstrap, $"../../cdn/player/{platform}/");
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
         http.MaxResponseContentBufferSize = 65536;
         progress.Report(new("检查更新", "正在获取版本信息…"));
-        var envelope = JsonSerializer.Deserialize<Envelope>(await http.GetByteArrayAsync(new Uri(root, "latest.json"), token))!;
+        http.DefaultRequestHeaders.CacheControl = new() { NoCache = true };
+        var main = JsonSerializer.Deserialize<Startup>(await http.GetByteArrayAsync(bootstrap, token));
+        http.DefaultRequestHeaders.CacheControl = null;
+        if (main?.players == null || !main.players.TryGetValue(platform, out var envelope) || envelope == null)
+            throw new InvalidDataException("启动配置中尚未发布当前平台的签名更新包。");
         using var verifier = RSA.Create();
-        using var key = new StreamReader(typeof(Settings).Assembly.GetManifestResourceStream("public.xml")!);
+        using var key = new StreamReader(typeof(UpdateEngine).Assembly.GetManifestResourceStream("public.xml")!);
         verifier.FromXmlString(key.ReadToEnd());
         if (!verifier.VerifyData(envelope.Data, envelope.Signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
             throw new InvalidDataException("更新清单签名无效。");
@@ -154,9 +174,13 @@ internal static class UpdateEngine
         {
             info.FileName = "/usr/bin/open";
             info.ArgumentList.Add(path);
+            info.ArgumentList.Add("--args");
         }
         else if (OperatingSystem.IsLinux())
             File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute);
+        var mode = typeof(UpdateEngine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(a => a.Key == "GameMode").Value;
+        info.ArgumentList.Add("--game-mode=" + mode);
         using var game = Process.Start(info) ?? throw new IOException("游戏启动失败。");
         if (OperatingSystem.IsMacOS())
         {
@@ -166,7 +190,8 @@ internal static class UpdateEngine
     }
 }
 
-record Settings(string url);
+
+record Startup(Dictionary<string, Envelope>? players);
 record Envelope(byte[] Data, byte[] Signature);
 record Release(Version Version, string Entry, string Zip, string Sha256);
 

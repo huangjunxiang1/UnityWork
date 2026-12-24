@@ -132,6 +132,7 @@ public static class ServiceConsole {
     $child = [Diagnostics.Process]::Start($info)
     $tray.Text = "$title  PID $($child.Id)"
     $tray.Visible = $true
+    if ($restart) { Hide-ServiceConsole }
     # Only the child handles Ctrl+C. Hold the instance until it exits.
     $null = [ServiceConsole]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
     $timer = [Windows.Forms.Timer]::new()

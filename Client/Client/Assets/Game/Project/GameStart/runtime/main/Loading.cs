@@ -90,17 +90,40 @@ public class Loading
 
     async STask Initialize()
     {
+        var start = GameStart.Inst;
+#if UNITY_STANDALONE && !UNITY_EDITOR
+        const string modePrefix = "--game-mode=";
+        foreach (var arg in Environment.GetCommandLineArgs())
+        {
+            if (arg.StartsWith(modePrefix, StringComparison.Ordinal))
+            {
+                var name = arg.Substring(modePrefix.Length);
+                if (!Enum.TryParse<GameMode>(name, true, out var mode) ||
+                    !string.Equals(mode.ToString(), name, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"启动器环境无效：{name}");
+                start.Mode = mode;
+            }
+        }
+#endif
+        if (!Enum.IsDefined(typeof(GameMode), start.Mode))
+            throw new InvalidOperationException("游戏启动时必须指定一个环境。");
+        System.Collections.Generic.Dictionary<string, string> versions = null;
         HotFixLauncher.PrepareMetadata(GameStart.Inst.Runtime);
-        if (!Application.isEditor && (GameStart.Inst.playMode == EPlayMode.HostPlayMode || GameStart.Inst.playMode == EPlayMode.WebPlayMode))
+        if (start.playMode == EPlayMode.HostPlayMode || start.playMode == EPlayMode.WebPlayMode)
         {
             var primary = GameStart.Inst.resUrl;
             var fallback = GameStart.Inst.fallBackResUrl;
-            MainJson main = null;
-            string reason = "无法读取 main.json";
-            var urls = string.IsNullOrWhiteSpace(fallback) || primary == fallback ? new[] { primary } : new[] { primary, fallback };
+            var origin = "origin/" + start.Mode.ToString().ToLowerInvariant();
+            Uri Bootstrap(string root) => new Uri($"{root.TrimEnd('/')}/{origin}/bootstrap.json");
+            var config = Bootstrap(primary);
+
+            BootstrapConfig main = null;
+            string reason = "无法读取 bootstrap.json";
+            var urls = string.IsNullOrWhiteSpace(fallback) || primary == fallback
+                ? new[] { config } : new[] { config, Bootstrap(fallback) };
             foreach (var url in urls)
             {
-                using var www = UnityWebRequest.Get($"{url.TrimEnd('/')}/main.json");
+                using var www = UnityWebRequest.Get(url.AbsoluteUri);
                 www.timeout = 15;
                 await www.SendWebRequest().AsTask();
                 if (!string.IsNullOrEmpty(www.error))
@@ -108,7 +131,7 @@ public class Loading
                     reason = www.error;
                     continue;
                 }
-                try { main = JsonConvert.DeserializeObject<MainJson>(www.downloadHandler.text); }
+                try { main = JsonConvert.DeserializeObject<BootstrapConfig>(www.downloadHandler.text); }
                 catch (JsonException e) { reason = e.Message; }
                 if (main != null) break;
             }
@@ -117,19 +140,21 @@ public class Loading
                 this.ShowError(reason);
                 return;
             }
-            if (!main.open)
+            versions = main.versions;
+            if (!Application.isEditor && start.Mode != GameMode.Test && !main.open)
             {
                 this.ShowError(main.text);
                 return;
             }
-            if (new Version(Application.version) < new Version(main.app))
+            if (!Application.isEditor) GameStart.Inst.SetLogConsole(main.debug);
+            if (!Application.isEditor && new Version(Application.version) < new Version(main.app))
             {
                 this.ShowError($"app {Application.version} < {main.app}");
                 return;
             }
         }
 
-        await AssetPackages.Initialize(GameStart.Inst.playMode, GameStart.Inst.resUrl, ReportProgress, GameStart.Inst.fallBackResUrl);
+        await AssetPackages.Initialize(GameStart.Inst.playMode, GameStart.Inst.resUrl, ReportProgress, GameStart.Inst.fallBackResUrl, versions);
         SLoader.Initialize(new YooResourceProvider());
 
         HotFixLauncher.Start(GameStart.Inst.Runtime);
@@ -157,10 +182,12 @@ public class Loading
         quit.style.display = DisplayStyle.Flex;
     }
 
-    class MainJson
+    class BootstrapConfig
     {
         public bool open;
+        public bool debug;
         public string text;
         public string app;
+        public System.Collections.Generic.Dictionary<string, string> versions;
     }
 }

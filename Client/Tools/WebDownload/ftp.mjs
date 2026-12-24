@@ -78,9 +78,14 @@ export function startFtp(root,resolveFile,port,host) {
           });
           await new Promise((ok,fail)=>stream.once('error',fail).end(lines.join(''),ok));
         });
+        case 'RETR':return transfer(async stream=>{
+          const file=locate(arg);
+          if(path.basename(file).startsWith('.') || !fs.statSync(file).isFile())throw Error('Expected regular file');
+          await pipeline(fs.createReadStream(file),stream);
+        });
         case 'STOR':return transfer(async stream=>{
           const file=locate(arg);
-          if(!/^\.rpc-[a-f0-9]{32}$/.test(path.basename(file)))throw Error('Expected staged file');
+          if(!/^\.release-[a-f0-9]{32}$/.test(path.basename(file)))throw Error('Expected staged file');
           await pipeline(stream,fs.createWriteStream(file,{flags:'wx'}));
         });
         case 'RNFR':{
@@ -96,7 +101,7 @@ export function startFtp(root,resolveFile,port,host) {
         }
         case 'DELE':{
           const file=locate(arg);
-          if(!path.basename(file).startsWith('.rpc-'))throw Error();
+          if(!path.basename(file).startsWith('.release-'))throw Error();
           fs.unlinkSync(file);return reply('250 Removed');
         }
         default:return reply('502 Unsupported command');

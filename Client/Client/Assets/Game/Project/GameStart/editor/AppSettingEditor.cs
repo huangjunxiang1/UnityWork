@@ -32,7 +32,7 @@ public class AppSettingEditor : Editor
             NamedBuildTarget.Android,
             NamedBuildTarget.iOS,
         };
-        foreach (var group in groups) SetDebug(group, setting.Debug);
+        foreach (var group in groups) SetDebug(group, setting.Mode == GameMode.Test);
     }
 
     internal static bool SetDebug(NamedBuildTarget target, bool enabled)

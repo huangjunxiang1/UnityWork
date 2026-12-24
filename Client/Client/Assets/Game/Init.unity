@@ -165,7 +165,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a2d2b2b798c2ebd4c8f86310636c4eef, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  Debug: 1
+  Mode: 1
   Runtime: 0
   playMode: 1
   resUrl: 

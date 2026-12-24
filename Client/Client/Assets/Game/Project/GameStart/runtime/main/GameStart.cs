@@ -5,9 +5,15 @@ using System;
 using System.Reflection;
 using YooAsset;
 
+public enum GameMode
+{
+    Test = 1,
+    Publish = 2
+}
+
 public class GameStart : MonoBehaviour
 {
-    public bool Debug;
+    public GameMode Mode = GameMode.Publish;
     public CodeRuntime Runtime;
     public EPlayMode playMode;
     public string resUrl;
@@ -17,10 +23,11 @@ public class GameStart : MonoBehaviour
 
     float gestureStart = -1f;
     bool gestureHandled;
+    bool logConsole;
 
     void Update()
     {
-        if (!Debug || Application.isEditor) return;
+        if (!logConsole) return;
         if (!DebugGestureTriggered() && Keyboard.current?.f8Key.wasPressedThisFrame != true) return;
         var console = IngameDebugConsole.DebugLogManager.Instance;
         if (!console || !console.isActiveAndEnabled) return;
@@ -70,8 +77,13 @@ public class GameStart : MonoBehaviour
 
         DontDestroyOnLoad(this.gameObject);
 
-        GameObject.FindAnyObjectByType<IngameDebugConsole.DebugLogManager>()?.gameObject.SetActive(Debug && !Application.isEditor);
-
+        SetLogConsole(false);
         new Loading().Enter();
+    }
+
+    internal void SetLogConsole(bool enabled)
+    {
+        logConsole = enabled && !Application.isEditor;
+        GameObject.FindAnyObjectByType<IngameDebugConsole.DebugLogManager>(FindObjectsInactive.Include)?.gameObject.SetActive(logConsole);
     }
 }

@@ -5,8 +5,8 @@
 [Ll]ogs/
 [Bb]in/
 **/Updater/Keys/
-**/RPC/Data/*
-!**/RPC/Data/config.json
+**/Release/Data/*
+!**/Release/Data/config.json
 
 # Unity workspace
 /Client/Client/UserSettings/

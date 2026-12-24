@@ -25,7 +25,7 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 ## 代码与程序集
 
 - 模板各子目录均可选。只补全选定范围，移除空目录时一并处理目录 .meta。移动代码或资源要保留原 .meta。
-- `Packages/shit.modules/Assemblies/<程序集名>/` 保存 `Game.HotFix`、`Game.Editor` 和 `Game.Test` 的 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，保持 Any Platform。Native 保留 Game.HotFix。Assembly 按目标平台的脚本后端分流。CoreCLR 使用 Unity 的 Player 编译接口导出热更 DLL，构建主包时过滤 Game.HotFix，运行时直接加载，不需要 HybridCLR 或 AOT 补充元数据。IL2CPP 热更使用 HybridCLR 生成 AOT 补充元数据和热更 DLL，并由其过滤器剔除 Game.HotFix。RPC 单独构建 Raw 时自动按当前平台和编译宏编译 Game.HotFix.dll 并写入 code.bytes。手动执行 Tools/Code_Copy 同样先编译再复制。仅上传已有版本不重新编译。构建期间不修改 asmdef，不使用 Library/ScriptAssemblies 的编辑器 DLL 作为热更产物。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
+- `Packages/shit.modules/Assemblies/<程序集名>/` 保存 `Game.HotFix`、`Game.Editor` 和 `Game.Test` 的 `.asmdef`。各代码根目录的 `Game.HotFix.asmref` 使脚本默认编入热更程序集，更近的 `.asmref` 决定局部归属。模块的 `runtime/main/` 通过同目录的 `Game.Main.asmref` 编入 `Game.Main`。`runtime/hotfix/` 可继承 `Packages/shit.modules/` 或项目模块组根目录下的 `Game.HotFix.asmref`。在其他程序集边界下创建热更代码时，在 `runtime/hotfix/` 中放置具名 `Game.HotFix.asmref`。`Game.HotFix` 引用 `Game.Main`，保持 Any Platform。Native 保留 Game.HotFix。Assembly 按目标平台的脚本后端分流。CoreCLR 使用 Unity 的 Player 编译接口导出热更 DLL，构建主包时过滤 Game.HotFix，运行时直接加载，不需要 HybridCLR 或 AOT 补充元数据。IL2CPP 热更使用 HybridCLR 生成 AOT 补充元数据和热更 DLL，并由其过滤器剔除 Game.HotFix。构建服务单独构建 Raw 时自动按当前平台和编译宏编译 Game.HotFix.dll 并写入 code.bytes。手动执行 Tools/Code_Copy 同样先编译再复制。仅上传已有版本不重新编译。主包与热更 DLL 的 DebugEnable 可以不同，复用 Raw 时仍校验清单哈希与脚本后端。构建期间不修改 asmdef，不使用 Library/ScriptAssemblies 的编辑器 DLL 作为热更产物。所有 Unity 回调组件（包括代码用 `AddComponent<T>()` 挂载的 `MonoBehaviour`）以及 `ScriptableObject` 资源类型放 Main。专属 HUD 在本模块的 Main 接收 Unity 回调，HotFix 绑定绘制方法并管理状态。框架的 `Scene`、`SComponent` 和手写 UI 逻辑都可放在 HotFix。热更加载前必须运行的启动逻辑归 Main 模块。需要在 YooAsset 初始化前从 Unity Resources 加载的模块资源放入 `assets/Resources/`，迁移时同步导出路径。模块收集器跳过 `assets/Resources/`，这些文件由 Unity 随 Player 内置。
 - 模块专属编辑器脚本放在所属模块的 `editor/`。目录内的 `Game.Editor.asmref` 使用 `{"reference":"Game.Editor"}`。模块专属测试放在所属模块的 `test/`，`Game.Test.asmref` 使用 `{"reference":"Game.Test"}`，测试在 Unity Test Runner 的 Edit Mode 页运行。
 - runtime/core 使用具名 Shit.Runtime.asmref 扩展框架，可通过 partial Game 提供入口。核心不直接引用可选模块。生命周期使用 [Event] 静态处理方法，顺序值越小越先执行。
 - GamePlay 是 IDE 合并视图。编译归属以 Unity 为准，检查生成工程时不要手改生成文件。
@@ -42,7 +42,9 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 
 ## 工具和验证
 
-- RPC 的 Data 目录仅将 RPC/Data/config.json 纳入 Git。账号、授权、证书、私钥和加密参数等本机数据保持忽略。
+- 构建服务参数支持嵌套 `[Serializable]` 自定义类和结构体。Web 按对象分组，按完整字段路径存取叶子值和游客权限，同名子字段可在不同组复用。未初始化的嵌套类需有无参构造函数，禁止循环嵌套。
+- 发布工作台支持多个项目。新项目自动创建测试配置（Raw）、测试资源（Res）、测试运行包和正式发布配置四个固定任务，不单独增删任务。每个项目独立设置 FTP/SFTP 连接，只有本项目的上传和发布任务共享。admin 管理账号、项目、任务、构建机和传输设置。内置游客和所有新增账号均按游客权限运行。管理员按账号分配项目可见范围及各项目下可见、可执行的打包任务。项目可见即可查看其发布配置，写入目标环境须单独授予对应任务的发布保存权限。新账号默认无项目权限。参数面板按任务和执行目标首次在线自动查询一次字段定义，后续更新或失败重试由用户手动刷新。同一任务的所有非管理员共用游客字段权限，隐藏、只读、可看可改三种状态。可改必须可看。游客只能临时修改获准的打包字段，不能保存工作台设置。Unity 只提供参数定义，Web 负责权限校验。新字段默认隐藏，项目传输设置和任务后台字段分别加密保存在 Release/Data/Web/projects/<项目ID>.dat 和 Release/Data/Web/tasks/<任务ID>.dat。按固定 ID 原子替换文件，配置、执行目标和加密内容共同参与并发校验。
+- 构建服务的 Data 目录仅将 Release/Data/config.json 纳入 Git。任务执行目标仅存放在 Release/Data/Web/task-instances.json，按组和任务 ID 关联，不将 instances 写回共享配置。账号、授权、证书、私钥和加密参数等本机数据保持忽略。
 
 - Windows 服务启动器按工具目录和服务名区分实例，通过命名事件唤醒或请求重启。重复启动只恢复窗口，显式传入 `--restart` 时先验证更新，再通知原实例退出。不要扫描系统进程或按端口接管服务。 后台启动同样使用对应的 ServiceWindow.ps1 和隐藏的独立控制台，保留系统托盘入口。
 
@@ -57,3 +59,7 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 连续修改期间，先完成当前改动，只做能快速完成的检查，例如核对路径、引用和清单格式。Unity 冷导入、完整构建和全量测试等耗时校验集中到最后。用户确认这轮修改完成后，统一验证所有累积改动。
 
 项目约定只记录跨模块适用的规则。新增或修改约定时，在同一次变更中同步更新本 skill 和[项目 README](../../../README.md)。
+
+- 构建服务的 `PlayerBuilder.mode` 使用 `[BuildFlags]` 在网页多选运行时枚举，默认勾选 Test 和 Publish，无 All 成员。枚举成员使用独立二进制位，构建端按选项各生成一个 APK，每个客户端的 `GameStart.Mode` 只允许单个 `GameMode`。Windows 只构建一份，启动器用 `--game-mode` 覆盖默认的 Publish，游戏根据环境和自身主备下载根地址定位启动配置。只有 Test 跳过维护检查并派发模块测试，日志由启动配置独立控制。选择 Publish 构建不会发布正式配置。
+- 运行包仅用 `rawVersion` 和 `resVersion` 指定内置版本。各自留空则不内置，联机启动时从 Web 获取。填写完整版本号时从 downloadUrl 对应的 CDN 目录下载该版清单和文件，校验后临时内置，失败则停止构建。离线模式必须填写两项。运行包任务不构建或上传 Raw、Res。
+- 构建服务仅配置上传和下载根目录。安装包和资源使用 cdn/player/<平台>/、cdn/Raw/、cdn/Res/<平台>/。启动器单独分发到 cdn/updater/。所有构建只写 origin/test/ 下的 bootstrap.json（含各平台签名清单及 versions 中按 ResourcePackageName 命名的包版本），保留维护字段和平台签名记录。构建顺序固定为拉取代码、打包、上传、清理。管理员可选拉取、上传、清理，支持单步重试。Unity 仅提供固定构建入口、参数描述和环境查询，不注册可远程调用的任意函数。GitOrSvnPull 在 Unity 构建前更新源码，Upload 在构建后上传，Cleanup 仅清理已成功上传且未变更的资源包目录。Server 按任务在 Library/BuildHost 保存产物记录，单独重试上传无需重新构建。Unity 只返回产物描述，不接收传输凭据。FTP/SFTP 的方式、地址、用户名、密码、私钥路径及远端根目录统一在工程组的「传输设置」中由管理员维护，本机加密保存。构建任务与配置发布共用，私钥路径须在实际执行端可用。资源上传成功后更新 versions.Raw 或 versions.Res，远端不再使用独立 .version 文件。联网启动与版本查询读取对应环境的 bootstrap.json。游戏日志由 debug 控制。发布工作台通过项目 FTP/SFTP 列出 origin 下各环境，有发布保存权限的账号可按字段选择不同来源，预览确认后写入目标环境。各平台的 Data 和 Signature 必须一起同步，保留未选字段和原始排版。origin/ 禁用缓存并绕过 CDN，更新器和游戏必须读取同一环境。

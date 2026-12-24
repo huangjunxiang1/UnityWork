@@ -80,7 +80,7 @@ internal static class HotFixAssemblyExport
     }
 #endif
 
-    internal static void PreparePlayer(CodeRuntime runtime, BuildTarget target, bool exportCode)
+    internal static void PreparePlayer(CodeRuntime runtime, BuildTarget target)
     {
         if (runtime == CodeRuntime.Native || IsCoreClr(target))
         {
@@ -88,7 +88,6 @@ internal static class HotFixAssemblyExport
             if (runtime == CodeRuntime.Native && !IsCoreClr(target) && HybridCLR.SettingsUtil.Enable)
                 throw new System.InvalidOperationException("Native 构建请先关闭 HybridCLR。");
 #endif
-            if (exportCode) CompileAndCopy(target);
             return;
         }
 #if HybridCLR
@@ -117,7 +116,6 @@ internal static class HotFixAssemblyExport
             names.Add(name.Trim('"'));
         }
         ExportMetadata(names);
-        if (exportCode) CopyDll(Path.Combine(HybridCLR.SettingsUtil.GetHotUpdateDllsOutputDirByTarget(target), Dll));
 #else
         if (runtime != CodeRuntime.Native)
             throw new System.InvalidOperationException($"当前后端 {Backend(target)} 无法直接打热更包，请选择 CoreCLR、安装 HybridCLR 的 IL2CPP 或使用 Native。");

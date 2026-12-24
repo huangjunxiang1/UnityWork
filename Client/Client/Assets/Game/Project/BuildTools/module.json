@@ -1,12 +1,11 @@
 {
   "schemaVersion": 2,
-  "version": "2.3.0",
+  "version": "3.0.0",
   "name": "",
   "displayName": "构建工具",
-  "description": "一键生成项目代码和配置，通过 RPC 查询版本、更新源码、构建并上传资源包，按构建机当前平台远程生成并上传 Android APK 或 Windows 客户端。",
-  "features": ["支持全流程或单独执行源码更新、客户端打包、SFTP 或 FTP 上传客户端", "设置应用版本与启动参数，Raw 和 Res 分别支持空包、重建和复用已构建版本，上传客户端前先上传本次重建的资源", "Windows 客户端可通过 RPC 后台参数 signingKey 启用签名版本清单发布"],
+  "description": "在 Unity 当前平台构建资源和客户端，向构建机返回产物信息。",
+  "features": ["提供构建参数和环境查询，通过固定入口打包并上报进度", "构建 Raw 和 Res 资源包", "构建 Windows 客户端或按环境生成 Android APK", "按版本下载并内置资源，未指定则不内置"],
   "dependencies": [
-    "RPC",
     "GameStart",
     "HybridCLR",
     "YooAsset",

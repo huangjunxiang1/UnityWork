@@ -1,6 +1,10 @@
 # GameStart
 
-Player 启用 Debug 后，按 F8、三指同时按住屏幕 0.6 秒，或同时按住手柄左右摇杆键 0.6 秒，均可打开或关闭日志控制台。长按只触发一次，松开后可再次操作。编辑器内使用 Unity Console。
+`GameStart.Mode` 使用单值枚举 `GameMode`。构建服务 网页可同时选择 Test 和 Publish 构建两个 APK，每个 APK 只写入一个环境。PC 只构建一个客户端，启动器仅传入 `--game-mode`，游戏按环境和自身主备根地址读取启动配置，直接运行默认 Publish。Test 读取 `origin/test/`，跳过维护检查并派发模块测试。Publish 读取 `origin/publish/`，遵循维护设置。联网启动从当前环境 `bootstrap.json` 的 `versions.Raw` 和 `versions.Res` 读取包版本。
+
+各平台联网启动时读取 `bootstrap.json` 的布尔字段 `debug`。设为 true 启用游戏内日志控制台，设为 false、缺少字段或离线启动时关闭。修改后下次启动生效。主包与热更 DLL 的 DebugEnable 可以不同，控制台无法补回已被编译宏移除的日志。
+
+启用后，按 F8、三指同时按住屏幕 0.6 秒，或同时按住手柄左右摇杆键 0.6 秒，均可打开或关闭日志控制台。长按只触发一次，松开后可再次操作。编辑器内使用 Unity Console。
 
 启动界面和热更入口分别位于 `runtime/main/` 和 `runtime/hotfix/Program.cs`。Main 初始化资源提供器后进入 Program.Main。先调用 Game.Initialize，再等待 EC_GamePrepare 完成，最后派发 EC_GameStart。
 

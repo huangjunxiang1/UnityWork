@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using UnityEditor;
 using YooAsset;
 using YooAsset.Editor;
@@ -18,37 +19,23 @@ internal static class YooAssetPackageBuilder
         return Path.Combine(GetPackageOutputDirectory(package), version);
     }
 
-    internal static string StagePublished(ResourcePackageName package, string requestedVersion, string staging, out string source)
+    internal static async Task StagePublished(ResourcePackageName package, string version, string staging,
+        Func<string, string, Task> download)
     {
-        // YooAsset's own build window can also produce date-based versions.
-        string root = GetPackageOutputDirectory(package);
-        string marker = YooAssetConfiguration.GetPackageVersionFileName(package.ToString());
-        source = (Directory.Exists(root) ? Directory.EnumerateDirectories(root) : Enumerable.Empty<string>())
-            .Where(dir => Path.GetFileName(dir) != "Simulate" && Path.GetFileName(dir) != "OutputCache")
-            .Where(dir => string.IsNullOrEmpty(requestedVersion) || Path.GetFileName(dir) == requestedVersion)
-            .Where(dir => File.Exists(Path.Combine(dir, marker)) &&
-                          File.ReadAllText(Path.Combine(dir, marker)).Trim() == Path.GetFileName(dir))
-            .OrderByDescending(dir => File.GetLastWriteTimeUtc(Path.Combine(dir, marker)))
-            .FirstOrDefault() ?? throw new InvalidOperationException($"当前平台未找到已构建的 {package} 版本 {requestedVersion}。");
-        string version = Path.GetFileName(source);
-        string packageDirectory = source;
+        if (!Version.TryParse(version, out _) || version.Any(c => c != '.' && (c < '0' || c > '9')))
+            throw new ArgumentException($"请填写已发布的 {package} 完整版本号：{version}");
         string name = package.ToString();
         string destination = Path.Combine(staging, name);
         Directory.CreateDirectory(destination);
-        void Copy(string file, long size = -1)
-        {
-            if (string.IsNullOrEmpty(file) || Path.GetFileName(file) != file || file.Contains('\\') || file.Contains('/'))
-                throw new InvalidDataException($"非法资源文件名：{file}");
-            var info = new FileInfo(Path.Combine(packageDirectory, file));
-            if (!info.Exists || (size >= 0 && info.Length != size))
-                throw new InvalidDataException($"资源文件缺失或长度不匹配：{info.FullName}");
-            info.CopyTo(Path.Combine(destination, file));
-        }
-
+        string hashFile = YooAssetConfiguration.GetPackageHashFileName(name, version);
         string manifestFile = YooAssetConfiguration.GetManifestBinaryFileName(name, version);
-        Copy(YooAssetConfiguration.GetPackageVersionFileName(name));
-        Copy(YooAssetConfiguration.GetPackageHashFileName(name, version));
-        Copy(manifestFile);
+        string hashPath = Path.Combine(destination, hashFile);
+        string manifestPath = Path.Combine(destination, manifestFile);
+        await download(hashFile, hashPath);
+        await download(manifestFile, manifestPath);
+        if (HashUtility.ComputeFileCrc32(manifestPath) != File.ReadAllText(hashPath).Trim())
+            throw new InvalidDataException($"{name} {version} 清单校验失败。");
+        File.WriteAllText(Path.Combine(destination, YooAssetConfiguration.GetPackageVersionFileName(name)), version);
         var decryptor = CreateManifestDecryptorInstance(package);
         // YooAsset keeps the manifest reader and builtin catalog writer internal.
         // Use its own format and naming rules, without copying reports or old bundles.
@@ -67,11 +54,17 @@ internal static class YooAssetPackageBuilder
         {
             var bundleType = bundle.GetType();
             string file = (string)bundleType.GetMethod("GetFileName", Type.EmptyTypes).Invoke(bundle, null);
-            Copy(file, (long)bundleType.GetField("FileSize").GetValue(bundle));
+            if (string.IsNullOrWhiteSpace(file) || file == "." || file == ".." ||
+                Path.GetFileName(file) != file || file.Contains('\\') || file.Contains('/') || file.Contains(':'))
+                throw new InvalidDataException($"非法资源文件名：{file}");
+            var path = Path.Combine(destination, file);
+            await download(file, path);
+            if (new FileInfo(path).Length != (long)bundleType.GetField("FileSize").GetValue(bundle) ||
+                HashUtility.ComputeFileCrc32AsUInt(path) != (uint)bundleType.GetField("FileCrc").GetValue(bundle))
+                throw new InvalidDataException($"{name} {version} 文件校验失败：{file}");
         }
         if (!(bool)Method("BuiltinCatalogHelper", "CreateFile").Invoke(null, new object[] { decryptor, name, destination }))
             throw new InvalidDataException($"生成 {name} {version} 内置目录失败。");
-        return version;
     }
 
     static IEnumerable<string> PublishedVersions(ResourcePackageName packageName)
@@ -86,23 +79,23 @@ internal static class YooAssetPackageBuilder
         }
     }
 
-    internal static string Build(ResourcePackageName package, string requestedVersion, Action prepareAssets = null, string builtinRoot = null)
+    internal static string Build(ResourcePackageName package, string requestedVersion, Action prepareAssets = null)
     {
         string version = ResolveVersion(requestedVersion);
         string output = Path.Combine(GetPackageOutputDirectory(package), version);
         if (Directory.Exists(output))
             throw new IOException($"资源版本已存在，禁止覆盖：{package} {version}");
         if (package == ResourcePackageName.Raw)
-            BuildRaw(package, version, builtinRoot);
+            BuildRaw(package, version);
         else
         {
             prepareAssets?.Invoke();
-            BuildRes(package, version, builtinRoot);
+            BuildRes(package, version);
         }
         return version;
     }
 
-    static void BuildRaw(ResourcePackageName package, string version, string builtinRoot)
+    static void BuildRaw(ResourcePackageName package, string version)
     {
         string PackageName = package.ToString();
         var PipelineName = BundleBuilderSetting.GetPackageBuildPipeline(PackageName);
@@ -115,8 +108,7 @@ internal static class YooAssetPackageBuilder
         // 不同表可能有相同的字节，使用相对路径区分包，同时保持各构建机的哈希一致。
         buildParameters.IncludePathInHash = true;
         buildParameters.BuildOutputRoot = Path.GetRelativePath(Directory.GetCurrentDirectory(), BundleBuilderHelper.GetDefaultBuildOutputRoot()).Replace('\\', '/');
-        buildParameters.BundledFileRoot = builtinRoot ?? BundleBuilderHelper.GetStreamingAssetsRoot();
-        if (builtinRoot != null) buildParameters.BundledCopyOption = EBundledCopyOption.ClearAndCopyAll;
+        buildParameters.BundledFileRoot = BundleBuilderHelper.GetStreamingAssetsRoot();
         buildParameters.BuildPipeline = PipelineName.ToString();
         buildParameters.BuildBundleType = (int)EBundleType.RawBundle;
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
@@ -137,7 +129,7 @@ internal static class YooAssetPackageBuilder
 
         RemoveBuildReports(package, version);
     }
-    static void BuildRes(ResourcePackageName package, string version, string builtinRoot)
+    static void BuildRes(ResourcePackageName package, string version)
     {
         string PackageName = package.ToString();
         var PipelineName = BundleBuilderSetting.GetPackageBuildPipeline(PackageName);
@@ -149,8 +141,7 @@ internal static class YooAssetPackageBuilder
 
         ScriptableBuildParameters buildParameters = new ScriptableBuildParameters();
         buildParameters.BuildOutputRoot = BundleBuilderHelper.GetDefaultBuildOutputRoot();
-        buildParameters.BundledFileRoot = builtinRoot ?? BundleBuilderHelper.GetStreamingAssetsRoot();
-        if (builtinRoot != null) buildParameters.BundledCopyOption = EBundledCopyOption.ClearAndCopyAll;
+        buildParameters.BundledFileRoot = BundleBuilderHelper.GetStreamingAssetsRoot();
         buildParameters.BuildPipeline = PipelineName.ToString();
         buildParameters.BuildBundleType = (int)EBundleType.AssetBundle;
         buildParameters.BuildTarget = EditorUserBuildSettings.activeBuildTarget;

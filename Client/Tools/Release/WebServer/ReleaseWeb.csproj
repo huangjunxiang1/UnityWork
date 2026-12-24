@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseAppHost>false</UseAppHost>
+    <DebugType Condition="'$(Configuration)' == 'Release'">embedded</DebugType>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/BuildTransfer.cs" Link="BuildTransfer.cs" />
+    <Compile Include="../Shared/BootstrapDocument.cs" Link="BootstrapDocument.cs" />
+    <PackageReference Include="SSH.NET" Version="2026.0.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <Compile Include="../Shared/DeviceChannel.cs" Link="DeviceChannel.cs" />
+    <Compile Include="../Shared/ReleaseConsoleFormatter.cs" Link="ReleaseConsoleFormatter.cs" />
+    <Compile Include="../Shared/ReleaseProtocol.cs" Link="ReleaseProtocol.cs" />
+    <EmbeddedResource Include="UI/*" LogicalName="web/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

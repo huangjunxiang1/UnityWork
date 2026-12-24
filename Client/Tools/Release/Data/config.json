@@ -1,0 +1,132 @@
+{
+  "version": 3,
+  "publicInLinks": [
+    "downloadUrl",
+    "upload.path",
+    "PackageName"
+  ],
+  "groups": [
+    {
+      "tasks": [
+        {
+          "argumentType": "Builder, Game.Editor",
+          "serverSteps": [
+            "GitOrSvnPull",
+            "Upload",
+            "Cleanup"
+          ],
+          "fields": [
+            {
+              "name": "vs",
+              "kind": "String",
+              "text": "1.x.x",
+              "enabled": true
+            },
+            {
+              "name": "uploadConcurrency",
+              "kind": "Number",
+              "text": "4",
+              "enabled": true
+            }
+          ],
+          "id": "e0cb9aa1-7c33-425b-891d-94ffbe02860e",
+          "name": "测试配置"
+        },
+        {
+          "argumentType": "Builder, Game.Editor",
+          "serverSteps": [
+            "GitOrSvnPull",
+            "Upload",
+            "Cleanup"
+          ],
+          "fields": [
+            {
+              "name": "vs",
+              "kind": "String",
+              "text": "1.x.x",
+              "enabled": true
+            },
+            {
+              "name": "uploadConcurrency",
+              "kind": "Number",
+              "text": "4",
+              "enabled": true
+            }
+          ],
+          "id": "34fba4b1-389b-44d4-90bb-01c958869ba8",
+          "name": "测试资源"
+        },
+        {
+          "argumentType": "PlayerBuilder, Game.Editor",
+          "serverSteps": [
+            "GitOrSvnPull",
+            "Upload"
+          ],
+          "fields": [
+            {
+              "name": "applicationIdentifier",
+              "kind": "String",
+              "text": "com.company.game",
+              "enabled": true
+            },
+            {
+              "name": "appVersion",
+              "kind": "String",
+              "text": "1.0.0",
+              "enabled": true
+            },
+            {
+              "name": "androidVersionCode",
+              "kind": "Number",
+              "text": "0",
+              "enabled": true,
+              "guestView": true,
+              "guestEdit": true
+            },
+            {
+              "name": "mode",
+              "kind": "String",
+              "text": "Test, Publish",
+              "enabled": true
+            },
+            {
+              "name": "runtime",
+              "kind": "String",
+              "text": "Assembly",
+              "enabled": true
+            },
+            {
+              "name": "playMode",
+              "kind": "String",
+              "text": "HostPlayMode",
+              "enabled": true
+            },
+            {
+              "name": "rawVersion",
+              "kind": "String",
+              "text": "",
+              "enabled": false
+            },
+            {
+              "name": "resVersion",
+              "kind": "String",
+              "text": "",
+              "enabled": false
+            }
+          ],
+          "id": "bba0bfb6-66b6-42af-ad27-70717fa20317",
+          "name": "测试运行包"
+        },
+        {
+          "argumentType": "web:publish",
+          "serverSteps": [],
+          "fields": [],
+          "id": "cf4919ed-7028-4602-832d-6fdf5d09c732",
+          "name": "正式发布配置"
+        }
+      ],
+      "id": "5b697948-5c11-4cb7-8deb-9d7eb26e0c27",
+      "name": "我的项目名"
+    }
+  ]
+}

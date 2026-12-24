@@ -4,19 +4,20 @@ using System.Threading.Tasks;
 using UnityEngine;
 using YooAsset;
 
+
 public static class AssetPackages
 {
     public static string GetVersion(ResourcePackageName name) =>
         YooAssets.IsInitialized && YooAssets.TryGetPackage(name.ToString(), out var package)
             ? package.GetPackageVersion() : null;
 
-    public static async Task Initialize(EPlayMode mode, string baseUrl, Action<string, float?> reportProgress = null, string fallbackUrl = null)
+    public static async Task Initialize(EPlayMode mode, string baseUrl, Action<string, float?> reportProgress = null, string fallbackUrl = null, IReadOnlyDictionary<string, string> versions = null)
     {
         YooAssets.Initialize();
         foreach (ResourcePackageName name in Enum.GetValues(typeof(ResourcePackageName)))
         {
             var package = YooAssets.CreatePackage(name.ToString());
-            await InitializePackage(package, name, mode, baseUrl, reportProgress, fallbackUrl);
+            await InitializePackage(package, name, mode, baseUrl, reportProgress, fallbackUrl, versions);
         }
     }
 
@@ -35,7 +36,7 @@ public static class AssetPackages
     }
 
     private static async Task InitializePackage(ResourcePackage package, ResourcePackageName name, EPlayMode mode,
-        string baseUrl, Action<string, float?> reportProgress, string fallbackUrl)
+        string baseUrl, Action<string, float?> reportProgress, string fallbackUrl, IReadOnlyDictionary<string, string> versions)
     {
         InitializePackageOperation initializationOperation = null;
         // 编辑器下的模拟模式
@@ -64,7 +65,7 @@ public static class AssetPackages
         // 联机运行模式
         if (mode == EPlayMode.HostPlayMode)
         {
-            IRemoteService remoteService = new RemoteServices(GetPackageUrl(baseUrl, name), string.IsNullOrWhiteSpace(fallbackUrl) ? null : GetPackageUrl(fallbackUrl, name));
+            IRemoteService remoteService = new RemoteServices(baseUrl, fallbackUrl, name);
             var createParameters = new HostPlayModeOptions();
             if (await HasBuiltinVersion(package.PackageName))
             {
@@ -83,7 +84,7 @@ public static class AssetPackages
         {
             var createParameters = new WebPlayModeOptions();
 #if UNITY_WEBGL && (WEIXINMINIGAME || UNITY_WECHATMINIGAME) && !UNITY_EDITOR
-            createParameters.WebNetworkFileSystemParameters = WechatFileSystemCreater.CreateFileSystemParameters(new RemoteServices(GetPackageUrl(baseUrl, name), string.IsNullOrWhiteSpace(fallbackUrl) ? null : GetPackageUrl(fallbackUrl, name)));
+            createParameters.WebNetworkFileSystemParameters = WechatFileSystemCreater.CreateFileSystemParameters(new RemoteServices(baseUrl, fallbackUrl, name));
 #else
             createParameters.WebServerFileSystemParameters = FileSystemParameters.CreateDefaultWebServerFileSystemParameters();
 #endif
@@ -97,15 +98,22 @@ public static class AssetPackages
         if (initializationOperation.Status != EOperationStatus.Succeeded)
             throw new InvalidOperationException(initializationOperation.Error);
 
-        var version = package.RequestPackageVersionAsync();
-        reportProgress?.Invoke($"request {package.PackageName} version", null);
-        await version;
-        if (version.Status != EOperationStatus.Succeeded)
-            throw new InvalidOperationException(version.Error);
-
+        string version;
+        if (mode == EPlayMode.HostPlayMode || mode == EPlayMode.WebPlayMode)
         {
-            reportProgress?.Invoke($"update {package.PackageName} manifest vs={version.PackageVersion}", null);
-            var options = new LoadPackageManifestOptions(version.PackageVersion, 60);
+            if (versions == null || !versions.TryGetValue(package.PackageName, out version) || !Version.TryParse(version, out _))
+                throw new InvalidOperationException($"bootstrap.json 缺少有效的 versions.{package.PackageName}");
+        }
+        else
+        {
+            var local = package.RequestPackageVersionAsync();
+            await local;
+            if (local.Status != EOperationStatus.Succeeded) throw new InvalidOperationException(local.Error);
+            version = local.PackageVersion;
+        }
+        {
+            reportProgress?.Invoke($"update {package.PackageName} manifest vs={version}", null);
+            var options = new LoadPackageManifestOptions(version, 60);
             var manifest = package.LoadPackageManifestAsync(options);
             await manifest;
             if (manifest.Status != EOperationStatus.Succeeded)
@@ -116,10 +124,10 @@ public static class AssetPackages
         {
             var options = new ResourceDownloaderOptions(10, 3);
             var downloader = package.CreateResourceDownloader(options);
-            reportProgress?.Invoke($"download {package.PackageName} 0/{downloader.TotalDownloadCount} 0/{FormatSize(downloader.TotalDownloadBytes)} vs={version.PackageVersion}", 0);
+            reportProgress?.Invoke($"download {package.PackageName} 0/{downloader.TotalDownloadCount} 0/{FormatSize(downloader.TotalDownloadBytes)} vs={version}", 0);
             downloader.DownloadProgressChanged += t =>
             {
-                reportProgress?.Invoke($"download {package.PackageName} {t.CurrentDownloadCount}/{t.TotalDownloadCount} {FormatSize(t.CurrentDownloadBytes)}/{FormatSize(t.TotalDownloadBytes)} vs={version.PackageVersion}", t.Progress);
+                reportProgress?.Invoke($"download {package.PackageName} {t.CurrentDownloadCount}/{t.TotalDownloadCount} {FormatSize(t.CurrentDownloadBytes)}/{FormatSize(t.TotalDownloadBytes)} vs={version}", t.Progress);
             };
             downloader.StartDownload();
             await downloader;
@@ -137,16 +145,23 @@ public static class AssetPackages
             return $"{bytes / (float)(1024 * 1024 * 1024):0.00#}GB";
         return $"{bytes / (float)(1024 * 1024):0.00#}MB";
     }
-    public static string GetPackageUrl(string baseUrl, ResourcePackageName name)
+    public const string TestOrigin = "origin/test";
+    public const string PublishOrigin = "origin/publish";
+
+    public static string PackageDirectory(ResourcePackageName name)
     {
-        string root = $"{baseUrl.TrimEnd('/')}/{name}/";
+        string root = $"cdn/{name}";
         if (name == ResourcePackageName.Raw) return root;
 #if UNITY_EDITOR
-        return root + UnityEditor.EditorUserBuildSettings.activeBuildTarget + "/";
+        return root + "/" + UnityEditor.EditorUserBuildSettings.activeBuildTarget;
 #else
-        return root + GetPlatformName(Application.platform) + "/";
+        return root + "/" + GetPlatformName(Application.platform);
 #endif
     }
+
+    public static string GetPackageUrl(string baseUrl, ResourcePackageName name) =>
+        baseUrl.TrimEnd('/') + "/" + PackageDirectory(name) + "/";
+
     static string GetPlatformName(RuntimePlatform platform)
     {
         if (platform == RuntimePlatform.WindowsEditor
@@ -167,9 +182,20 @@ public static class AssetPackages
     {
         readonly string baseUrl;
         readonly string fallback;
-        public RemoteServices(string baseUrl, string fallback) { this.baseUrl = baseUrl; this.fallback = fallback; }
-        public IReadOnlyList<string> GetRemoteUrls(string fileName) => string.IsNullOrEmpty(fallback) || fallback == baseUrl
-            ? new[] { baseUrl + fileName } : new[] { baseUrl + fileName, fallback + fileName };
+        public RemoteServices(string primary, string alternate, ResourcePackageName name)
+        {
+            baseUrl = GetPackageUrl(primary, name);
+            if (string.IsNullOrWhiteSpace(alternate)) return;
+            fallback = GetPackageUrl(alternate, name);
+        }
+
+        public IReadOnlyList<string> GetRemoteUrls(string fileName)
+        {
+            var first = baseUrl;
+            var second = fallback;
+            return string.IsNullOrEmpty(second) || second == first
+                ? new[] { first + fileName } : new[] { first + fileName, second + fileName };
+        }
     }
 }
 
