@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "name": "",
+  "version": "1.0.0",
+  "displayName": "火柴人 · 断影",
+  "description": "落日天台上的近身格斗，连续击败三名对手。",
+  "features": ["轻击连段与重踢收招", "闪身反击", "键盘与多点触控"],
+  "dependencies": ["Unity.Framework", "UI.Core", "TGUI"]
+}

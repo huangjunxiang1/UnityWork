@@ -177,7 +177,7 @@ internal sealed class TUILaboratory : TUI
                 if(coast.image!=null) return;
                 try
                 {
-                    coast.image=scene.Loader.Load<Texture2D>(AssetAddresses.Res.Module.FGUI_AtlasCoast);
+                    coast.image=scene.Loader.Load<Texture2D>("Module_FGUI_AtlasCoast");
                     note.text="已通过场景 Loader 持有纹理。";
                 }
                 catch(Exception e){note.text=e.Message;}

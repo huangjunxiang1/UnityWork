@@ -34,10 +34,10 @@ publish_profile() {
     rid=$1
     case "$rid" in
         osx-*) ;;
-        *) dotnet publish Project/Updater.csproj -c Release "-p:PublishProfile=$rid" -o "$PWD/bin/$TargetName/$rid" --nologo; return ;;
+        *) dotnet publish Project/Updater.csproj -c Release "-p:PublishProfile=$rid" -o "$PWD/bin/$UpdaterProfileName/$rid" --nologo; return ;;
     esac
-    out="$PWD/bin/$TargetName/$rid"
-    stage="$PWD/Project/obj/publish/$TargetName/$rid"
+    out="$PWD/bin/$UpdaterProfileName/$rid"
+    stage="$PWD/Project/obj/publish/$UpdaterProfileName/$rid"
     dotnet publish Project/Updater.csproj -c Release "-p:PublishProfile=$rid" -o "$stage" --nologo
     app="$out/Updater.app"
     mkdir -p "$app/Contents/MacOS"
@@ -91,10 +91,10 @@ targets=$(awk -F '[[:space:]=]+' '
     END {for (name in urls) {if (!modes[name]) exit 1; print name, modes[name], urls[name]}}
 ' "$config" Publish.bat)
 [ -n "$targets" ] || { echo "No targets in Publish.bat." >&2; exit 1; }
-while IFS=' ' read -r TargetName BuildFlavor BootstrapUrl; do
+while IFS=' ' read -r UpdaterProfileName BuildFlavor BootstrapUrl; do
     case "$BootstrapUrl" in
         http://*|https://*) ;;
-        *) echo "Check Repository.config or UpdaterUrl.$TargetName" >&2; exit 1 ;;
+        *) echo "Check Repository.config or UpdaterUrl.$UpdaterProfileName" >&2; exit 1 ;;
     esac
     export BootstrapUrl BuildFlavor
     for profile in Project/Properties/PublishProfiles/*.pubxml; do

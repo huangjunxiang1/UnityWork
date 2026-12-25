@@ -21,10 +21,23 @@ static class TGUITheme
         if (!visible || Game.UI == null || Game.UI.Disposed) return;
         _mask = new VisualElement { name = "Connecting" };
         _mask.StretchToParentSize();
-        _mask.style.backgroundColor = new Color(0,.06f,.08f,.48f);
+        _mask.style.backgroundColor = new Color(0.035f, .055f, .14f, .55f);
+        _mask.style.alignItems = Align.Center;
+        _mask.style.justifyContent = Justify.Center;
+        TUIStyle.Apply(_mask);
+        var panel = new VisualElement();
+        var style = panel.style;
+        style.width = 248;
+        style.height = 96;
+        style.backgroundColor = (Color)new Color32(25, 38, 77, 250);
+        style.borderTopLeftRadius = style.borderTopRightRadius =
+            style.borderBottomLeftRadius = style.borderBottomRightRadius = 18;
+        _mask.Add(panel);
+        TUIStyle.Text(panel, "正在加载…", 0, 16, 248, 36, 18, Color.white, TextAnchor.MiddleCenter);
+        var progress = new LaunchProgress();
+        TUIStyle.Place(progress, 32, 64, 184, 4);
+        panel.Add(progress);
         Game.UI.TGUIRoot.Add(_mask);
-        var card = TUIStyle.Card(_mask,250,76);
-        TUIStyle.Text(card,"正在加载…",0,0,250,76,19,TUIStyle.Paper,TextAnchor.MiddleCenter);
     }
 
     [Event]

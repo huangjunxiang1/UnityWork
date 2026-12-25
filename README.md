@@ -33,7 +33,6 @@ Unity 工程在 [Client/Client](Client/Client)。启动场景固定在 [Assets/G
 | `Packages/shit.modules/RemoteModules/<仓库名>/` | 存放从 Git 安装的模块，按仓库名分目录。版本切换和移除仅操作远程模块。 |
 | `Packages/shit.modules/LocalModules/` | 存放本地维护的模块和模块组清单。核心算法和测试应能在另一项目独立使用。表结构、协议消息与语言包随对应模块维护。 |
 | `<模块包>/runtime/main/_Gen/`、`<模块包>/runtime/hotfix/_Gen/` | Luban 表和 PB 协议的生成代码随所属模块存放，分别编入 `Game.Main` 和 `Game.HotFix`。 |
-| `Plugins/YooAsset/runtime/hotfix/_Gen/` | 存放资源地址类 `AssetAddresses`。生成代码通过修改输入或生成器重新生成。 |
 | `<模块包>/runtime/core/` | 核心扩展，通过具名 `Shit.Runtime.asmref` 编入框架程序集。 |
 | `<模块包>/runtime/main/` | 主程序集代码，通过 `runtime/main/Game.Main.asmref` 编入 `Game.Main`。 |
 | `<模块包>/runtime/hotfix/` | 热更程序集代码，包括玩法入口、规则、状态与手写 UI。可继承 `Packages/shit.modules/` 或三个项目模块组根目录下的 `Game.HotFix.asmref`，也可在此单独指定。 |
@@ -151,7 +150,7 @@ Git 来源目录留空时自动查找仓库中 Unity 工程的 `Packages/<包名
 
 ### 模块、资源与 UI
 
-- 未指定场景地址时，`Game.InScene<T>` 通过 `SceneManager.CreateScene` 创建并激活运行时场景，卸载原活动场景。需要加载场景资源时使用 `[Scene(资源地址)]`。登录菜单枚举 HotFix 中的具体玩法 `Scene` 子类。场景类可通过 `[DisplayName]` 提供选关页名称，通过 `[Description]` 提供操作提示。Esc 由登录导航统一处理，先关闭顶层弹窗，再按当前场景决定返回图鉴或在登录页确认退出。切场景期间忽略 Esc，退出时解绑并释放输入。在 `OnEnter()` 中通过代码创建或实例化场景内容，挂到模块的 `root` 下。退出时解除订阅、释放自建资源并调用 `base.Dispose()`。
+- 未指定场景地址时，`Game.InScene<T>` 通过 `SceneManager.CreateScene` 创建并激活运行时场景，卸载原活动场景。需要加载场景资源时使用 `[Scene(资源地址)]`。登录菜单枚举 HotFix 中的具体玩法 `Scene` 子类。场景类可通过 `[DisplayName]` 提供选关页名称，通过 `[Description]` 提供操作提示。Esc 由登录导航统一处理，先关闭顶层弹窗，再按当前场景决定返回登录页或在登录页确认退出。切场景期间忽略 Esc，退出时解绑并释放输入。在 `OnEnter()` 中通过代码创建或实例化场景内容，挂到模块的 `root` 下。退出时解除订阅、释放自建资源并调用 `base.Dispose()`。
 - 模块私有资源放入该模块的 `assets/`，按加载方式创建子目录。纯代码模块可省略 `assets/`。资源由负责加载或生成它的模块管理；其他模块使用时声明依赖。图集随所属模块寻址。
 - 公共界面的手写脚本放在对应界面包的 `runtime/hotfix/`，玩法专属界面随玩法模块维护。FGUI 和 UGUI 生成器直接输出控件字段，界面逻辑通过控件自身的 API 更新属性。生成器优先复用热更程序集中同名的手写脚本，缺少实现时在目标包创建。UGUI 预制体在所属包勾选 `.prefab` 收集，绑定使用 YooAsset 的实际地址。手写 `partial class` 的文件名须与 UI 类名一致，移动时保留 `.meta`。
 
@@ -168,7 +167,7 @@ Shader、Compute Shader 和 HLSL 源文件按功能放进所属模块的 `assets
 - 可选的 `collectFolders` 按包限制收集目录，例如 `{"res":["UI/Icons","Models"],"raw":["Tables"]}`。路径相对各包根目录，使用正斜杠，包含子目录。未设置或数组为空时匹配全部目录，仍须满足对应包的后缀规则。
 - `collect.res` 和 `collect.raw` 分别递归作用于对应目录，可独立勾选同一后缀。后缀带点、忽略大小写，每种只填写一次。旧版清单仍可读取，编辑后缀时会写回分包后缀配置。
 - 模块按目录选择资源包。`assets/res/` 中匹配 `collect` 的文件归 YooAsset `Res`，`assets/raw/` 中匹配的文件归 `Raw`。迁移现有资源时，按原 YooAsset 收集目录保留包归属，并同步发布工具和加载代码。同一后缀可在两个包中使用。Unity 会将 `Resources/` 目录中的文件随 Player 内置，模块收集器在两棵目录树中也会跳过嵌套的 `Resources/`。各包的 YooAsset 忽略规则仍生效。预制体引用的材质、纹理等随依赖打包。共享资源沿用各自的收集器。
-- 模块资源地址格式为 `Module_<模块名>_<文件名>`，文件名去掉最后一个扩展名。同一包、同一模块内的可寻址文件名须唯一，范围包括该模块的所有资源子目录。改清单或移动资源后运行 `Tools/YooAsset Location Generator`，更新生成的 `AssetAddresses` 和调用方。发布新地址时，以同一版本构建资源清单和引用这些地址的热更代码。
+- 模块资源地址格式为 `Module_<模块名>_<文件名>`，文件名去掉最后一个扩展名。同一包、同一模块内的可寻址文件名须唯一，范围包括该模块的所有资源子目录。直接用资源地址字符串加载，改清单或移动资源后核对收集结果与调用方。发布新地址时，以同一版本构建资源清单和引用这些地址的热更代码。
 - 模块编辑器脚本用 `GameModuleCatalog.GetModuleDirectory()` 获取调用脚本所属模块的 Unity 相对目录，资源包目录直接传入 `ResourcePackageName`，按枚举名转小写定位。代码、测试、编辑器和内置资源目录使用 `ModuleFolder`，保留 Unity 的 `Resources` 大小写。跨模块生成时由调用方传入目标模块的 `DirectoryPath`，避免重复拼接工程根目录。
 - 处理内置模块时同时检查 Unity 版本和独立包版本。Mathematics、Burst、Collections 分别从 Unity 6.5、6.6、6.7 起内置。旧版可选包使用 `.asmdef` 的 `versionDefines` 检测，引用、类型和调用点保持一致。新建程序集不再为已内置的功能添加独立包引用。
 - `Packages/shit.modules/LocalModules/` 和 `Packages/shit.modules/RemoteModules/<仓库名>/` 可存放各模块的源码、测试、生成代码、配置和资源。仓库来源和模块安装记录统一保存在 `Packages/shit.modules/Modules.config`。安装意图与模块声明的依赖分开维护，不能为卸载而改写其他模块的依赖。`Game.Main.asmdef` 保存在 `Assets/Game/Assemblies/Game.Main/`，确保 Unity 能识别项目中的序列化脚本。其他三个程序集定义保存在 `Packages/shit.modules/Assemblies/`。程序集特性单独放在 `Packages/shit.modules/AssemblyInfo/main/` 和 `AssemblyInfo/hotfix/`，前者用具名 `Game.Main.asmref`，后者继承包根的 HotFix 引用。保持程序集定义目录无 C# 源码，避免 Unity 7 的包根和子目录通配路径重复收录。默认 `Game.HotFix.asmref` 放在 `Packages/shit.modules/` 包根，与 `Assemblies/` 一起保留在两个模块目录之外。模型依赖和图集源图随所属模块放在 `assets/res/`，移动时保留文件及被引用目录的 .meta。
@@ -181,7 +180,7 @@ Shader、Compute Shader 和 HLSL 源文件按功能放进所属模块的 `assets
 
 | 改动 | 相关入口与验证 |
 | --- | --- |
-| 增加或移动可加载资源 | 在 [YooAsset 收集设置](Client/Client/Packages/shit.modules/LocalModules/Plugins/YooAsset/editor/AssetBundleCollectorSetting.asset) 核对收集路径、目录 GUID、分组和寻址规则。移动时保留 `.meta` 和已使用的资源地址。运行 `Tools/YooAsset Location Generator`，使用生成的 `AssetAddresses` 加载。 |
+| 增加或移动可加载资源 | 在 [YooAsset 收集设置](Client/Client/Packages/shit.modules/LocalModules/Plugins/YooAsset/editor/AssetBundleCollectorSetting.asset) 核对收集路径、目录 GUID、分组和寻址规则。移动时保留 `.meta` 和已使用的资源地址。直接使用收集地址字符串加载。 |
 | 修改 UI 包或预制体 | 公共绑定生成工具在 `UI.Core/editor/`。使用 `Tools/生成FGUI代码` 或 `Tools/生成UGUI代码` 将绑定写入对应 UI 模块的 `runtime/hotfix/_Gen/`。再次生成时，确认手写逻辑完好且只有一份。 |
 | 服务地址 | 根目录 `Repository.config` 设置 `LanIP`、`ReleasePort`、`DownloadPort` 和 `FtpPort`。工作台使用 `https://{LanIP}:{ReleasePort}`，首次访问请核对自签名证书。构建机主动连接工作台，不再监听任务端口。上传凭据由工作台加密保存，请限制配置文件写入权限。 |
 | 上传日志 | 运行包上传完成后显示 APK 或 ZIP 下载链接，Raw 和 Res 显示版本号。downloadUrl 对应 远端根目录 的 HTTP 根地址。日志支持打开和复制 HTTP(S) 链接，能查看任务日志的账号均可看到这些链接。 |

@@ -13,7 +13,7 @@ internal sealed class Program : Application
 
     public override void Initialize()
     {
-        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
         Styles.Add(new FluentTheme());
     }
 
@@ -31,11 +31,11 @@ internal sealed class Launcher : Window
     static TextBlock Label(string text, double size, string color) =>
         new() { Text = text, FontSize = size, Foreground = Ink(color), VerticalAlignment = VerticalAlignment.Center };
 
-    readonly TextBlock title = Label("检查更新", 25, "#F1F8FF");
-    readonly TextBlock versions = Label("", 13, "#9CAFC9");
-    readonly TextBlock detail = Label("正在准备…", 14, "#B7CBE3");
-    readonly TextBlock percent = Label("", 20, "#69E6DA");
-    readonly ProgressBar bar = new() { Height = 5, Foreground = Ink("#64E0D3"), Background = Ink("#2A3B53"), IsIndeterminate = true };
+    readonly TextBlock title = Label("检查更新", 25, "#1C2B49");
+    readonly TextBlock versions = Label("", 13, "#506382");
+    readonly TextBlock detail = Label("正在准备…", 14, "#506382");
+    readonly TextBlock percent = Label("", 20, "#3663E0");
+    readonly ProgressBar bar = new() { Height = 8, Foreground = Ink("#3663E0"), Background = Ink("#E5ECF9"), IsIndeterminate = true };
     readonly Button action = new() { Content = "取消", Width = 94, Height = 36, CornerRadius = new CornerRadius(8),
         HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
     CancellationTokenSource? running;
@@ -47,16 +47,10 @@ internal sealed class Launcher : Window
         using var icon = typeof(Launcher).Assembly.GetManifestResourceStream("Updater.ico")!;
         Icon = new WindowIcon(icon);
         Width = 680;
-        Height = 400;
+        Height = 258;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Ink("#101B2D");
-        var header = new Grid { Height = 222, Children = { new Landscape() } };
-        var brand = Label("GAME   /   LAUNCHER", 12, "#B7DFEA");
-        brand.Margin = new Thickness(32, 25);
-        brand.VerticalAlignment = VerticalAlignment.Top;
-        brand.FontWeight = FontWeight.SemiBold;
-        header.Children.Add(brand);
+        Background = Ink("#F0F4FB");
         var status = new Grid { Children = { title, percent } };
         title.FontWeight = FontWeight.SemiBold;
         percent.HorizontalAlignment = HorizontalAlignment.Right;
@@ -67,10 +61,11 @@ internal sealed class Launcher : Window
         action.HorizontalAlignment = HorizontalAlignment.Right;
         var footer = new Grid { Height = 46, Children = { detail, action } };
         bar.Margin = new Thickness(0, 10, 0, 2);
-        Content = new StackPanel
+        Content = new Border
         {
-            Children = { header, new StackPanel { Margin = new Thickness(32, 19), Spacing = 7,
-                Children = { status, versions, bar, footer } } }
+            Background = Ink("#FFFFFF"), BorderBrush = Ink("#DCE4F0"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(18), Padding = new Thickness(30,24), Margin = new Thickness(22),
+            Child = new StackPanel { Spacing = 9, Children = { status, versions, bar, footer } }
         };
         Opened += (_, _) => Run();
         action.Click += (_, _) => { if (running == null) Run(); else Stop(); };
@@ -96,8 +91,8 @@ internal sealed class Launcher : Window
         running = source;
         versions.Text = "";
         action.Content = "取消";
-        action.Background = Ink("#243651");
-        action.Foreground = Ink("#D2E2F6");
+        action.Background = Ink("#E5ECF9");
+        action.Foreground = Ink("#284588");
         ShowStatus(new("检查更新", "正在准备…"));
         var progress = new Progress<UpdateStatus>(s => { if (running == source && !source.IsCancellationRequested) ShowStatus(s); });
         try
@@ -113,8 +108,8 @@ internal sealed class Launcher : Window
             ShowStatus(new("无法启动游戏", message, 0));
             percent.Text = "";
             action.Content = "重试";
-            action.Background = Ink("#68E3D5");
-            action.Foreground = Ink("#0D2130");
+            action.Background = Ink("#3663E0");
+            action.Foreground = Ink("#FFFFFF");
         }
         finally
         {

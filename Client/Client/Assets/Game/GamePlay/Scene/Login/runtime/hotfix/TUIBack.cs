@@ -6,7 +6,7 @@ internal sealed class TUIBack : TUI
 {
     protected override void Binding()
     {
-        var button = TUIStyle.ActionButton(ui,"返回图鉴",0,0,108,40,AtlasNavigation.Back);
+        var button = TUIStyle.ActionButton(ui,"返回登录",0,0,108,40,AtlasNavigation.Back);
         void Layout()
         {
             var safe = Screen.safeArea;

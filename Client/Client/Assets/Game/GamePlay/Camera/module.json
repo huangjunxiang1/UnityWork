@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "name": "",
   "displayName": "摄像机",
   "description": "通过 Cinemachine 控制自由移动与锁定目标的摄像机。",

@@ -10,10 +10,10 @@ public partial class UIPkg
     [Event(-1)]
     static async STask LoadUGUIAtlases(EC_GamePrepare e)
     {
-        if (Game.Loader.HasAsset(AssetAddresses.Res.Module.UGUI_Items))
-            uui_items = await Game.Loader.LoadAsync<SpriteAtlas>(AssetAddresses.Res.Module.UGUI_Items);
-        if (Game.Loader.HasAsset(AssetAddresses.Res.Module.UGUI_UIAtlas))
-            uui_res = await Game.Loader.LoadAsync<SpriteAtlas>(AssetAddresses.Res.Module.UGUI_UIAtlas);
+        if (Game.Loader.HasAsset("Module_UGUI_Items"))
+            uui_items = await Game.Loader.LoadAsync<SpriteAtlas>("Module_UGUI_Items");
+        if (Game.Loader.HasAsset("Module_UGUI_UIAtlas"))
+            uui_res = await Game.Loader.LoadAsync<SpriteAtlas>("Module_UGUI_UIAtlas");
     }
 }
 

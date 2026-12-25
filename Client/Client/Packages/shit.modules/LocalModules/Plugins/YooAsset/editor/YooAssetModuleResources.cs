@@ -6,19 +6,32 @@ using YooAsset.Editor;
 
 internal sealed class YooAssetModuleResources : ModuleResourceProvider
 {
-    protected override Dictionary<string, string> GenerateReferences() => YooAssetLocationGenerator.GenerateResReferences();
+    static CollectCommand CreatePreviewCommand(BundleCollectorPackage package)
+    {
+        var command = new CollectCommand(package.PackageName,
+            BundleCollectorSettingData.GetAssetIgnoreRuleInstance(package.IgnoreRuleName))
+        {
+            EnableAddressable = package.EnableAddressable,
+            UniqueBundleName = BundleCollectorSettingData.Setting.UniqueBundleName,
+            AutoCollectShaders = package.AutoCollectShaders
+        };
+        command.SetSimulateBuild(true);
+        return command;
+    }
+
     public override void ValidateCollection() => YooAssetCollectorValidation.Check();
 
-    public override IEnumerable<ModuleAsset> DiscoverAssets(Action<string, string> report = null)
+    public override IEnumerable<ModuleAsset> DiscoverAssets(Action<string, string> report = null, bool includeShared = false)
     {
         foreach (var package in BundleCollectorSettingData.Setting.Packages)
+        foreach (var group in package.Groups)
         {
-            var group = package.Groups.FirstOrDefault(g => g.GroupName == GameModuleCatalog.ResourceGroup);
-            if (group == null) continue;
+            bool moduleGroup = group.GroupName == GameModuleCatalog.ResourceGroup;
+            if (!moduleGroup && !includeShared) continue;
             List<CollectAssetInfo> collected;
             try
             {
-                collected = group.GetAllCollectAssets(YooAssetLocationGenerator.CreatePreviewCommand(package));
+                collected = group.GetAllCollectAssets(CreatePreviewCommand(package));
             }
             catch (Exception groupError) when (report != null)
             {
@@ -29,7 +42,7 @@ internal sealed class YooAssetModuleResources : ModuleResourceProvider
                 {
                     try
                     {
-                        var command = YooAssetLocationGenerator.CreatePreviewCommand(package);
+                        var command = CreatePreviewCommand(package);
                         collected.AddRange(collector.GetAllCollectAssets(command, group));
                     }
                     catch (Exception error)
@@ -44,8 +57,9 @@ internal sealed class YooAssetModuleResources : ModuleResourceProvider
             {
                 string path = asset.AssetInfo.AssetPath;
                 if (string.IsNullOrEmpty(asset.Address)) continue;
-                var module = GameModuleCatalog.FindResourceOwner(path);
-                if (module != null) yield return new ModuleAsset(module.Name, path, package.PackageName, asset.Address);
+                var module = moduleGroup ? GameModuleCatalog.FindResourceOwner(path) : null;
+                if (module != null || !moduleGroup)
+                    yield return new ModuleAsset(module?.Name, path, package.PackageName, asset.Address);
             }
         }
     }

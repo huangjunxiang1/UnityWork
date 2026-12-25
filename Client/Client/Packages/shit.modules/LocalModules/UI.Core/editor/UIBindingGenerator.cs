@@ -8,6 +8,14 @@ using UnityEditor.Compilation;
 
 internal static partial class UIBindingGenerator
 {
+    static Dictionary<string, string> PrefabUrls()
+    {
+        var provider = ModuleResourceProvider.Current ?? throw new InvalidOperationException("未注册模块资源收集器。");
+        return provider.DiscoverAssets(includeShared: true)
+            .Where(a => a.Package == nameof(ResourcePackageName.Res) && a.Path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(a => a.Path, a => Newtonsoft.Json.JsonConvert.ToString(a.Address), StringComparer.Ordinal);
+    }
+
     internal static string GeneratedBindingPath(string modulePath, string fileName)
     {
         string folder = GameModuleCatalog.OutputPath(ModuleFolder.HotFix.In(modulePath) + "/" + ModuleFolders.Generated);

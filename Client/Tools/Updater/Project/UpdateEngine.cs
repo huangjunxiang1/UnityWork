@@ -22,6 +22,7 @@ internal static class UpdateEngine
 
     public static async Task Run(IProgress<UpdateStatus> progress, CancellationToken token)
     {
+        var minimumDisplay = Task.Delay(TimeSpan.FromSeconds(2), token);
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         // Keep the installed game outside the signed macOS bundle.
         if (OperatingSystem.IsMacOS() && directory.Name == "MacOS" &&
@@ -67,6 +68,8 @@ internal static class UpdateEngine
         {
             token.ThrowIfCancellationRequested();
             progress.Report(new("启动游戏", "与发布清单一致", 100));
+            await minimumDisplay;
+            token.ThrowIfCancellationRequested();
             Launch(entry);
             CleanupAfterLaunch(backup);
             return;
@@ -110,6 +113,8 @@ internal static class UpdateEngine
             File.WriteAllLines(Path.Combine(stage, "app.version"), [next.Version.ToString(), next.Entry, next.Sha256]);
             DeleteBackup(backup);
             progress.Report(new("启动游戏", "安装完成", 100));
+            await minimumDisplay;
+            token.ThrowIfCancellationRequested();
             var hadCurrent = Directory.Exists(current);
             if (hadCurrent) Directory.Move(current, backup);
             try

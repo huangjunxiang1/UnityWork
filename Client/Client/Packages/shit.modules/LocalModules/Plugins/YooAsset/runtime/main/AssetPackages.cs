@@ -5,13 +5,38 @@ using UnityEngine;
 using YooAsset;
 
 
+public enum PackageUpdateStage { Initialize, Manifest, Download, Cleanup }
+
+public readonly struct PackageUpdate
+{
+    public readonly ResourcePackageName Package;
+    public readonly PackageUpdateStage Stage;
+    public readonly string Version;
+    public readonly int Files, TotalFiles;
+    public readonly long Bytes, TotalBytes;
+    public readonly float Progress;
+
+    public PackageUpdate(ResourcePackageName package, PackageUpdateStage stage, string version = null,
+        int files = 0, int totalFiles = 0, long bytes = 0, long totalBytes = 0, float progress = 0)
+    {
+        Package = package;
+        Stage = stage;
+        Version = version;
+        Files = files;
+        TotalFiles = totalFiles;
+        Bytes = bytes;
+        TotalBytes = totalBytes;
+        Progress = progress;
+    }
+}
+
 public static class AssetPackages
 {
     public static string GetVersion(ResourcePackageName name) =>
         YooAssets.IsInitialized && YooAssets.TryGetPackage(name.ToString(), out var package)
             ? package.GetPackageVersion() : null;
 
-    public static async Task Initialize(EPlayMode mode, string baseUrl, Action<string, float?> reportProgress = null, string fallbackUrl = null, IReadOnlyDictionary<string, string> versions = null)
+    public static async Task Initialize(EPlayMode mode, string baseUrl, Action<PackageUpdate> reportProgress = null, string fallbackUrl = null, IReadOnlyDictionary<string, string> versions = null)
     {
         YooAssets.Initialize();
         foreach (ResourcePackageName name in Enum.GetValues(typeof(ResourcePackageName)))
@@ -36,8 +61,9 @@ public static class AssetPackages
     }
 
     private static async Task InitializePackage(ResourcePackage package, ResourcePackageName name, EPlayMode mode,
-        string baseUrl, Action<string, float?> reportProgress, string fallbackUrl, IReadOnlyDictionary<string, string> versions)
+        string baseUrl, Action<PackageUpdate> reportProgress, string fallbackUrl, IReadOnlyDictionary<string, string> versions)
     {
+        reportProgress?.Invoke(new PackageUpdate(name, PackageUpdateStage.Initialize));
         InitializePackageOperation initializationOperation = null;
         // 编辑器下的模拟模式
         if (mode == EPlayMode.EditorSimulateMode)
@@ -91,7 +117,7 @@ public static class AssetPackages
             initializationOperation = package.InitializePackageAsync(createParameters);
         }
 
-        reportProgress?.Invoke($"init {package.PackageName}", null);
+
         if (initializationOperation == null)
             throw new NotSupportedException($"Unsupported resource package play mode: {mode}");
         await initializationOperation;
@@ -112,7 +138,7 @@ public static class AssetPackages
             version = local.PackageVersion;
         }
         {
-            reportProgress?.Invoke($"update {package.PackageName} manifest vs={version}", null);
+            reportProgress?.Invoke(new PackageUpdate(name, PackageUpdateStage.Manifest, version));
             var options = new LoadPackageManifestOptions(version, 60);
             var manifest = package.LoadPackageManifestAsync(options);
             await manifest;
@@ -124,27 +150,25 @@ public static class AssetPackages
         {
             var options = new ResourceDownloaderOptions(10, 3);
             var downloader = package.CreateResourceDownloader(options);
-            reportProgress?.Invoke($"download {package.PackageName} 0/{downloader.TotalDownloadCount} 0/{FormatSize(downloader.TotalDownloadBytes)} vs={version}", 0);
-            downloader.DownloadProgressChanged += t =>
+            if (downloader.TotalDownloadCount > 0)
             {
-                reportProgress?.Invoke($"download {package.PackageName} {t.CurrentDownloadCount}/{t.TotalDownloadCount} {FormatSize(t.CurrentDownloadBytes)}/{FormatSize(t.TotalDownloadBytes)} vs={version}", t.Progress);
-            };
-            downloader.StartDownload();
-            await downloader;
-            if (downloader.Status != EOperationStatus.Succeeded)
-                throw new InvalidOperationException(downloader.Error);
+                reportProgress?.Invoke(new PackageUpdate(name, PackageUpdateStage.Download, version,
+                    totalFiles: downloader.TotalDownloadCount, totalBytes: downloader.TotalDownloadBytes));
+                downloader.DownloadProgressChanged += t =>
+                    reportProgress?.Invoke(new PackageUpdate(name, PackageUpdateStage.Download, version,
+                        t.CurrentDownloadCount, t.TotalDownloadCount, t.CurrentDownloadBytes, t.TotalDownloadBytes, t.Progress));
+                downloader.StartDownload();
+                await downloader;
+                if (downloader.Status != EOperationStatus.Succeeded)
+                    throw new InvalidOperationException(downloader.Error);
+            }
         }
 
+        reportProgress?.Invoke(new PackageUpdate(name, PackageUpdateStage.Cleanup, version));
         await package.ClearCacheAsync(new ClearCacheOptions(ClearCacheMethods.ClearUnusedBundleFiles));
         await package.ClearCacheAsync(new ClearCacheOptions(ClearCacheMethods.ClearUnusedManifestFiles));
     }
 
-    private static string FormatSize(long bytes)
-    {
-        if (bytes > 1024 * 1024 * 1024)
-            return $"{bytes / (float)(1024 * 1024 * 1024):0.00#}GB";
-        return $"{bytes / (float)(1024 * 1024):0.00#}MB";
-    }
     public const string TestOrigin = "origin/test";
     public const string PublishOrigin = "origin/publish";
 

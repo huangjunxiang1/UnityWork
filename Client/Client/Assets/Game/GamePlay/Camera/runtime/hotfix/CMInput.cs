@@ -7,7 +7,7 @@ internal sealed class CMInput : System.IDisposable
 
     public CMInput()
     {
-        Asset = Game.Loader.Load<InputActionAsset>(AssetAddresses.Res.Module.Camera_CMInput);
+        Asset = Game.Loader.Load<InputActionAsset>("Module_Camera_CMInput");
         var map = Asset.FindActionMap("CMEditor", true);
         CMEditorMouseClick = map.FindAction("MouseClick", true);
         CMEditorMouseMove = map.FindAction("MouseMove", true);

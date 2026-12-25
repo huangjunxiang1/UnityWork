@@ -38,7 +38,7 @@ Unity 工程在 `Client/Client/`。公共模块分为本地维护的 `Packages/s
 - 可选的 `collectFolders` 按包限制收集目录，例如 `{"res":["UI/Icons","Models"],"raw":["Tables"]}`。路径相对各包根目录，使用正斜杠，包含子目录。未设置或数组为空时匹配全部目录，仍须满足对应包的后缀规则。
 - assets/res、assets/raw 分别归 Res、Raw 包，collect.res、collect.raw 分开声明后缀。assets/Resources 只走 Unity 内置加载。共享资源按包和类型分目录。
 - 模块编辑器脚本用 `GameModuleCatalog.GetModuleDirectory()` 获取调用脚本所属模块的 Unity 相对目录，资源包目录直接传入 `ResourcePackageName`，按枚举名转小写定位。代码、测试、编辑器和内置资源目录使用 `ModuleFolder`，保留 Unity 的 `Resources` 大小写。跨模块生成时由调用方传入目标模块的 `DirectoryPath`，避免重复拼接工程根目录。
-- 模块资源地址格式为 `Module_<模块名>_<文件名>`，文件名去掉最后一个扩展名。同一包、同一模块内的可寻址文件名须唯一，范围包括该模块的所有资源子目录。移动资源时保留 `.meta`。修改清单或移动资源后运行 `Tools/YooAsset Location Generator`，核对两个包的收集结果并更新 `AssetAddresses` 调用方。发布新地址时，以同一版本构建资源清单和引用这些地址的热更代码。
+- 模块资源地址格式为 `Module_<模块名>_<文件名>`，文件名去掉最后一个扩展名。同一包、同一模块内的可寻址文件名须唯一，范围包括该模块的所有资源子目录。移动资源时保留 `.meta`。直接使用资源地址字符串加载。修改清单或移动资源后核对两个包的收集结果和调用方。发布新地址时，以同一版本构建资源清单和引用这些地址的热更代码。
 
 ## 工具和验证
 

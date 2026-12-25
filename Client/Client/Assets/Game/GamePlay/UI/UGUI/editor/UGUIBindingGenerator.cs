@@ -13,7 +13,7 @@ internal static partial class UIBindingGenerator
 {
     internal static void GenerateUGUI(string defaultModule, bool showDialog)
     {
-        var addresses = ModuleResourceProvider.GenerateAddresses();
+        var addresses = PrefabUrls();
 
         StringBuilder code = new StringBuilder(100000);
 
@@ -29,7 +29,7 @@ internal static partial class UIBindingGenerator
     static void appendUUICode(Dictionary<string, string> addresses, StringBuilder code, HashSet<string> scriptNames, string defaultModule)
     {
         var generated = new Dictionary<string, string>(StringComparer.Ordinal);
-        var prefabs = addresses.Keys.Where(path => path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
+        var prefabs = addresses.Keys
             .Select(path => (path, name: Path.GetFileNameWithoutExtension(path)))
             .Where(p => p.name.StartsWith("UUI", StringComparison.Ordinal) || p.name.StartsWith("_", StringComparison.Ordinal))
             .OrderBy(p => p.name.StartsWith("UUI", StringComparison.Ordinal)).ThenBy(p => p.name, StringComparer.Ordinal);

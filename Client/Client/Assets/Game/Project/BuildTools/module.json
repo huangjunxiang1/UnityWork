@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "version": "3.0.0",
+  "version": "3.0.1",
   "name": "",
   "displayName": "构建工具",
   "description": "在 Unity 当前平台构建资源和客户端，向构建机返回产物信息。",

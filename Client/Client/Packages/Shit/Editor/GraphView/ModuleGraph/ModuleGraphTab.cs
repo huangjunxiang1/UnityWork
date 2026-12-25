@@ -28,11 +28,8 @@ namespace Shit.Editor
         });
 
         public static ModuleResourceProvider Current => provider.Value;
-        public static Dictionary<string, string> GenerateAddresses() =>
-            (Current ?? throw new InvalidOperationException("未注册模块资源收集器。")).GenerateReferences();
-        protected abstract Dictionary<string, string> GenerateReferences();
         public abstract void ValidateCollection();
-        public abstract IEnumerable<ModuleAsset> DiscoverAssets(Action<string, string> report = null);
+        public abstract IEnumerable<ModuleAsset> DiscoverAssets(Action<string, string> report = null, bool includeShared = false);
         public abstract bool IsIgnoredExtension(string extension);
         public abstract bool IsPackageName(string name);
     }

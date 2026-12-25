@@ -27,7 +27,7 @@ static class AtlasNavigation
     {
         await Game.InScene<LoginScene>();
         if (input != null || Game.World == null) return;
-        input = Game.Loader.Load<InputActionAsset>(AssetAddresses.Res.Module.FGUI_ESCInput);
+        input = Game.Loader.Load<InputActionAsset>("Module_FGUI_ESCInput");
         backAction = input.FindAction("esc/onEsc", true);
         backAction.Enable();
         backAction.performed += OnBack;

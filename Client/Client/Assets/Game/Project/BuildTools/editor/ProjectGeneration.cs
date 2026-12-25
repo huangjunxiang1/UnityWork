@@ -16,7 +16,7 @@ internal static class ProjectGeneration
 #if FairyGUI
         FGUIPlayEditor.Generate(false);
 #endif
-        YooAssetLocationGenerator.Generate();
+
         LubanTableEditor.ExportTables();
         ProtobufEditor.Generate();
         if (!Application.isBatchMode) EditorUtility.DisplayDialog("成功", "成功", "OK");

@@ -1,6 +1,6 @@
 # YooAsset
 
-- `AssetPackages` 负责包的初始化和更新，`YooResourceProvider` 负责资源加载与原始文件读取。启动器提供运行模式、资源地址和进度显示，资源就绪后进入热更。直接使用这些接口或 YooAsset 编辑器工具的模块在清单中依赖 `YooAsset`。包的创建、模拟、构建、上传和地址生成共用 `Shit.Runtime` 的 `ResourcePackageName` 枚举，YooAsset 配置和接口边界使用其名称。新增包时追加枚举值，配置同名收集器包，核对资源路由、原始文件模式及平台目录。已有枚举数值用于构建工具配置，须保持稳定。
+- `AssetPackages` 负责包的初始化和更新，`YooResourceProvider` 负责资源加载与原始文件读取。启动器提供运行模式、资源地址和进度显示，资源就绪后进入热更。直接使用这些接口或 YooAsset 编辑器工具的模块在清单中依赖 `YooAsset`。包的创建、模拟、构建和上传共用 `Shit.Runtime` 的 `ResourcePackageName` 枚举，YooAsset 配置和接口边界使用其名称。新增包时追加枚举值，配置同名收集器包，核对资源路由、原始文件模式及平台目录。已有枚举数值用于构建工具配置，须保持稳定。
 
 ## 资源收集
 

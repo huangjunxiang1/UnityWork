@@ -13,10 +13,10 @@ public partial class UIPkg
     static async STask Init(EC_GamePrepare e)
     {
         FUIBinder.Binding();
-        ComPkg = UIPackage.AddPackage(Game.Loader.LoadRaw(AssetAddresses.Raw.Module.FGUI_ComPkg_fui), "ComPkg", LoadItem);
-        var resPackage = await Game.Loader.LoadAsync<TextAsset>(AssetAddresses.Res.Module.FGUI_ResPkg_fui);
+        ComPkg = UIPackage.AddPackage(Game.Loader.LoadRaw("Module_FGUI_ComPkg_fui"), "ComPkg", LoadItem);
+        var resPackage = await Game.Loader.LoadAsync<TextAsset>("Module_FGUI_ResPkg_fui");
         ResPkg = UIPackage.AddPackage(resPackage.bytes, "ResPkg", LoadItem);
-        var itemsPackage = await Game.Loader.LoadAsync<TextAsset>(AssetAddresses.Res.Module.FGUI_Items_fui);
+        var itemsPackage = await Game.Loader.LoadAsync<TextAsset>("Module_FGUI_Items_fui");
         Items = UIPackage.AddPackage(itemsPackage.bytes, "Items", LoadItem);
     }
 

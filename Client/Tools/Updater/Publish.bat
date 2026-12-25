@@ -54,7 +54,7 @@ for /f "tokens=1,* delims==" %%K in ('set UpdaterUrl.') do (
 exit /b 0
 
 :target
-set "TargetName=%~1"
+set "UpdaterProfileName=%~1"
 set "BuildFlavor="
 for /f "tokens=1,* delims==" %%A in ('set GameMode.%~1 2^>nul') do if /i "%%A"=="GameMode.%~1" set "BuildFlavor=%%B"
 if not defined BuildFlavor (
@@ -63,12 +63,12 @@ if not defined BuildFlavor (
 )
 if /i "%BootstrapUrl:~0,7%"=="http://" goto publishTarget
 if /i "%BootstrapUrl:~0,8%"=="https://" goto publishTarget
-echo Check Repository.config or UpdaterUrl.%TargetName%. 1>&2
+echo Check Repository.config or UpdaterUrl.%UpdaterProfileName%. 1>&2
 exit /b 1
 :publishTarget
-echo Publishing %TargetName% ...
+echo Publishing %UpdaterProfileName% ...
 for %%F in ("%profiles%\*.pubxml") do (
-    "%sdk%" publish "Project\Updater.csproj" -c Release "-p:PublishProfile=%%~nF" -o "bin\%TargetName%\%%~nF" --nologo
+    "%sdk%" publish "Project\Updater.csproj" -c Release "-p:PublishProfile=%%~nF" -o "bin\%UpdaterProfileName%\%%~nF" --nologo
     if errorlevel 1 exit /b 1
     echo [OK] %%~nF
 )

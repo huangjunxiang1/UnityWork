@@ -13,7 +13,7 @@ internal static partial class UIBindingGenerator
 {
     internal static void GenerateFGUI(string modulePath, string packagePath, string prefabFolder, bool showDialog)
     {
-        var addresses = ModuleResourceProvider.GenerateAddresses();
+        var addresses = PrefabUrls();
 
         UIObjectFactory.Clear();
         UIPackage.RemoveAllPackages();
@@ -200,7 +200,6 @@ internal static partial class UIBindingGenerator
     {
         foreach (var ff in addresses.Keys.OrderBy(path => path, StringComparer.Ordinal))
         {
-            if (!ff.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
             bool inPrefabFolder = ff.StartsWith(prefabFolder, StringComparison.Ordinal);
             if (!inPrefabFolder && (GameModuleCatalog.FindResourceOwner(ff) == null ||
                 !Path.GetFileNameWithoutExtension(ff).StartsWith("FUI3D", StringComparison.Ordinal))) continue;

@@ -1,6 +1,6 @@
 partial class UUILogin : UUI
 {
-    public sealed override string url => AssetAddresses.Res.Module.UGUI_UUILogin;
+    public sealed override string url => "Module_UGUI_UUILogin";
 
     public UnityEngine.UI.InputField _acInputField { get; private set; }
     public UnityEngine.UI.InputField _pwInputField { get; private set; }
